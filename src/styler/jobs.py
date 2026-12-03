@@ -172,17 +172,6 @@ def run_sample_job(client, task):
     task.setdefault('base_style_prompt', 'classic')
     event = {key: task[key] for key in ('job_id', 'style_tag', 'engine')}
     event['base_style_prompt'] = task['base_style_prompt']
-    style = Style(task['style_tag'])
-    task['style_tags'] = list(style.tags)
-    client.publish(EVENTS, json.dumps(dict(
-        **event, state='running', job_type='Sample image', tags=task['style_tags'])))
-    from styler.tag_consensus import style_key
-    if client.sismember('ABYSS/tags', style_key(task['style_tag'])):
-        event.update(state='failed', message='Style is in ABYSS and needs manual tag repair')
-        client.delete(f"styler_progress:{task['job_id']}")
-        client.delete(f"styler_pending:{task['job_id']}")
-        publish_queue_event(client, EVENTS, event)
-        return
     def progress(percent, message):
         update = sample_response(task, 'running')
         update.update(percent=max(0, min(100, int(percent))), message=message)
@@ -192,6 +181,17 @@ def run_sample_job(client, task):
 
     token = workflow_progress.set(progress)
     try:
+        style = Style(task['style_tag'])
+        task['style_tags'] = list(style.tags)
+        client.publish(EVENTS, json.dumps(dict(
+            **event, state='running', job_type='Sample image', tags=task['style_tags'])))
+        from styler.tag_consensus import style_key
+        if client.sismember('ABYSS/tags', style_key(task['style_tag'])):
+            event.update(state='failed', message='Style is in ABYSS and needs manual tag repair')
+            client.delete(f"styler_progress:{task['job_id']}")
+            client.delete(f"styler_pending:{task['job_id']}")
+            publish_queue_event(client, EVENTS, event)
+            return
         base_style_prompt = task.get('base_style_prompt', 'classic')
         path = style.get_image_path(task['engine'], base_style_prompt)
         if not os.path.exists(path):

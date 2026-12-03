@@ -27,6 +27,10 @@ class StylerJobTests(unittest.TestCase):
             sidecar = path.with_suffix('.json')
             sidecar.write_text(json.dumps(dict(sha256=fingerprint(path), tags=['sidecar tag'])))
             client = Mock()
+            client.exists.return_value = False
+            client.eval.return_value = None
+            client.sismember.return_value = False
+            client.get.return_value = None
             client.smembers.return_value = set()
             client.get.return_value = json.dumps(dict(
                 sha256=fingerprint(path), tags=['redis tag'],
@@ -40,6 +44,10 @@ class StylerJobTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             task = jobs.sample_task(dict(style_tag='joe_quesada', engine='zit'))
             client = Mock()
+            client.exists.return_value = False
+            client.eval.return_value = None
+            client.sismember.return_value = False
+            client.get.return_value = None
             pending = jobs.request_sample(client, task, 'queue', tmp)
             self.assertIn('id="' + pending['id'] + '"', pending['wrapper'])
             self.assertIn('wa-spinner', pending['wrapper'])
@@ -50,17 +58,21 @@ class StylerJobTests(unittest.TestCase):
             client.reset_mock()
             ready = jobs.request_sample(client, task, 'queue', tmp)
             self.assertEqual(ready['state'], 'loaded')
-            self.assertEqual(ready['filename'], '/styles/show_sample/joe_quesada_zit_sampler.png')
+            self.assertEqual(ready['filename'], '/styles/show_sample/joe_quesada_zit_sampler.png?base_style_prompt=classic')
             self.assertNotIn('wrapper', ready)
             client.lpush.assert_not_called()
 
     def test_qwen_samples_use_a_distinct_image_url(self):
         task = jobs.sample_task(dict(style_tag='van_gogh', engine='qwen'))
         self.assertEqual(jobs.sample_response(task, 'complete')['filename'],
-                         '/styles/show_sample/van_gogh_qwen_sampler.png')
+                         '/styles/show_sample/van_gogh_qwen_sampler.png?base_style_prompt=classic')
 
     def test_pending_samples_are_enqueued_once(self):
         client = Mock()
+        client.exists.return_value = False
+        client.eval.return_value = None
+        client.sismember.return_value = False
+        client.get.return_value = None
         client.set.side_effect = [True, False]
         task = jobs.sample_task(dict(style_tag='joe_quesada', engine='zit'))
         jobs.enqueue(client, task, 'queue')
@@ -81,15 +93,20 @@ class StylerJobTests(unittest.TestCase):
                 path.write_bytes(b'image')
                 return str(path)
             draw = Mock(side_effect=render)
-            style = Mock(return_value=SimpleNamespace(get_image_path=lambda _: str(path)))
+            style = Mock(return_value=SimpleNamespace(tags=[], get_image_path=lambda *args: str(path)))
             with patch.dict(sys.modules, {'comfy': SimpleNamespace(workflow_progress=progress_context), 'styler.styles': SimpleNamespace(Style=style),
                                          'styler.views': SimpleNamespace(draw_sample=draw)}):
                 task = jobs.sample_task(dict(style_tag='joe_quesada', engine='zit'))
                 client = Mock()
+                client.exists.return_value = False
+                client.eval.return_value = None
+                client.sismember.return_value = False
+                client.get.return_value = None
                 jobs.run_sample_job(client, task)
                 jobs.run_sample_job(client, task)
-            draw.assert_called_once_with('joe_quesada', engine='zit')
-            self.assertEqual(client.publish.call_count, 4)
+            draw.assert_called_once_with('joe_quesada', engine='zit', base_style_prompt='classic')
+            self.assertEqual(sum(json.loads(call.args[1]).get('state') == 'complete'
+                                 for call in client.publish.call_args_list), 2)
             updates = [json.loads(call.args[1]) for call in client.publish.call_args_list]
             self.assertTrue(any(e.get('percent') == 45 and e['state'] == 'running' for e in updates))
             self.assertIsNone(progress_context.get())
@@ -101,6 +118,10 @@ class StylerJobTests(unittest.TestCase):
         with patch.dict(sys.modules, {'comfy': SimpleNamespace(workflow_progress=ContextVar('test_progress', default=None)), 'styler.styles': SimpleNamespace(Style=Mock(side_effect=ValueError('missing style'))),
                                      'styler.views': SimpleNamespace(draw_sample=Mock())}):
             client = Mock()
+            client.exists.return_value = False
+            client.eval.return_value = None
+            client.sismember.return_value = False
+            client.get.return_value = None
             task = jobs.sample_task(dict(style_tag='missing', engine='qwen'))
             jobs.run_sample_job(client, task)
         client.delete.assert_any_call(f"styler_pending:{task['job_id']}")
