@@ -13,11 +13,14 @@
       }
       series.querySelector('.library-series-empty').hidden = visible;
     }
-    for (const author of root.querySelectorAll('.library-author')) {
-      author.hidden = !Array.from(author.querySelectorAll('.library-book')).some(book => !book.hidden);
+    const authors = Array.from(root.querySelectorAll('.library-author'));
+    const showEmptyAuthors = toggle.checked && (!location || ['all', 'active'].includes(location.value));
+    for (const author of authors) {
+      const books = Array.from(author.querySelectorAll('.library-book'));
+      author.hidden = books.length ? !books.some(book => !book.hidden) : !showEmptyAuthors;
     }
     const empty = document.getElementById('library-filter-empty');
-    if (empty) empty.hidden = Array.from(root.querySelectorAll('.library-book')).some(book => !book.hidden);
+    if (empty) empty.hidden = authors.some(author => !author.hidden);
   };
   toggle.addEventListener('change', updateVisibility);
   location?.addEventListener('change', updateVisibility);

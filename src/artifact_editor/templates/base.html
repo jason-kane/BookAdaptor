@@ -253,32 +253,7 @@
 
         {% if not author %}
         <wa-breadcrumb-item>
-        <form id="add_author_form"></form>
-          <div class="wa-cluster wa-gap-xs">
-            <wa-input
-              id="author_name"
-              name="author_name"
-              placeholder="Author Name"
-              size="small"
-              style="width: 10em;"
-            ></wa-input>
-            <wa-button 
-              hx-post="/library/author/add"
-              hx-include="#author_name"
-              hx-swap="none"
-              size="xs"
-              id="add_author"
-              appearance="filled"
-              variant="brand"
-              pill
-            >
-              <wa-icon style="font-size: 0.75em" name="plus"></wa-icon>
-            </wa-button>
-            <wa-tooltip for="add_author">
-              <div>Add a new author</div>
-            </wa-tooltip>
-          </div>
-        </form>
+        {% include 'add_author_form.html' %}
         </wa-breadcrumb-item>
         {% endif %}
         

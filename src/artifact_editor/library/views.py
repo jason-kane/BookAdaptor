@@ -4,9 +4,11 @@ import shutil
 
 from flask import (
     Blueprint,
+    Response,
     render_template,
     request,
     send_from_directory,
+    url_for,
 )
 
 import const
@@ -322,17 +324,31 @@ def transfer_status(author, title):
 
 @bp.route("/author/add", methods=["POST"])
 def add_author():
-    author_name = request.form.get("author_name")
+    from artifact_editor.author.profile import safe_name
+
+    author_name = request.form.get("author_name", "").strip()
     if not author_name:
-        return "Missing author name", 400
+        return Response("Missing author name", status=400, mimetype="text/plain")
+
+    try:
+        author_name = safe_name(author_name)
+    except ValueError as error:
+        return Response(str(error), status=400, mimetype="text/plain")
 
     author = Author(author_name)
-    if os.path.exists(author.authordir):
-        return f"Author {author_name} already exists", 400
+    from_form = request.headers.get("HX-Request") == "true"
+    message = f"Author {author_name} created"
+    try:
+        os.mkdir(author.authordir)
+    except FileExistsError:
+        message = f"Author {author_name} already exists"
+        if not from_form or not os.path.isdir(author.authordir) or os.path.islink(author.authordir):
+            return Response(message, status=400, mimetype="text/plain")
 
-    os.makedirs(author.authordir, exist_ok=True)
-
-    return f"Author {author_name} created", 200
+    response = Response(message, mimetype="text/plain")
+    if from_form:
+        response.headers["HX-Redirect"] = url_for("library.author.author_base", author=author_name)
+    return response
 
 
 @bp.route("/<author>/<title>/<chapter_number>/video/cover.png")

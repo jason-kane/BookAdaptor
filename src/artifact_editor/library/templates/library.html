@@ -3,6 +3,7 @@
 {% block styles %}
 <style>
 body:has(.library-page) > .wa-stack { gap: 1rem; }
+body:has(.library-page) #author_name::part(form-control-label) { display: none; }
 body:has(.library-page) > .wa-stack > .wa-split { flex-wrap: wrap; gap: .75rem 1.5rem; padding: .75rem 1rem 0; }
 .library-page { box-sizing: border-box; width: 100%; margin: 0; padding: 0 1rem 1.5rem; }
 .library-capacity { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: 0 0 1rem; }
@@ -123,6 +124,6 @@ body:has(.library-page) > .wa-stack > .wa-split { flex-wrap: wrap; gap: .75rem 1
     {% endfor %}
   </div>
 </main>
-<script defer src="{{ url_for('static', filename='js/library-groups.js', v='4') }}"></script>
+<script defer src="{{ url_for('static', filename='js/library-groups.js', v='5') }}"></script>
 <script defer src="{{ url_for('static', filename='js/library-storage.js', v='6') }}"></script>
 {% endblock %}

@@ -1,0 +1,15 @@
+<form class="wa-stack wa-gap-xs" method="post" action="{{ url_for('library.add_author') }}"
+      hx-post="{{ url_for('library.add_author') }}" hx-swap="none" hx-disabled-elt="find wa-button"
+      hx-on::before-request="this.querySelector('[role=status]').textContent = ''"
+      hx-on::response-error="this.querySelector('[role=status]').textContent = event.detail.xhr.status === 400 ? event.detail.xhr.responseText : 'Could not add the author. Try again.'">
+  <div class="wa-cluster wa-gap-xs">
+    <wa-input id="author_name" name="author_name" aria-label="Author name"
+              placeholder="Author Name" size="small" style="width: 10em;" required></wa-input>
+    <wa-button id="add_author" type="submit" aria-label="Add author"
+               size="xs" appearance="filled" variant="brand" pill>
+      <wa-icon style="font-size: 0.75em" name="plus"></wa-icon>
+    </wa-button>
+    <wa-tooltip for="add_author">Add a new author</wa-tooltip>
+  </div>
+  <div role="status"></div>
+</form>

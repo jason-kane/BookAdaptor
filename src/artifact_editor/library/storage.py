@@ -332,7 +332,7 @@ def book_lock(author, title, *, exclusive=False, wait=False):
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def assert_active(author, title):
+def assert_active(author, title, *, allow_missing=False):
     copies = placements(author, title)
     if not copies:
         paths = location_roots()
@@ -352,7 +352,8 @@ def assert_active(author, title):
         location = managed_link_location(path, author, title)
         if location:
             raise StorageError(f'{location.title()} is unavailable or this book is missing there.')
-        raise StorageError('This book is missing from Active.')
+        if not allow_missing or path.exists():
+            raise StorageError('This book is missing from Active.')
 
 
 def task_identity(task):
@@ -419,6 +420,7 @@ def register_guards(app):
         if not values or not values.get('author'):
             return
         author, title = values['author'], values.get('title')
+        creating_book = False
         if not title and request.method not in ('GET', 'HEAD', 'OPTIONS'):
             if endpoint in ('library.author.discover_bibliography', 'library.author.change_pen_name'):
                 _, stored = roots()
@@ -438,6 +440,7 @@ def register_guards(app):
                 payload = request.form
             if endpoint in ('library.author.save_bibliography', 'library.author.add_book'):
                 title = payload.get('book_name') or payload.get('title')
+                creating_book = request.method == 'POST'
                 if title and endpoint == 'library.author.add_book':
                     from artifact_editor.author.views import title_to_directory
                     title = title_to_directory(title)
@@ -448,7 +451,9 @@ def register_guards(app):
         lock = book_lock(author, title)
         lock.__enter__()
         g.library_book_lock = lock
-        assert_active(author, title)
+        # Creation still takes the transfer lock and checks external copies,
+        # but a brand-new book has no Active directory until its handler runs.
+        assert_active(author, title, allow_missing=creating_book)
 
     @app.teardown_request
     def release_book(error):
