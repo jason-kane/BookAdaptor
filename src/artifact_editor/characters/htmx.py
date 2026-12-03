@@ -698,7 +698,7 @@ def regenerate_audio_control(chapter, tag, message=""):
     </div>"""
 
 
-def character_data(chapter, character_dict: dict[str, Any], book_scope=False):
+def character_data(chapter, character, book_scope=False):
     """
     Full edit block for a single character.
     None for an invalid character

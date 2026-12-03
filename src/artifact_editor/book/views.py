@@ -579,6 +579,67 @@ def characters_panel(author, title, message=""):
     )
 
 
+@bp.post('/characters/narrator-is-character')
+def set_narrator_is_character(author, title):
+    value = request.form.get('narrator_is_character')
+    if value not in ('true', 'false'):
+        return 'Invalid narrator setting.', 400
+    book = Book(Author(author), title)
+    book.config['narrator_is_character'] = value == 'true'
+    book.save_config()
+    return characters_panel(author, title)
+
+
+@bp.post('/characters/references')
+def generate_character_references(author, title):
+    from cpu_queue import connection
+    from artifact_editor.characters.references import enqueue_references
+    chapter = Chapter(Author(author), title, 1, language='english')
+    try:
+        with connection() as client:
+            job_id = enqueue_references(client, chapter)
+    except (RuntimeError, ValueError) as exc:
+        return escape(str(exc)), 503
+    return character_references_status(author, title, job_id)
+
+
+@bp.get('/characters/references/<job_id>')
+def character_references_status(author, title, job_id):
+    import uuid
+    from cpu_queue import connection
+    from flask import make_response
+    try:
+        job_id = uuid.UUID(job_id).hex
+    except ValueError:
+        return 'Invalid job ID.', 400
+    with connection() as client:
+        job = client.hgetall(f'video_job:{job_id}')
+    if not job or job.get('author') != author or job.get('title') != title or job.get('action') != 'book_character_references':
+        return 'Character reference job not found.', 404
+    response = make_response(render_template('character_reference_job.html',
+        reference_job=job, author=Author(author), title=title))
+    # Upgrade already-open editors still running the old interval fragment.
+    if request.method == 'GET':
+        response.headers['HX-Refresh'] = 'true'
+    if job.get('state') in ('complete', 'failed'):
+        response.headers['HX-Trigger'] = 'character-references-complete'
+    return response
+
+
+@bp.route("/characters/<character_tag>", methods=["DELETE"])
+def delete_book_character(author, title, character_tag):
+    from artifact_editor.characters.deletion import delete_book_character as delete_record
+
+    chapter = Chapter(Author(author), title, 1, language="english")
+    try:
+        deleted = delete_record(chapter, character_tag)
+    except ValueError as error:
+        return str(error), 409
+    if not deleted:
+        return "Book character not found.", 404
+    return characters_panel(author, title, message="Character deleted.")
+
+
 @bp.route("/characters/<character_tag>/aliases", methods=["POST"])
 def set_book_character_aliases(author, title, character_tag):
     chapter = Chapter(Author(author), title, 1, language="english")

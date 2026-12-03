@@ -1007,6 +1007,31 @@ def create_audio_sample(character_tag):
     )
 
 
+@bp.route("<character_tag>/audio/random-phrase")
+def random_sample_phrase(character_tag):
+    from artifact_editor.characters.sample_phrases import random_character_phrase
+    current = request.args.get('sample_sentence', '')
+    text = random_character_phrase(g.chapter, character_tag, current)
+    hint = '' if text else 'No spoken phrases found for this character in the book.'
+    return htmx.sample_textarea(character_tag, text or current, hint), 200, {'Cache-Control': 'no-store'}
+
+
+@bp.route("<character_tag>/audio/recorded-preview")
+def recorded_audio_preview(character_tag):
+    """Load an existing recorded passage, never queue speech generation."""
+    from artifact_editor.characters.audio import recorded_preview
+    try:
+        filename = recorded_preview(g.chapter, character_tag)
+    except ValueError as error:
+        return f'<p>{escape(str(error))}</p>', 200, {'Cache-Control': 'no-store'}
+    audio_src = url_for(
+        'library.book.chapter.characters.sample_audio',
+        character_tag=character_tag, filename=filename, **g.chapter.kwargs,
+    )
+    return (f'<audio id="{escape(character_tag)}_audio_player" controls preload="metadata" '
+            f'src="{escape(audio_src)}"></audio>', 200, {'Cache-Control': 'no-store'})
+
+
 # /W.%20W.%20Jacobs/The%20Monkeys%20Paw/0001/characters/Narrator/sample/tmp9we8f2ek.wav
 @bp.route("<character_tag>/sample/<filename>")
 def sample_audio(character_tag, filename):
