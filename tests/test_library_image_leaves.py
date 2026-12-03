@@ -52,7 +52,9 @@ def test_manual_redraw_gets_a_new_generation_identity(monkeypatch):
                             [], ['/chapter/first.png'], ['/chapter/first.png'], ['/chapter/second.png']
                         ])))
     monkeypatch.setitem(sys.modules, 'artifact_editor.textoviva.workflow',
-                        SimpleNamespace(image_workflow_name=lambda template: template))
+                        SimpleNamespace(image_workflow_name=lambda template: template, default_image_workflow=lambda *args: args[-1]))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.plot_outline',
+                        SimpleNamespace(ensure_plot_outline=lambda *args: []))
     notify = Mock(side_effect=lambda *args: chapter.save_image.assert_called())
     monkeypatch.setitem(sys.modules, 'artifact_editor.images.completions',
                         SimpleNamespace(publish_image_completion=notify))

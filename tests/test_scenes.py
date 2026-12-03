@@ -251,7 +251,8 @@ class SceneTests(unittest.TestCase):
                          render_template=Mock(return_value='panel'))
         exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), namespace)
         app = Flask(__name__)
-        with patch.dict(sys.modules, {'redis': SimpleNamespace(Redis=Mock(return_value=client)), 'artifact_editor.chapter.scenes': scenes}):
+        with patch.dict(sys.modules, {'redis': SimpleNamespace(Redis=Mock(return_value=client)), 'artifact_editor.chapter.scenes': scenes}), \
+                patch('artifact_editor.library.storage.assert_active'):
             with app.test_request_context('/', method='POST', data={'action': 'generate', 'description': 'A hall'}):
                 response = namespace['timeline_scene_editor'](0)
         self.assertIn('queued', response)
@@ -298,7 +299,7 @@ class SceneTests(unittest.TestCase):
         description, image, tod, light, publish = Mock(), Mock(), Mock(), Mock(), Mock()
         for action in ['scene_description', 'scene_image', 'scene_tod', 'scene_lighting']:
             namespace = dict(task={'action': action, 'scene_index': 0, 'description': 'Hall'},
-                             chapter=self.chapter, client=Mock(), job_id='job', publish_progress=publish)
+                             chapter=self.chapter, client=Mock(), job_id='job', publish_progress=publish, report_progress=publish)
             with patch.dict(sys.modules, {'artifact_editor.chapter.scenes': SimpleNamespace(generate_description=description, generate_image=image, generate_time_of_day=tod, generate_lighting=light)}):
                 exec(compile(ast.fix_missing_locations(ast.Module(body=[wrapper], type_ignores=[])), str(path), 'exec'), namespace)
                 namespace['dispatch']()

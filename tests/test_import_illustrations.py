@@ -12,11 +12,16 @@ ROOT = Path(__file__).parents[1] / 'src/artifact_editor/chapter'
 @pytest.fixture(autouse=True)
 def isolated_import_library(tmp_path, monkeypatch):
     import const
+    from artifact_editor.book import pages, librivox
+    monkeypatch.setattr(librivox, 'import_chapter_audio', lambda *args: None)
+    monkeypatch.setattr(pages, 'book_for', lambda chapter: SimpleNamespace(
+        author=chapter.author, title=chapter.title, config={
+            'title_page_delta': {'ops': []}, 'chapter_page_delta': {'ops': []}}))
     import sys
     from artifact_editor.images import import_sequences
     monkeypatch.setattr(const, 'LIBRARY_DIR', str(tmp_path))
     monkeypatch.setattr(import_sequences, 'plan_import_sequences', lambda *args, **kwargs: None)
-    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.workflow', SimpleNamespace(begin_step=lambda *args, **kwargs: None))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.workflow', SimpleNamespace(begin_step=lambda *args, **kwargs: None, complete_step=lambda *args: None))
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.import_state', load('import_state'))
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.phrase_boundaries', SimpleNamespace(refresh_source_mapping=lambda *_: None))
     monkeypatch.setitem(sys.modules, 'artifact_editor.images.source_layout', SimpleNamespace(prepare_chapter_sources=lambda *_: None))
@@ -108,7 +113,7 @@ def test_import_keeps_three_trailing_illustrations_without_empty_phrases(monkeyp
     names = {'compress_ops', 'apply_paragraph_alignment', 'import_chapter_content', 'finish_chapter_import'}
     nodes = [node for node in ast.parse(path.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), scope)
-    chapter = SimpleNamespace(soup=BeautifulSoup('<chapter/>', 'xml'), language='en', aspect='test', title='Oz', author=SimpleNamespace(name='Baum'),
+    chapter = SimpleNamespace(soup=BeautifulSoup('<chapter/>', 'xml'), language='en', aspect='test', title='Oz', chapter_title='Chapter One', number=1, author=SimpleNamespace(name='Baum', pretty_name='Baum'),
                               get_chapterdir=lambda: 'chapter', get_paragraph_dir=lambda i: f'paragraphs/{i}',
                               save_delta=Mock(), save_timeline=Mock())
     chapter.replace_content = lambda soup: setattr(chapter, 'soup', soup)
@@ -136,14 +141,14 @@ def test_import_keeps_three_trailing_illustrations_without_empty_phrases(monkeyp
     assert [image['index'] for image in images] == ['0', '1', '2']
     assert all(image.get('src') for image in images)
     assert [call.args[2] for call in choose.call_args_list] == filenames
-    assert [pause['duration'] for pause in chapter.soup.find_all('silence')] == ['2.000', '5.000', '5.000']
+    assert [pause['duration'] for pause in chapter.soup.find_all('silence')] == ['2.000', '5.000', '5.000', '2.000']
     for image in images[:-1]:
         pause = image.find_next_sibling()
         assert pause.name == 'silence'
         assert pause['duration'] == '5.000'
         assert pause['frames'] == '120'
         assert pause.find_next_sibling().name == 'image'
-    assert images[-1].find_next_sibling() is None
+    assert images[-1].find_next_sibling()['duration'] == '2.000'
     assert not chapter.soup.find_all('illustration')
 
 
@@ -179,7 +184,7 @@ def test_import_image_pauses_cross_paragraphs_but_not_narration():
                          '<image index="2"/><image index="3"/></paragraph></chapter>', 'xml')
     timeline.add_import_silences(soup, 24)
     pauses = soup.find_all('silence')
-    assert len({pause['index'] for pause in pauses}) == 3
+    assert len({pause['index'] for pause in pauses}) == 4
     for index in ('0', '2'):
         image = soup.find('image', index=index)
         assert image.find_next_sibling()['duration'] == '5.000'
@@ -224,7 +229,7 @@ def test_import_never_merges_narration_with_interrupted_dialogue(monkeypatch, tm
     names = {'compress_ops', 'apply_paragraph_alignment', 'import_chapter_content', 'finish_chapter_import'}
     nodes = [node for node in ast.parse(path.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), scope)
-    chapter = SimpleNamespace(soup=BeautifulSoup('<chapter/>', 'xml'), language='en', aspect='test', title='Oz', author=SimpleNamespace(name='Baum'),
+    chapter = SimpleNamespace(soup=BeautifulSoup('<chapter/>', 'xml'), language='en', aspect='test', title='Oz', chapter_title='Chapter One', number=1, author=SimpleNamespace(name='Baum', pretty_name='Baum'),
                               get_chapterdir=lambda: 'chapter', get_paragraph_dir=lambda i: f'paragraphs/{i}',
                               save_delta=Mock(), save_timeline=Mock())
     chapter.replace_content = lambda soup: setattr(chapter, 'soup', soup)

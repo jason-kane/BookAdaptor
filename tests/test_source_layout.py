@@ -66,12 +66,14 @@ def chapter(tmp_path,monkeypatch):
     artwork((400,1000)).save(root/'pan.png')
     tree=BeautifulSoup('<chapter><paragraph index="0"><image index="0" source_image="crop.png"/>'
         '<image index="1" source_image="pan.png"/></paragraph></chapter>','xml')
-    c=SimpleNamespace(bookdir='Author/Book',get_xml=lambda:tree,save_image=Mock(),
+    c=SimpleNamespace(author=SimpleNamespace(name='Author', pretty_name='Author'),
+        title='Book', chapter_title='Chapter One', number=1, bookdir='Author/Book',get_xml=lambda:tree,save_image=Mock(),
         get_paragraph_dir=lambda _: 'Author/Book/paragraphs/0')
     monkeypatch.setitem(sys.modules,'const',SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     monkeypatch.setattr(layout,'output_size',lambda *_:(160,160))
     monkeypatch.setattr(source,'output_size',lambda *_:(160,160))
-    monkeypatch.setattr(pages,'book_for',lambda _:SimpleNamespace(config={}))
+    monkeypatch.setattr(pages,'book_for',lambda _:SimpleNamespace(title='Book', author=c.author, config={
+        'title_page_delta': {'ops': []}, 'chapter_page_delta': {'ops': []}}))
     return c,tree,root
 
 
@@ -147,6 +149,7 @@ def test_auto_pan_http_action_saves_layout_and_returns_updated_controls(chapter,
     app=Flask(__name__,template_folder=str(Path('src/artifact_editor/images/templates').resolve()))
     for name,path in [('chapter_source_image','/images/<int:image_index>/source/<path:filename>'),
                       ('refresh_source_picker','/images/<int:image_index>/refresh'),
+                      ('chapter_source_location','/images/<int:image_index>/location'),
                       ('crop_source_picker_image','/images/<int:image_index>/crop'),
                       ('choose_chapter_source','/images/<int:image_index>/choose'),
                       ('show_image_by_index','/images/<int:image_index>/preview')]:
@@ -163,7 +166,13 @@ def test_auto_pan_http_action_saves_layout_and_returns_updated_controls(chapter,
     published.assert_called_once_with(c,tree.find('image',index='0'))
 
 
-def test_shared_import_still_prepares_source_layout_when_text_is_unchanged(chapter,tmp_path):
+def test_shared_import_still_prepares_source_layout_when_text_is_unchanged(chapter,tmp_path,monkeypatch):
+    from types import ModuleType
+    package = ModuleType('artifact_editor.chapter')
+    package.__path__ = [str(Path('src/artifact_editor/chapter').resolve())]
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter', package)
+    from artifact_editor.book import librivox
+    monkeypatch.setattr(librivox, 'import_chapter_audio', lambda *args: None)
     import ast
     import hashlib
     c,tree,_=chapter
@@ -172,10 +181,10 @@ def test_shared_import_still_prepares_source_layout_when_text_is_unchanged(chapt
     sections=[{'section_type':'chapter_text','typesetting_method':'plain','ops':[{'insert':'Hello.\n'}]}]
     digest=hashlib.sha256(json.dumps(sections,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     folder=tmp_path/c.get_chapterdir()/c.language;folder.mkdir(parents=True)
-    (folder/'chapter-import-state.json').write_text(json.dumps({'version':2,'sections_sha256':digest}))
+    (folder/'chapter-import-state.json').write_text(json.dumps({'version':4,'sections_sha256':digest}))
     file=Path('src/artifact_editor/chapter/views.py')
     node=next(n for n in ast.parse(file.read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='import_chapter_content')
-    scope=dict(BeautifulSoup=BeautifulSoup,os=os,json=json,const=sys.modules['const'])
+    scope=dict(__package__='artifact_editor.chapter', hashlib=hashlib, BeautifulSoup=BeautifulSoup,os=os,json=json,const=sys.modules['const'])
     exec(compile(ast.Module(body=[node],type_ignores=[]),str(file),'exec'),scope)
     assert scope['import_chapter_content'](c,json.dumps(sections)) is False
     assert all(image.get('auto_source_layout') for image in tree.find_all('image'))

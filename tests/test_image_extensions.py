@@ -168,6 +168,8 @@ def test_extension_does_not_cross_a_scene_boundary(chapter):
 
 def test_sequence_dependencies_cannot_be_deleted_or_moved(chapter):
     extension = extensions.add_extension(chapter, 0, 'Cut to Bob.')
+    soup = chapter.get_xml()
+    chapter.get_image(4).insert_before(soup.new_tag('image', index='99'))
     with pytest.raises(ValueError, match='following extensions'):
         delete_timeline_item(chapter, 'image', 4)
     with pytest.raises(ValueError, match='Moving'):
@@ -255,6 +257,7 @@ def test_selected_frame_mode_is_validated_and_preview_override_is_not_saved(chap
 def test_any_earlier_base_frame_in_sequence_can_be_used(chapter, tmp_path):
     first = extensions.add_extension(chapter, 0, 'First edit')
     second = extensions.add_extension(chapter, 1, 'Second edit')
+    chapter.get_paragraph_dir = lambda index: str(tmp_path)
     root_base, first_base = tmp_path / 'root.png', tmp_path / 'first.png'
     root_base.touch()
     first_base.touch()
@@ -867,6 +870,7 @@ def test_sequence_boundaries_can_move_repeatedly_without_reordering_images(chapt
     extension = extensions.add_extension(chapter, 0, 'Cut to Bob.')
     before = soup.new_tag('phrase', index='9', frames='5', duration='0.5')
     chapter.get_image(4).insert_before(before)
+    before.insert_before(soup.new_tag('image', index='99'))
     original_order = [i['index'] for i in soup.find_all('image')]
     original_phrases = [str(p) for p in soup.find_all('phrase')]
     chapter.get_paragraphdir = lambda index: f'paragraphs/{index}'
