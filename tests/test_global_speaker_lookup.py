@@ -16,7 +16,7 @@ def test_book_only_speaker_keeps_voice_after_chapter_count_refresh():
     canonical = {'tag': 'Mombi', 'name': 'Mombi', 'is_global': True,
                  'voices': [{'id': 'af_heart', 'strength': 100}], 'description': 'Witch'}
     xml = BeautifulSoup('<chapter><phrase speaker="Mombi">Hello.</phrase></chapter>', 'xml')
-    scope = dict(log=Mock(), inspect=SimpleNamespace(stack=lambda: [None, SimpleNamespace(function='test')]),
+    scope = dict(Chapter=object, Character=object, log=Mock(), inspect=SimpleNamespace(stack=lambda: [None, SimpleNamespace(function='test')]),
                  defaultdict=defaultdict,
                  get_all_characters=lambda chapter, is_global=False: {'Mombi': canonical.copy()} if is_global else {},
                  save_characters=Mock())

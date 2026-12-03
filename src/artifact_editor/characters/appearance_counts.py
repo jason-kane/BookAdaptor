@@ -64,7 +64,7 @@ def sort_character_tabs(chapter, catalog, book_scope=False):
         tag, record = item
         appearances = counts.get(tag, {})
         score = appearances.get('visual', 0) + 0.25 * appearances.get('audio', 0)
-        return (-score, record.name, tag)
+        return (-score, record.get('name', tag).casefold(), tag)
     return dict(sorted(catalog.items(), key=key))
 
 

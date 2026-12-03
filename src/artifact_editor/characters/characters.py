@@ -44,7 +44,7 @@ def _get_characters_fn(chapter, is_global:bool=False):
         return os.path.join(const.LIBRARY_DIR, chapter.chapterdir, "characters.json")
 
 
-def save_characters(chapter_or_characters, characters: dict[str, Character] | None = None,
+def save_characters(chapter_or_characters, characters: dict | None = None,
                     is_global: bool = False):
     """Persist character records.
 
@@ -55,55 +55,28 @@ def save_characters(chapter_or_characters, characters: dict[str, Character] | No
     if characters is None:
         characters = chapter_or_characters
 
-    # from artifact_editor.db.voices import write_voice
-
+    if chapter_or_characters is not characters and all(isinstance(value, dict) for value in characters.values()):
+        chapter = chapter_or_characters
+        characters_fn = _get_characters_fn(chapter, is_global=is_global)
+        directory = os.path.dirname(characters_fn)
+        os.makedirs(directory, exist_ok=True)
+        fd, temporary_fn = tempfile.mkstemp(
+            prefix=".characters-", suffix=".tmp", dir=directory
+        )
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(characters, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temporary_fn, characters_fn)
+        finally:
+            if os.path.exists(temporary_fn):
+                os.unlink(temporary_fn)
+        return
     with Session(session.get_engine(), expire_on_commit=False) as db:
-        for tag, value in characters.items():
+        for value in characters.values():
             db.merge(value)
         db.commit()
-
-    #         record = value.as_dict() if isinstance(value, Character) else dict(value)
-    #         target = db.get(Character, value.id) if isinstance(value, Character) and value.id else None
-    #         if target is None:
-    #             scope = chapter.id
-    #             target = db.scalar(select(Character).where(Character.book_id == chapter.book_id,
-    #                               Character.chapter_id == scope, Character.tag == tag))
-    #         if target is None:
-    #             target = Character(book_id=chapter.book_id, chapter_id=chapter.id,
-    #                                tag=tag, name=record.get('name', tag), age='', gender='', attributes={})
-    #             db.add(target)
-    #         target.name = record.get('name', tag)
-    #         target.description = record.get('description') or ''
-    #         target.aliases = record.get('alias', record.get('aliases', [])) or []
-    #         pronunciation_filter = record.get('pronunciation_filter', target.pronunciation_filter)
-    #         target.pronunciation_filter = int(pronunciation_filter) if pronunciation_filter not in (None, '') else None
-    #         target.attributes = dict(record.get('attributes') or {}) | {
-    #             key: item for key, item in record.items() if key not in {
-    #                 'id', 'book_id', 'chapter_id', 'tag', 'name', 'description', 'aliases',
-    #                 'reference_asset_id', 'attributes', 'age', 'gender', 'pronunciation_filter'}}
-    #         target.attributes.pop('pronunciation_filter', None)
-    #         write_voice(target, record, db)
-    #     db.commit()
-    # characters_fn = _get_characters_fn(chapter)
-    # directory = os.path.dirname(characters_fn)
-    # os.makedirs(directory, exist_ok=True)
-    # fd, temporary_fn = tempfile.mkstemp(
-    #     prefix=".characters-", suffix=".tmp", dir=directory
-    # )
-    # out_dict = {}
-    # for character_tag in characters:
-    #     value = characters[character_tag]
-    #     out_dict[character_tag] = value.as_dict() if isinstance(value, Character) else dict(value)
-
-    # try:
-    #     with os.fdopen(fd, "w") as f:
-    #         json.dump(out_dict, f, indent=2)
-    #         f.flush()
-    #         os.fsync(f.fileno())
-    #     os.replace(temporary_fn, characters_fn)
-    # finally:
-    #     if os.path.exists(temporary_fn):
-    #         os.unlink(temporary_fn)
 
 
 def save_character(chapter, character_tag, character_dict):
@@ -172,6 +145,8 @@ def get_character(chapter: Chapter, character_name: str) -> Character | None:
 
     characters = get_all_characters(chapter)
     character = characters.get(character_name)
+    if character is None:
+        character = get_all_characters(chapter, is_global=True).get(character_name)
 
     if character is None:
         log.error(f"Unknown character: {character_name=} {chapter=}")
@@ -1676,8 +1651,8 @@ def assign_phrase_speakers(chapter: 'Chapter', progress: Callable[[float, str], 
 
 
 def character_names(tag, character):
-    aliases = character.aliases or []
-    return [tag, character.name if character.name else tag, *aliases]
+    aliases = character.get('aliases', character.get('alias', [])) or []
+    return [tag, character.get('name') or tag, *aliases]
 
 
 def resolve_character_tag(records, name):
@@ -1687,7 +1662,7 @@ def resolve_character_tag(records, name):
     if name in records:
         return name
     exact_tags = {tag for tag, character in records.items()
-                  if character.tag == name}
+                  if character.get('tag') == name}
     if len(exact_tags) == 1:
         return next(iter(exact_tags))
     key = name_to_tag(name.strip()).casefold()

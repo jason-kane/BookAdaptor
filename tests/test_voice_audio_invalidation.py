@@ -50,6 +50,7 @@ def setup_audio(tmp_path, monkeypatch):
     invalidation = SimpleNamespace(invalidate_chapter_video=Mock(), _invalidate_steps=Mock())
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.media_invalidation', invalidation)
     audio = load('artifact_editor.characters.audio', 'src/artifact_editor/characters/audio.py')
+    monkeypatch.setattr(audio, 'characters', chars)
     return audio, record, chapters, tmp_path, invalidation
 
 
