@@ -308,6 +308,7 @@ def run_video_job(client, task):
         "chapter_place_image_slots": "Placing image slots",
         "chapter_missing_audio": "Generating missing audio",
         "character_regenerate_audio": "Regenerating character audio",
+        "book_character_references": "Preparing missing character references",
         "chapter_missing_props": "Finding missing props",
         "chapter_add_all": "Adding all missing chapter assets",
         "textoviva_one_shot": "Starting One Shot chapter workflow",
@@ -492,6 +493,13 @@ def run_video_job(client, task):
                 message += ". Failed: " + "; ".join(failures)
             report_progress(client, job_id, 100, message,
                              "failed" if failures else "complete", task["action"])
+            return
+        if task.get("action") == "book_character_references":
+            from artifact_editor.characters.references import generate_missing_references
+            result = generate_missing_references(chapter, lambda percent, detail:
+                report_progress(client, job_id, percent, detail))
+            report_progress(client, job_id, 100, result['message'],
+                            'failed' if result['failures'] else 'complete')
             return
         if task.get("action") == "character_regenerate_audio":
             from artifact_editor.characters.audio import regenerate_character_audio
@@ -3150,6 +3158,19 @@ def styler_queue_snapshot(client, priority_queue, tag_queue, capacity=10):
         "active_provider": reported_provider,
         "switching_to": switching_to,
     }
+
+
+def character_reference_snapshot(client, job_id, author, title):
+    """Restore current state once on connection, including after reconnects."""
+    try:
+        job_id = uuid.UUID(job_id).hex
+    except (ValueError, TypeError, AttributeError):
+        return None
+    status = client.hgetall(f'video_job:{job_id}')
+    if (status.get('action') == 'book_character_references'
+            and status.get('author') == author and status.get('title') == title):
+        return status
+    return None
 
 
 def handle_websocket(ws):

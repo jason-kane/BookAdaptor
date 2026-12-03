@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 
 
-def reference_inputs(scene_image, chapter_directory, image_xml):
+def reference_inputs(scene_image, chapter_directory, image_xml, allow_narrator=False):
     directory = Path(chapter_directory)
     scene = Path(scene_image) if scene_image else None
     if scene is None or not scene.is_file():
@@ -18,6 +18,8 @@ def reference_inputs(scene_image, chapter_directory, image_xml):
         records = json.loads(catalog_file.read_text()) if catalog_file.exists() else {}
         used = set()
         for selection in tags:
+            if kind == 'characters' and selection == 'Narrator' and not allow_narrator:
+                continue
             tag = selection if selection in records else next((key for key, record in records.items()
                 if selection in [record.get('name'), *record.get('alias', [])]), None)
             if tag is None:
@@ -25,7 +27,12 @@ def reference_inputs(scene_image, chapter_directory, image_xml):
             if tag in used:
                 continue
             used.add(tag)
+            if kind == 'characters' and tag == 'Narrator' and not allow_narrator:
+                continue
             path = directory / kind / (tag + '.png')
+            if kind == 'characters' and not path.is_file():
+                from artifact_editor.characters.references import reference_image_file
+                path = reference_image_file(directory, tag) or path
             if not path.is_file():
                 raise ValueError(f'ref2i reference image is missing for {kind}: {records[tag].get("name", tag)} ({path}).')
             number = len(result) + 1

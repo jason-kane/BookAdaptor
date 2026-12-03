@@ -1,0 +1,17 @@
+<div id="character-reference-job" role="status" aria-live="polite"
+    data-character-reference-job
+    {% if reference_job and reference_job.state in ('queued', 'running') %}
+    data-character-reference-watch="{{ reference_job.job_id }}"
+    hx-ext="ws"
+    ws-connect="{{ websocket_url() }}?character_reference_job={{ reference_job.job_id }}&amp;author={{ author.name|urlencode }}&amp;title={{ title|urlencode }}"
+    {% endif %}>
+    {% if reference_job %}
+        <div id="video-progress-{{ reference_job.job_id }}"
+            data-video-job="{{ reference_job.job_id }}" data-video-state="{{ reference_job.state }}">
+        {% if reference_job.state in ('queued', 'running') %}
+        <wa-progress-bar value="{{ reference_job.get('percent', 0)|int }}" label="Character references"></wa-progress-bar>
+        {% endif %}
+        <p{% if reference_job.state == 'failed' %} role="alert"{% endif %}>{{ reference_job.get('message', 'Character references queued.') }}</p>
+        </div>
+    {% endif %}
+</div>

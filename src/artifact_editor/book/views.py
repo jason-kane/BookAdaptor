@@ -558,16 +558,18 @@ def characters_panel(author, title, message=""):
     author_obj = Author(author)
     chapter = Chapter(author_obj, title, 1, language="english")
     catalog = character_store.get_all_characters(chapter, is_global=True)
-    appearance_counts = character_store.book_audio_appearance_counts(chapter)
-    catalog = dict(sorted(
-        catalog.items(),
-        key=lambda item: (-appearance_counts.get(item[0], 0),
-                          item[1].get("name", item[0]).casefold(), item[0]),
-    ))
+    from artifact_editor.characters.appearance_counts import sort_character_tabs
+    catalog = sort_character_tabs(chapter, catalog, book_scope=True)
     character_cards = {
         tag: character_htmx.character_data(chapter, character, True)
         for tag, character in catalog.items()
     }
+    from cpu_queue import connection
+    from artifact_editor.characters.references import job_key
+    from artifact_editor.characters.narrator import narrator_is_character
+    with connection() as client:
+        reference_job_id = client.get(job_key(chapter))
+        reference_job = client.hgetall(f'video_job:{reference_job_id}') if reference_job_id else {}
     return render_template(
         "book_characters_panel.html",
         author=author_obj,
@@ -576,6 +578,8 @@ def characters_panel(author, title, message=""):
         characters=catalog,
         character_cards=character_cards,
         message=message,
+        reference_job=reference_job,
+        narrator_is_character=narrator_is_character(chapter),
     )
 
 

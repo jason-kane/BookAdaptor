@@ -1,10 +1,28 @@
-<section class="wa-stack" id="book-characters-panel">
+<section class="wa-stack" id="book-characters-panel"
+    hx-get="{{ url_for('library.book.characters_panel', author=author.name, title=title) }}"
+    hx-trigger="character-references-complete from:body" hx-swap="outerHTML">
     <h3>Book Characters</h3>
     {% if message %}<p role="status">{{ message }}</p>{% endif %}
     <p>Character identity, voice, and baseline appearance are shared across chapters.</p>
-    <wa-tab-group active="{% if characters %}character-0{% else %}extra{% endif %}">
+    <wa-checkbox name="narrator_is_character" {% if narrator_is_character %}checked{% endif %}
+        hx-post="{{ url_for('library.book.set_narrator_is_character', author=author.name, title=title) }}"
+        hx-trigger="change" hx-vals='js:{"narrator_is_character": event.target.checked}'
+        hx-target="#book-characters-panel" hx-swap="outerHTML">
+        Narrator is a character
+    </wa-checkbox>
+    <small>Enable when the narrator is a story character who can have a physical appearance and appear in illustrations.</small>
+    <div class="wa-stack wa-gap-s">
+        <wa-button type="button" variant="brand"
+            hx-post="{{ url_for('library.book.generate_character_references', author=author.name, title=title) }}"
+            hx-target="#character-reference-job" hx-swap="outerHTML" hx-disabled-elt="this">
+            Generate Missing Character References
+        </wa-button>
+        <small>For visible characters: fill missing descriptions and draw missing H3 reference images with Krea 2. Existing descriptions and images are kept.</small>
+        {% include 'character_reference_job.html' %}
+    </div>
+    <wa-tab-group data-book-character-tabs active="{% if characters %}character-0{% else %}extra{% endif %}">
         {% for tag, character in characters.items() %}
-        <wa-tab panel="character-{{ loop.index0 }}">{{ character.name }}</wa-tab>
+        <wa-tab panel="character-{{ loop.index0 }}" data-character-tag="{{ tag }}">{{ character.name }}</wa-tab>
         {% endfor %}
         <wa-tab panel="extra">New Character</wa-tab>
         {% for tag, character in characters.items() %}

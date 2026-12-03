@@ -939,10 +939,20 @@ def get_all_characters(chapter, is_global: bool = False) -> dict[str, Character]
             save_characters(chapter, book_catalog, is_global=True)
             save_characters(chapter, valid_characters, is_global=False)
 
-    log.info('Returning', valid_characters=valid_characters)
-    if "Prepping_To_Attack_Setting_The_Tone_For_The_Story" in valid_characters:
-        log.error("This is a bad character name.  It should not be here.")
-        raise ValueError("This is a bad character name.  It should not be here.")
+    with Session(session.get_engine()) as db:
+        ac = {}
+        for character_tag in valid_characters:
+            character = valid_characters[character_tag]
+            ac[character_tag] = db.merge(Character(
+                book_id=book_obj.id,
+                tag=character["tag"],
+                name=character["name"],
+                description=character.get("description"),
+                aliases=character.get("alias"),
+                attributes=dict(character)
+            ))
+        db.commit()
+        return ac
 
     return valid_characters
 
@@ -964,6 +974,9 @@ def name_to_tag(name: str) -> str:
 
 def draw_headshot(chapter, character_name, force=False, description=None):
     """Generate a full-body character reference using the ComfyUI worker."""
+    from artifact_editor.characters.narrator import narrator_is_character
+    if character_name == 'Narrator' and not narrator_is_character(chapter):
+        raise ValueError('Enable Narrator is a character for this book before drawing its reference.')
     import glob
     import shutil
     import uuid
@@ -1014,7 +1027,8 @@ def generate_sample_audio(
     Generates a sample audio file for a character.
     """
     character = get_character(chapter, character_name)
-    if character is None or not character.get("voices"):
+    if character is None or ((character.get('tts_engine') or 'kokoro') == 'kokoro'
+                             and not character.get("voices")):
         log.error(f"No voices found for character {character_name}.")
         return None
 
@@ -1082,8 +1096,11 @@ def generate_metadata_character_description(
     return response
 
 
-def generate_description(chapter, character_tag):
+def generate_description(chapter, character_tag, only_missing=False):
     """Extract a physical description grounded in this character's book text."""
+    from artifact_editor.characters.narrator import narrator_is_character
+    if character_tag == 'Narrator' and not narrator_is_character(chapter):
+        raise ValueError('Enable Narrator is a character for this book before describing its appearance.')
     from llama_inference import chat_completion
 
     def llama_prompt(prompt, system_prompt):

@@ -13,19 +13,26 @@ def reference_workflow(kind, description):
         raise ValueError('Enter a description before opening the workflow.')
     if kind == 'characters':
         prompt = (
-            'Create a clear character design reference illustration of exactly one character. '
+            'Create a clean, detailed identity reference image for MiniMax H3 reference-to-video. '
+            'Exactly one character, one coherent view, a crisp readable silhouette, natural '
+            'proportions and undistorted perspective. '
             'Show the entire figure from head to feet, large and centered, in a relaxed neutral '
-            'standing pose facing forward, with arms slightly separated from the torso and both '
-            'hands and feet visible. Keep the face fully visible and readable; do not cover it '
-            'with hair, a hat brim, a mask, or shadow. Use soft, even front lighting and balanced '
+            'pose facing forward or at a slight three-quarter angle. For a person, keep arms '
+            'slightly separated from the torso with hands and feet visible; for an animal or '
+            'creature, use its natural anatomy and resting stance. Keep the face, eyes, markings '
+            'and defining features readable. Preserve any explicitly described headwear or mask '
+            'while avoiding accidental occlusion. Use soft, even front lighting and balanced '
             'exposure so facial features, skin or fur, hair, clothing colors, materials, and small '
             'accessories are easy to distinguish. Use a simple light neutral background with gentle '
-            'contrast. This is a usable visual reference, not a dramatic scene: no silhouette, '
+            'contrast and strong contrast along the outline. No dramatic scene, silhouette, '
             'backlighting, deep shadows, spotlight, dramatic color cast, monochrome treatment, '
-            'cropped limbs, multiple views, extra characters, text, or decorative frame. Follow '
+            'cropped limbs, multiple views, collage, contact sheet, extra characters, text, '
+            'watermark, or decorative frame. Follow '
             'the character description closely: preserve every specified physical feature, species, '
             'age, color, garment, and accessory; do not omit described details or invent new ones. '
             'Include described equipment or carried items, but no other props. No scenery. '
+            'Depict physical appearance only; omit narrative events, personality, voice traits, '
+            'and biographical history. Keep one consistent outfit and identity. '
             'Character description: ' + description
         )
         width, height = 768, 1152
@@ -39,9 +46,11 @@ def reference_workflow(kind, description):
         width, height = 1536, 1024
     else:
         raise ValueError('Unknown reference kind')
-    workflow = comfy.load_workflow_template('api', 't2i', 'zit_style_sample').serialize()
+    workflow = comfy.load_workflow_template(
+        'api', 't2i', 'krea2_character_reference' if kind == 'characters' else 'zit_style_sample'
+    ).serialize()
     for node in workflow.values():
-        if node.get('class_type') == 'EmptySD3LatentImage':
+        if node.get('class_type') in ('EmptySD3LatentImage', 'EmptyLatentImage'):
             node['inputs'].update(width=width, height=height)
         elif node.get('class_type') == 'KSampler':
             node['inputs']['seed'] = random.randrange(2**32)

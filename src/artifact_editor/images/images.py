@@ -2151,7 +2151,7 @@ def zmi_regenerate_image(
     # update with all chapter-specific characters
     all_characters.update(characters.get_all_characters(chapter, is_global=False))
 
-    build_replacement_prompt(all_characters, bookdir, image_xml)
+    build_replacement_prompt(all_characters, image_xml)
     mybook.save_xml()
 
     prompt = image_xml.attrs.get("prompt", "")
@@ -2207,7 +2207,7 @@ def tmi_regenerate_image(
     # update with all chapter-specific characters
     all_characters.update(characters.get_all_characters(chapter, is_global=False))
 
-    build_replacement_prompt(all_characters, bookdir, image_xml)
+    build_replacement_prompt(all_characters, image_xml)
     mybook.save_xml()
 
     clip_prompt = image_xml.attrs.get("clip_prompt", "")
