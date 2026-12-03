@@ -239,6 +239,7 @@ services:
       - .:/workspace:ro
       - ./src:/app:ro
       - ./configuration.toml:/app/configuration.toml:ro
+      - ./configuration.toml:/workspace/src/configuration.toml:ro
       - ./test-runs:/results
     tmpfs:
       - /active

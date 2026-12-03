@@ -1,0 +1,2 @@
+# In-memory Redis with Lua support for queue contract tests.
+fakeredis[lua]==2.41.0
