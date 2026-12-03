@@ -46,3 +46,10 @@ def test_cached_json_does_not_run_inference(monkeypatch):
     assert run('Extract characters') == []
     inference.assert_not_called()
     cache.assert_not_called()
+
+
+def test_requested_response_schema_reaches_inference(monkeypatch):
+    run, inference, _ = prompt_function(monkeypatch, ['{"issues":[]}'])
+    schema = {'type': 'object', 'properties': {'issues': {'type': 'array'}}, 'additionalProperties': False}
+    assert run('Review scene', force=True, response_schema=schema) == {'issues': []}
+    assert inference.call_args.kwargs['response_format']['schema'] == schema

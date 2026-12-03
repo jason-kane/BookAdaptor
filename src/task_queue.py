@@ -41,12 +41,12 @@ FRAME_EVENTS = "chapter_frame_events"
 RENDER_QUEUE = "chapter_render_jobs"
 RENDER_ACTIONS = frozenset({
     "video_render", "textoviva_rerender", "textoviva_regenerate_animation",
-    "textoviva_missing_animation", "timeline_metadata", "chapter_import",
-    "chapter_missing_metadata", "chapter_place_image_slots", "chapter_missing_audio",
+    "textoviva_missing_animation", "timeline_metadata", "chapter_import", "chapter_split_phrases",
+    "chapter_missing_metadata", "chapter_director", "chapter_director_changes", "chapter_director_rebuild", "chapter_query_rerun", "chapter_place_image_slots", "chapter_missing_audio",
     "chapter_missing_images", "chapter_missing_animations",
     "chapter_missing_characters", "chapter_missing_props", "chapter_add_all",
     "chapter_character_appearances", "chapter_assign_characters", "character_regenerate_audio",
-    "textoviva_one_shot",
+    "textoviva_one_shot", "timeline_redraw_extensions", "book_character_references",
 })
 TAG_QUEUE = "styler_image_tag_jobs"
 PRIORITY_QUEUE = "styler_image_tag_priority_jobs"
@@ -72,10 +72,13 @@ def task_provider(task: Mapping[str, Any]) -> str:
     ):
         return "none"
     provider = task.get("provider")
-    if provider in ("llama", "comfyui", "training", "python", "none"):
+    if provider in ("llama", "llama_context", "comfyui", "training", "python", "none"):
         return provider
     if provider == "comfy":
         return "comfyui"
+    if task.get("action") in ("gpu_llama", "gpu_llama_tokens"):
+        return (task.get("arguments") or {}).get("service") or (
+            "llama_context" if task["action"] == "gpu_llama_tokens" else "llama")
     if task.get("action") == "gpu_service_switch":
         return task.get("target_provider") or ("llama" if task.get("service_to") == "Llama" else "comfyui")
     if task.get("action") == "worker_rpc":

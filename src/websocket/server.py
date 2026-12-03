@@ -262,7 +262,7 @@ def run_video_job(client, task):
     if task.get("action") == "lora_captions":
         from artifact_editor.book.lora_captioning import run_job
         return run_job(client, task)
-    if task.get("action") in ("gpu_workflow", "gpu_llama"):
+    if task.get("action") in ("gpu_workflow", "gpu_llama", "gpu_llama_tokens"):
         from gpu_tasks import run_job
         return run_job(client, task)
     # Drain renders submitted by older producers into the coordinator queue.
@@ -291,10 +291,15 @@ def run_video_job(client, task):
         "timeline_animation_description": "Preparing animation description",
         "textoviva_regenerate_animation": "Preparing image animation",
         "timeline_image": "Preparing timeline image",
+        "timeline_redraw_extensions": "Preparing extension redraw",
         "character_image": "Preparing character image",
         "prop_image": "Preparing prop image",
         "chapter_import": "Preparing chapter import",
+        "chapter_split_phrases": "Preparing phrase splitting",
         "chapter_missing_metadata": "Preparing missing metadata",
+        "chapter_director_rebuild": "Preparing media changed by director",
+        "chapter_director": "Preparing director review (no images or video)",
+        "chapter_director_changes": "Preparing Director comparisons",
         "chapter_missing_images": "Preparing missing images",
         "chapter_missing_animations": "Preparing missing animations",
         "chapter_missing_characters": "Finding missing characters",
@@ -788,6 +793,8 @@ def video_worker():
     os.environ["VIDEO_WORKER_PROCESS"] = "1"
     client = redis_connection()
     wait_for_worker_redis(client)
+    from gpu_tasks import start_worker_session
+    start_worker_session(client)
     from gpu_service import initialize_active_service
 
     initialize_active_service(client)
@@ -1262,7 +1269,7 @@ def run_gpu_service_switch_task(client, task):
         )
         raise RuntimeError("GPU provider switching is disabled in the worker")
     target = task.get("target_provider")
-    service = {"comfyui": "comfy", "llama": "llama", "training": "training", "python": "python"}.get(target)
+    service = {"comfyui": "comfy", "llama": "llama", "llama_context": "llama_context", "training": "training", "python": "python"}.get(target)
     if service is None:
         raise ValueError(f"Unsupported GPU provider target: {target!r}")
     log.info(
@@ -1346,7 +1353,7 @@ def run_tracked_task(client, callback, *args):
         if (
             service_switching_enabled()
             and task.get("action") != "gpu_service_switch"
-            and provider in ("llama", "comfyui", "python")
+            and provider in ("llama", "llama_context", "comfyui", "python")
         ):
             service = "comfy" if provider == "comfyui" else provider
             active_provider = _active_task_provider(client)
@@ -1366,7 +1373,7 @@ def run_tracked_task(client, callback, *args):
                         "styler_tag_group",
                     ):
                         queue, front = TAG_QUEUE, False
-                    elif provider == "llama":
+                    elif provider in ("llama", "llama_context"):
                         queue, front = VIDEO_QUEUE, True
                     elif task.get("idle_maintenance"):
                         queue, front = IDLE_QUEUE, False
@@ -1378,7 +1385,7 @@ def run_tracked_task(client, callback, *args):
                 ):
                     queue = PRIORITY_QUEUE if priority else TAG_QUEUE
                     front = True
-                elif provider == "llama":
+                elif provider in ("llama", "llama_context"):
                     queue, front = VIDEO_QUEUE, False
                 elif priority:
                     queue, front = PRIORITY_QUEUE, True
@@ -1398,14 +1405,14 @@ def run_tracked_task(client, callback, *args):
                 # Keep the original task queued, but report its provider
                 # transition separately and let the same Home-backed handoff
                 # path handle automatic and user-requested switches.
-                service_names = {"comfy": "ComfyUI", "llama": "Llama", "training": "Training", "python": "Python"}
+                service_names = {"comfy": "ComfyUI", "llama": "Llama", "llama_context": "Llama Context", "training": "Training", "python": "Python"}
                 transition_task = {
                     "job_id": f"gpu-switch-auto-{task['job_id']}",
                     "action": "gpu_service_switch",
                     "job_type": "GPU service switch",
                     "service_from": {
                         "comfyui": "ComfyUI",
-                        "llama": "Llama",
+                        "llama": "Llama", "llama_context": "Llama Context",
                         "training": "Training", "python": "Python",
                     }.get(active_provider, "Stopped"),
                     "service_to": service_names[service],
@@ -1714,7 +1721,7 @@ def clear_removed_task_markers(client, task):
     action = task.get("action")
     job_id = task["job_id"]
     client.delete(f"styler:retry-pending:{job_id}")
-    if action in ("gpu_workflow", "gpu_llama"):
+    if action in ("gpu_workflow", "gpu_llama", "gpu_llama_tokens"):
         with client.pipeline() as pipe:
             pipe.rpush(f"gpu_result:{job_id}", json.dumps({"error": "GPU task was removed from the queue"}))
             pipe.expire(f"gpu_result:{job_id}", 600)

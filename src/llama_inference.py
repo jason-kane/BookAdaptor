@@ -1,4 +1,4 @@
-"""OpenAI-compatible client for the single shared llama.cpp GPU service."""
+"""OpenAI-compatible clients for vision and long-context Llama GPU providers."""
 
 from concurrent.futures import ThreadPoolExecutor
 import base64
@@ -16,8 +16,41 @@ MODEL_NAME = "Qwen3.5-9B"
 log = logging.getLogger(__name__)
 
 
-def _api_url() -> str:
+def _api_url(service="llama") -> str:
+    if service == "llama_context":
+        return os.environ.get("LLAMA_CONTEXT_API_URL", "http://llama_context:8080").rstrip("/")
     return os.environ.get("LLAMA_API_URL", "http://llama:8080").rstrip("/")
+
+
+def _model_name(service):
+    if service == "llama_context":
+        return os.environ.get("LLAMA_CONTEXT_MODEL_NAME", MODEL_NAME)
+    return MODEL_NAME
+
+
+def _thinking_options(budget):
+    if budget is None:
+        return {}
+    budget = int(budget)
+    if budget == 0:
+        # llama.cpp applies the embedded model template and extracts its own
+        # thought delimiters (including Gemma's channel tags).
+        return {"reasoning_effort": "none", "reasoning_format": "deepseek",
+                "chat_template_kwargs": {"enable_thinking": False}}
+    return {"thinking_budget_tokens": budget}
+
+
+def _resolve_service(image_path=None, service=None):
+    from gpu_service import current_gpu_service
+    if service is None:
+        active = current_gpu_service()
+        service = "llama" if image_path is not None else (
+            active if active in ("llama", "llama_context") else "llama_context")
+    if service not in ("llama", "llama_context"):
+        raise ValueError("Choose the vision or context Llama provider")
+    if image_path is not None and service != "llama":
+        raise ValueError("Image requests require the vision Llama provider")
+    return service
 
 
 def _image_data_url(path: str | Path) -> str:
@@ -40,6 +73,7 @@ def _request(request: Mapping[str, Any]) -> str:
         )
     if not isinstance(request.get("system_prompt", ""), str):
         raise TypeError("Llama system_prompt must be a string")
+    service = _resolve_service(request.get("image_path"), request.get("service", "llama"))
     content: str | list[dict[str, Any]] = prompt
     image_path = request.get("image_path")
     if image_path is not None:
@@ -51,7 +85,7 @@ def _request(request: Mapping[str, Any]) -> str:
             },
         ]
     payload = {
-        "model": MODEL_NAME,
+        "model": _model_name(service),
         "messages": [
             {
                 "role": "system",
@@ -65,18 +99,12 @@ def _request(request: Mapping[str, Any]) -> str:
         "top_p": 1,
         "max_tokens": int(request.get("max_tokens", 1024)),
     }
-    if request.get("thinking_budget_tokens") is not None:
-        budget = int(request["thinking_budget_tokens"])
-        if budget == 0:
-            payload["reasoning_effort"] = "none"
-            payload["reasoning_format"] = "deepseek"
-        else:
-            payload["thinking_budget_tokens"] = budget
+    payload.update(_thinking_options(request.get("thinking_budget_tokens")))
     if request.get("response_format") is not None:
         payload["response_format"] = request["response_format"]
     timeout = httpx.Timeout(REQUEST_TIMEOUT_SECONDS, connect=15)
     with httpx.Client(timeout=timeout) as client:
-        response = client.post(f"{_api_url()}/v1/chat/completions", json=payload)
+        response = client.post(f"{_api_url(service)}/v1/chat/completions", json=payload)
         if response.is_error:
             # Keep the server's diagnostic in the GPU task traceback. The
             # status-only HTTPStatusError hides llama.cpp's useful failure
@@ -99,22 +127,23 @@ def _request(request: Mapping[str, Any]) -> str:
         content = choice["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError("Llama returned no chat-completion content") from exc
-    usage = result.get('usage') or {}
-    log.info(
-        "Llama token usage: input=%s output=%s total=%s max_output=%s finish_reason=%s",
-        usage.get('prompt_tokens', 'unknown'), usage.get('completion_tokens', 'unknown'),
-        usage.get('total_tokens', 'unknown'), payload['max_tokens'], choice.get('finish_reason'),
-    )
-    if choice.get("finish_reason") == "length":
-        log.warning(
-            "Llama completion reached max_tokens=%s; response may be truncated",
-            payload["max_tokens"],
-        )
     if isinstance(content, list):
         content = "".join(
             part.get("text", "")
             for part in content
             if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+    usage = result.get('usage') or {}
+    log.info(
+        "Llama token usage: input=%s output=%s total=%s max_output=%s finish_reason=%s response_preview=%r",
+        usage.get('prompt_tokens', 'unknown'), usage.get('completion_tokens', 'unknown'),
+        usage.get('total_tokens', 'unknown'), payload['max_tokens'], choice.get('finish_reason'),
+        content[:80] if isinstance(content, str) else None,
+    )
+    if choice.get("finish_reason") == "length":
+        log.warning(
+            "Llama completion reached max_tokens=%s; response may be truncated",
+            payload["max_tokens"],
         )
     if isinstance(content, str):
         if not content.strip():
@@ -145,8 +174,10 @@ def chat_completion(
     response_format: Mapping[str, Any] | None = None,
     thinking_budget_tokens: int | None = None,
     label: str | None = None,
+    service: str | None = None,
 ) -> str:
-    """Run one text or image-and-text request while holding Llama GPU ownership."""
+    """Admit text and vision requests through their respective GPU providers."""
+    service = _resolve_service(image_path, service)
     if (os.environ.get("RENDER_WORKER_PROCESS") == "1"
             and os.environ.get("VIDEO_WORKER_PROCESS") != "1"):
         from gpu_tasks import submit
@@ -155,12 +186,12 @@ def chat_completion(
             "prompt": prompt, "system_prompt": system_prompt,
             "image_path": str(image_path) if image_path else None,
             "max_tokens": max_tokens, "response_format": response_format,
-            "thinking_budget_tokens": thinking_budget_tokens,
-        }, provider="llama", label=label or gpu_label.get())
+            "thinking_budget_tokens": thinking_budget_tokens, "service": service,
+        }, provider=service, label=label or gpu_label.get())
 
     from gpu_service import use_gpu_service
 
-    with use_gpu_service(client, "llama"):
+    with use_gpu_service(client, service):
         return _request(
             {
                 "prompt": prompt,
@@ -168,7 +199,7 @@ def chat_completion(
                 "image_path": image_path,
                 "max_tokens": max_tokens,
                 "response_format": response_format,
-                "thinking_budget_tokens": thinking_budget_tokens,
+                "thinking_budget_tokens": thinking_budget_tokens, "service": service,
             }
         )
 
@@ -197,6 +228,43 @@ def chat_completions(
 
     from gpu_service import use_gpu_service
 
-    with use_gpu_service(client, "llama"):
-        with ThreadPoolExecutor(max_workers=min(max_parallel, len(requests))) as pool:
-            return list(pool.map(_request_safely, requests))
+    groups = {}
+    for position, request in enumerate(requests):
+        service = _resolve_service(request.get("image_path"), request.get("service"))
+        groups.setdefault(service, []).append((position, dict(request, service=service)))
+    results = [None] * len(requests)
+    for service, members in groups.items():
+        with use_gpu_service(client, service):
+            with ThreadPoolExecutor(max_workers=min(max_parallel, len(members))) as pool:
+                for (position, request), result in zip(members, pool.map(_request_safely, [r for _, r in members])):
+                    results[position] = result
+    return results
+
+
+
+def prompt_token_info(prompt, *, client=None, service="llama_context", label="Director · Measuring prompt context"):
+    """Count the exact JSON-review chat prompt and report its service context size."""
+    service = _resolve_service(service=service)
+    if not isinstance(prompt, str):
+        raise TypeError("Llama prompt must be a string")
+    if (os.environ.get("RENDER_WORKER_PROCESS") == "1"
+            and os.environ.get("VIDEO_WORKER_PROCESS") != "1"):
+        from gpu_tasks import submit
+        return submit("gpu_llama_tokens", {"prompt": prompt, "service": service},
+                      provider=service, label=label)
+    from gpu_service import use_gpu_service
+    with use_gpu_service(client, service):
+        with httpx.Client(timeout=httpx.Timeout(90, connect=15)) as api:
+            base = _api_url(service)
+            formatted = api.post(base + "/apply-template", json={
+                "messages": [{"role": "system", "content":
+                    "Return only the JSON object or JSON array requested by the user. Do not include explanations or markdown."},
+                    {"role": "user", "content": prompt}],
+                **_thinking_options(0)})
+            formatted.raise_for_status()
+            counted = api.post(base + "/tokenize", json={"content": formatted.json()["prompt"], "add_special": True})
+            counted.raise_for_status()
+            props = api.get(base + "/props")
+            props.raise_for_status()
+            return {"prompt_tokens": len(counted.json()["tokens"]),
+                    "context_size": int(props.json()["default_generation_settings"]["n_ctx"])}

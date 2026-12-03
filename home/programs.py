@@ -52,7 +52,7 @@ PROGRAMS = {
     "pgadmin": {"name": "pgAdmin 4", "port": 5050, "internal_port": 80,
                 "timeout": 180, "image": "postgres.svg", "ready_path": "/misc/ping"},
 }
-GPU_PROVIDER_SERVICES = {"comfyui": "ComfyUI", "llama": "Llama"}
+GPU_PROVIDER_SERVICES = {"comfyui": "ComfyUI", "llama": "Llama", "llama_context": "Llama Context"}
 NVML_RECOVERY_SERVICES = {"websocket", "video_worker"}
 _nvml_recovery_lock = threading.Lock()
 _nvml_recovery_requested = {}
@@ -143,11 +143,11 @@ def gpu_provider_status():
 def switch_gpu_provider(provider, *, stop_sibling=False):
     """Switch GPU providers, optionally stopping the sibling as a recovery."""
     if not isinstance(provider, str) or provider not in (*GPU_PROVIDER_SERVICES, "training", "python"):
-        raise ValueError("GPU provider must be 'comfyui', 'llama', 'training', or 'python'")
+        raise ValueError("GPU provider must be 'comfyui', 'llama', 'llama_context', 'training', or 'python'")
 
     base_command = compose_command() + ["--profile", "llama"]
     if provider in ("training", "python"):
-        for service in ("comfyui", "llama"):
+        for service in GPU_PROVIDER_SERVICES:
             command = base_command + ["stop", "--timeout", "20", service]
             result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=60)
             output = "\n".join(value.strip() for value in (result.stdout, result.stderr) if value and value.strip())
@@ -156,15 +156,16 @@ def switch_gpu_provider(provider, *, stop_sibling=False):
         return
 
     commands = []
-    if stop_sibling:
-        inactive_service = "llama" if provider == "comfyui" else "comfyui"
-        commands.append((
-            base_command + ["stop", "--timeout", "20", inactive_service],
-            f"stop {inactive_service}",
-            60,
-        ))
+    if stop_sibling or provider == "llama_context":
+        for inactive_service in GPU_PROVIDER_SERVICES:
+            if inactive_service != provider:
+                commands.append((
+                    base_command + ["stop", "--timeout", "20", inactive_service],
+                    f"stop {inactive_service}",
+                    60,
+                ))
     start_command = compose_command()
-    if provider == "llama":
+    if provider in ("llama", "llama_context"):
         start_command += ["--profile", "llama"]
     commands.append(
         (

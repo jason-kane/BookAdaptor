@@ -37,7 +37,7 @@ def test_open_members_are_explicit_ui_entries_not_dependencies():
     app = create_app({'TESTING': True})
     members = app.extensions['home_panel_members']
     assert members['library'] == ('artifactserver',)
-    assert members['tests'] == ('test',)
+    assert members['tests'] == ('test_unit',)
     assert members['redis'] == ('redis', 'redisinsight')
     assert app.extensions['home_panel_services']['library'] == ('artifactserver', 'redis')
     page = app.test_client().get('/').get_data(as_text=True)

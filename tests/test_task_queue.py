@@ -15,7 +15,7 @@ from task_queue import (
 )
 
 
-@pytest.mark.parametrize('action', ['textoviva_one_shot', 'character_regenerate_audio'])
+@pytest.mark.parametrize('action', ['textoviva_one_shot', 'character_regenerate_audio', 'chapter_director', 'chapter_director_changes', 'chapter_split_phrases', 'chapter_import', 'book_character_references'])
 @pytest.mark.parametrize('accepted', [0, 1])
 def test_submission_nonce_uses_one_atomic_operation_without_separate_writes(accepted, action):
     client = Mock()

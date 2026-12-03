@@ -64,6 +64,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       - POLISH_WORKSPACE=/polish-workspace
+      - BOOKADAPTOR_ENV_FILE=/polish-workspace/.env.local
+      # Home's Compose launches must retain the selected context model.
+      - LLAMA_CONTEXT_MODEL_PATH=${LLAMA_CONTEXT_MODEL_PATH:-/models/Qwen_Qwen3.5-9B-Q5_K_M.gguf}
+      - LLAMA_CONTEXT_MODEL_NAME=${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}
+      - LLAMA_CONTEXT_SIZE=${LLAMA_CONTEXT_SIZE:-196608}
     networks:
       - home-network
 
@@ -317,8 +322,11 @@ services:
       - COMFYUI_CONTAINER_NAME=comfyui-megapak
       - LLAMA_CONTAINER_NAME=llama-vision
       - LLAMA_API_URL=http://llama:8080
+      - LLAMA_CONTEXT_API_URL=http://llama_context:8080
+      - LLAMA_CONTEXT_MODEL_NAME=${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}
       - PGHOST=postgres
       - CHAPTER_STORAGE=postgres
+      - ELEVENLABS_MODEL_ID=${ELEVENLABS_MODEL_ID:-eleven_v4}
     networks:
       - home-network
 
@@ -391,6 +399,49 @@ services:
       - "99"
       - "--ctx-size"
       - "16384"
+      - "--parallel"
+      - "1"
+      - "--sleep-idle-seconds"
+      - "10"
+      - "--reasoning-budget"
+      - "1024"
+      - "--reasoning-budget-message"
+      - "The reasoning budget is finished. Produce the final response now."
+    volumes:
+      - ./comfy/ComfyUI/models/text_encoders:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - home-network
+
+  llama_context:
+    profiles: ["llama"]
+    container_name: llama-context
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    command:
+      - "--model"
+      - "${LLAMA_CONTEXT_MODEL_PATH:-/models/Qwen_Qwen3.5-9B-Q5_K_M.gguf}"
+      - "--alias"
+      - "${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "--n-gpu-layers"
+      - "99"
+      - "--ctx-size"
+      - "${LLAMA_CONTEXT_SIZE:-196608}"
+      - "--flash-attn"
+      - "on"
+      - "--cache-type-k"
+      - "q8_0"
+      - "--cache-type-v"
+      - "q8_0"
       - "--parallel"
       - "1"
       - "--sleep-idle-seconds"
@@ -485,8 +536,11 @@ services:
       - GPU_SERVICE_SWITCHING=1
       - HOME_API_URL=http://home:8080
       - LLAMA_API_URL=http://llama:8080
+      - LLAMA_CONTEXT_API_URL=http://llama_context:8080
+      - LLAMA_CONTEXT_MODEL_NAME=${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}
       - PGHOST=postgres
       - CHAPTER_STORAGE=postgres
+      - ELEVENLABS_MODEL_ID=${ELEVENLABS_MODEL_ID:-eleven_v4}
     deploy:
       resources:
         reservations:
