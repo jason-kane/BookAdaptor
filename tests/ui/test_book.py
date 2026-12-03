@@ -27,7 +27,7 @@ def test_book_lora_training_feedback_and_button(book_ui, state, monkeypatch):
     assert button.has_attr('disabled') == (state in lora_training.ACTIVE)
     assert button.has_attr('href') == (state not in lora_training.ACTIVE)
     assert soup.select_one('strong').text == '<Ink>'
-    assert soup.select_one('#book-lora-training')['hx-trigger'] == 'every 5s'
+    assert '/lora-training-ws?' in soup.select_one('#book-lora-training')['data-lora-websocket']
     assert soup.select_one('a')['href'].endswith(f'?draft={draft["id"]}&step=4')
     if state == 'training':
         assert soup.select_one('progress')['value'] == '25'
@@ -59,7 +59,7 @@ def test_book_tabs_load_chapters_metadata_and_character_panel(book_ui):
     response = ui.client.get(ui.url + '/')
     assert response.status_code == 200
     soup = BeautifulSoup(response.data, 'html.parser')
-    assert {tab['panel'] for tab in soup.select('wa-tab')} == {'meta', 'chapters', 'characters'}
+    assert {tab['panel'] for tab in soup.select('wa-tab')} == {'meta', 'chapters', 'characters', 'title-page', 'chapter-page', 'textoviva', 'source'}
     assert 'Chapter One' in response.text
     assert soup.select_one('[name="pretty_title"]')
     assert soup.select_one('[name="subtitle"]')
@@ -140,7 +140,7 @@ def test_book_lora_multiselect_saves_multiple_and_clears(book_ui):
     assert ui.book.config['default_loras'] == ['a', 'b']
     soup = BeautifulSoup(response.text, 'html.parser')
     assert soup.select_one('wa-select[multiple]')
-    assert len(soup.select('wa-option[selected]')) == 2
+    assert len(soup.select('wa-select[multiple] wa-option[selected]')) == 2
     assert ui.client.put(ui.url + '/', data={'default_loras': '[]'}).status_code == 200
     assert ui.book.config['default_loras'] == []
     assert ui.client.put(ui.url + '/', data={'default_loras': '["unknown"]'}).status_code == 400
@@ -230,7 +230,7 @@ def test_lora_wizard_rejects_invalid_progress_and_images(book_ui, tmp_path, monk
     ui.scope['url_for'] = lambda endpoint, **kw: (ui.url + '/loras/new?draft=' + kw['draft'] + '&step=' + str(kw['step']))
     response = ui.client.post(ui.url + '/loras/new', data={'name': 'Test', 'concept': 'Ink', 'trigger': 'ink'})
     location = response.headers['Location']
-    assert 'Select at least one' in ui.client.post(location).text
+    assert 'Select between' in ui.client.post(location).text
     response = ui.client.post(location, data={'source_images': '../outside.png'})
     assert 'no longer available' in response.text
     (tmp_path / 'source').mkdir()
@@ -324,7 +324,7 @@ def test_remove_image_at_captions_preserves_other_edits_and_source(book_ui, tmp_
     assert not (folder / 'b.txt').exists()
     assert (folder / 'a.txt').read_text().strip() == 'ink, edited caption'
     assert (source / 'b.png').read_bytes() == b'original source'
-    assert 'Keep at least one image' in ui.client.post(url, data={'remove_image': 'a'}).text
+    assert 'Keep at least 30 images' in ui.client.post(url, data={'remove_image': 'a'}).text
     saved['status'] = 'queued'
     lora_wizard.save(ui.book, saved)
     assert ui.client.post(url, data={'remove_image': 'a'}).status_code == 409
@@ -385,7 +385,7 @@ def test_caption_autosave_persists_each_entry_and_last_modified_target(book_ui, 
     assert soup.select_one('#lora-image-b')['data-save-url'] == endpoint + 'b'
     assert soup.select_one('#lora-image-b [data-image-save-status]')
     assert json.loads(soup.select_one('#lora-image-a wa-select')['data-saved-characters']) == ['tip']
-    assert soup.select_one('script[src*="lora-wizard.js"]')['src'].endswith('?v=wand-6')
+    assert soup.select_one('script[src*="lora-wizard.js"]')['src'].startswith('/static/js/lora-wizard.js?v=')
     assert ui.client.patch(endpoint + 'b', json={'character_tags': []}).status_code == 200
     assert ui.client.patch(endpoint + 'b', json={'caption': 'x' * 4001}).status_code == 400
     assert ui.client.patch(endpoint + 'b', json={'character_tags': ['unknown']}).status_code == 400
@@ -451,7 +451,7 @@ def test_book_character_delete_uses_book_scope_and_refreshes_tabs(book_ui, monke
     assert 'Cannot read chapter' in response.text
 
 
-def test_book_character_tabs_sort_by_total_audio_seconds(book_ui):
+def test_book_character_tabs_sort_by_weighted_appearances(book_ui, monkeypatch):
     from unittest.mock import Mock
     ui = book_ui
     ui.store.get_all_characters.return_value = {
@@ -459,7 +459,9 @@ def test_book_character_tabs_sort_by_total_audio_seconds(book_ui):
         'long': {'name': 'Long speech', 'audio_appearances': 1},
         'zero_z': {'name': 'Zed'}, 'zero_a': {'name': 'Alice'},
     }
-    ui.store.book_audio_durations = Mock(return_value={'many_short': 10, 'long': 120})
+    from artifact_editor.characters import appearance_counts
+    monkeypatch.setattr(appearance_counts, 'appearance_counts', lambda *args: {
+        'many_short': {'audio': 10}, 'long': {'visual': 30}})
     soup = BeautifulSoup(ui.client.get(ui.url + '/characters').text, 'html.parser')
     assert [tab['data-character-tag'] for tab in soup.select('wa-tab[data-character-tag]')] == [
         'long', 'many_short', 'zero_a', 'zero_z',

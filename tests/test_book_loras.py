@@ -9,7 +9,7 @@ from artifact_editor import loras
 def test_defaults_snapshot_and_explicit_empty(monkeypatch):
     config = SimpleNamespace(get_config=lambda path: {'default_loras': ['a.safetensors', 'b.safetensors']})
     monkeypatch.setitem(sys.modules, 'artifact_editor.config', config)
-    chapter = SimpleNamespace(bookdir='book')
+    chapter = SimpleNamespace(get_image_style=lambda image: None, bookdir='book')
     image = BeautifulSoup('<image/>', 'xml').image
     assert loras.image_selection(chapter, image) == ['a.safetensors', 'b.safetensors']
     monkeypatch.setattr(config, 'get_config', lambda path: {'default_loras': ['c.safetensors']})

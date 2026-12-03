@@ -35,7 +35,7 @@ def load_views(relative, **collaborators):
     tree.body = [n for n in tree.body if not isinstance(n, (ast.Import, ast.ImportFrom))
                  or isinstance(n, ast.ImportFrom) and n.module == '__future__']
     scope = dict(vars(flask), __name__='ui_test_' + path.parent.name,
-                 __file__=str(path), os=os, glob=glob, json=json, re=re,
+                 __file__=str(path), __spec__=None, __package__=collaborators.pop('__package__', '.'.join(Path(relative).parent.parts)), os=os, glob=glob, json=json, re=re,
                  shutil=shutil, tempfile=tempfile, uuid=uuid, datetime=datetime,
                  Path=Path, Any=Any, Concatenate=Concatenate, ParamSpec=ParamSpec,
                  TypeVar=TypeVar, Callable=Callable, wraps=wraps, unicodedata=unicodedata,
@@ -47,6 +47,7 @@ def load_views(relative, **collaborators):
 def make_app(views, prefix):
     app = flask.Flask(__name__)
     app.testing = True
+    app.url_build_error_handlers.append(lambda error, endpoint, values: '/' + endpoint)
     app.register_blueprint(views.bp, url_prefix=prefix)
     app.jinja_loader = ChoiceLoader([
         FileSystemLoader(str(Path(views.__file__).parent / 'templates')),
@@ -77,12 +78,22 @@ def workflow_ui(tmp_path):
 
 
 @pytest.fixture
-def library_ui(tmp_path):
+def library_ui(tmp_path, monkeypatch):
+    from artifact_editor.library import storage
+    from artifact_editor.author.profile import bibliography, bibliography_groups
+    import cpu_queue
+    client = Mock()
+    client.scan_iter.return_value = []
+    client.get.return_value = None
+    monkeypatch.setattr(cpu_queue, 'connection', lambda: client)
+    monkeypatch.setattr(storage, "location_roots", lambda: {
+        "active": tmp_path, "storage": tmp_path.parent / "stored", "shelf": tmp_path.parent / "shelf"})
     def author(name):
         return SimpleNamespace(name=name, pretty_name=name,
             authordir=str(tmp_path / name), books=[], inventory_books=Mock())
     views, scope = load_views('artifact_editor/library/views.py',
         const=SimpleNamespace(LIBRARY_DIR=str(tmp_path), SOUND_DIR=str(tmp_path / 'sounds')),
+        bibliography=bibliography, bibliography_groups=bibliography_groups,
         Author=Mock(side_effect=author), tools=SimpleNamespace(
             get_bookdir=lambda a, t: f'{a}/{t}',
             get_chapterdir=lambda a, t, n: f'{a}/{t}/chapter/{n:04d}'))
@@ -166,15 +177,25 @@ def chapter_ui(tmp_path, monkeypatch):
     timeline = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(timeline)
     monkeypatch.setitem(sys.modules, spec.name, timeline)
+    boundary_spec = importlib.util.spec_from_file_location(
+        'artifact_editor.chapter.phrase_boundaries', ROOT / 'src/artifact_editor/chapter/phrase_boundaries.py')
+    boundaries = importlib.util.module_from_spec(boundary_spec)
+    boundary_spec.loader.exec_module(boundaries)
+    monkeypatch.setitem(sys.modules, boundary_spec.name, boundaries)
     monkeypatch.setitem(sys.modules, 'artifact_editor.phrases.htmx', SimpleNamespace(
         chapter_timing_updates=lambda chapter: '<div>updated timing</div>'))
+    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path), FPS=24))
     tree = BeautifulSoup('<chapter><paragraph index="0"><image index="0" description="A door" src="door.png" animated_src="door.mp4"/><phrase index="0" duration="2" frames="48">A door.</phrase><silence index="0" duration="1" frames="24"/></paragraph></chapter>', 'xml')
-    chapter = SimpleNamespace(language='english', config={}, mood='', theme='',
+    chapter = SimpleNamespace(author=SimpleNamespace(name='Writer', pretty_name='Writer'),
+        title='Book', chapter_title='Chapter One', number=1, bookdir='book', language='english', config={}, mood='', theme='',
         get_xml=lambda: tree, get_chapterdir=lambda: 'book/chapter/0001',
         chapterdir='book/chapter/0001', load_delta=Mock(return_value={'ops': [{'insert': 'A door.\n'}]}),
         load_txt=Mock(return_value='A door.'), save_config=Mock(), set_chapter_title=Mock(),
         save_timeline=Mock(), save_images=Mock(), save_timing=Mock(),
         speakers=lambda: ['Narrator'], kwargs={})
+    from artifact_editor.book import pages
+    monkeypatch.setattr(pages, 'book_for', lambda chapter: SimpleNamespace(
+        author=chapter.author, title=chapter.title, config={'title_page_delta': {'ops': []}, 'chapter_page_delta': {'ops': []}}))
     identity = lambda *a: None
     views, scope = load_views('artifact_editor/chapter/views.py',
         __package__='artifact_editor.chapter', flask=flask, BeautifulSoup=BeautifulSoup,
@@ -194,24 +215,47 @@ def chapter_ui(tmp_path, monkeypatch):
 @pytest.fixture
 def book_ui(tmp_path, monkeypatch):
     from artifact_editor import loras
-    from artifact_editor.book import librivox
+    from artifact_editor.book import librivox, lora_wizard
+    from artifact_editor.book import textoviva, lora_training
+    monkeypatch.setattr(textoviva, 'availability', lambda book: {})
+    monkeypatch.setattr(textoviva, 'chapter_updates', lambda book: [])
+    monkeypatch.setattr(lora_training, 'reconcile_trainer', Mock())
+    import gpu_service, redis
+    monkeypatch.setattr(gpu_service, 'queue_manual_switch', Mock())
+    monkeypatch.setattr(redis, 'Redis', Mock())
+    # Route tests use small image sets; full dataset bounds are tested in test_lora_training.
+    monkeypatch.setattr(lora_wizard, 'MIN_TRAINING_IMAGES', 1)
     monkeypatch.setattr(librivox, 'import_status', lambda *args: {})
     from html import escape
     author = SimpleNamespace(name='Writer', pretty_name='Writer')
-    book = SimpleNamespace(bookdir=str(tmp_path), config={}, title='Book', subtitle='',
+    book = SimpleNamespace(author=author, bookdir=str(tmp_path), config={}, title='Book', subtitle='',
         bookurl='/library/Writer/Book/', set_book_metadata_url='/library/Writer/Book/', save_config=Mock(),
         input_field=lambda label, name, value: f'<input name="{name}" value="{value}">',
         choice_field=lambda label, name, value, choices: f'<select name="{name}"></select>')
     store = SimpleNamespace(get_all_characters=Mock(return_value={}), save_characters=Mock(),
                             book_audio_durations=Mock(return_value={}),
                             name_to_tag=lambda s: s.lower().replace(' ', '_'))
-    constants = SimpleNamespace(LIBRARY_DIR=str(tmp_path), DEFAULT_IMAGE_TEMPLATE='t2i.zit-paragraph',
+    from artifact_editor.characters import appearance_counts
+    monkeypatch.setattr(appearance_counts, 'appearance_counts', Mock(return_value={}))
+    from cpu_queue import connection
+    import cpu_queue
+    from unittest.mock import MagicMock
+    redis_client = MagicMock()
+    redis_client.__enter__.return_value = redis_client
+    redis_client.get.return_value = None
+    redis_client.hgetall.return_value = {}
+    monkeypatch.setattr(cpu_queue, 'connection', lambda: redis_client)
+    constants = SimpleNamespace(LIBRARY_DIR=str(tmp_path), STORAGE_DIR=str(tmp_path / 'stored'),
+        SHELF_DIR=str(tmp_path / 'shelf'), DEFAULT_IMAGE_TEMPLATE='t2i.zit-paragraph',
         COMFY_DIRS={'artifactserver': {'WORKFLOW_TEMPLATES_DIR': str(ROOT / 'templates')}})
     import sys
     monkeypatch.setitem(sys.modules, 'const', constants)
     views, scope = load_views('artifact_editor/book/views.py',
         const=constants,
-        Author=Mock(return_value=author), Book=Mock(return_value=book), Chapter=Mock(),
+        Author=Mock(return_value=author), Book=Mock(return_value=book), Chapter=Mock(return_value=SimpleNamespace(
+            author=author, title='Book', number=1, language='english', bookdir=str(tmp_path),
+            chapterdir=str(tmp_path / 'chapter/0001'), config=book.config,
+            get_xml=lambda: __import__('bs4').BeautifulSoup('<chapter/>', 'xml'))),
         loras=SimpleNamespace(normalize=loras.normalize, catalog=lambda: [{'filename': 'a', 'name': 'A'}, {'filename': 'b', 'name': 'B'}]), escape=escape,
         character_store=store, character_htmx=SimpleNamespace(character_data=lambda *a: '<article>Character</article>'),
         chapter_htmx=SimpleNamespace(chapter_list=lambda **kw: '<article>Chapter One</article>'),

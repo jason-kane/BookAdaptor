@@ -66,6 +66,7 @@ def test_caption_submission_is_idempotent_and_targets_local_vision(tmp_path, mon
 
 def test_removed_image_result_is_ignored_during_caption_generation(tmp_path, monkeypatch):
     from werkzeug.datastructures import MultiDict
+    monkeypatch.setattr(wizard, 'MIN_TRAINING_IMAGES', 1)
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     book = SimpleNamespace(bookdir='Writer/Book')
     draft = wizard.create(book, {'name': 'Ink', 'concept': 'Ink', 'trigger': 'ink'})

@@ -1,4 +1,5 @@
 import json
+import artifact_editor
 import sys
 from types import SimpleNamespace
 
@@ -42,7 +43,7 @@ def test_register_recovers_finished_adapter_after_registration_failure(training_
     book, draft, folder = training_draft
     from artifact_editor import loras
     saved = {}
-    monkeypatch.setitem(sys.modules, 'artifact_editor.config', SimpleNamespace(
+    monkeypatch.setattr(artifact_editor, 'config', SimpleNamespace(
         get_config=lambda path: {},
         save_config=lambda path, settings: saved.update(settings)))
     monkeypatch.setattr(loras, 'catalog', lambda: [])
@@ -82,7 +83,7 @@ def test_training_waits_for_gpu_then_records_failure(training_draft, monkeypatch
 def test_success_registers_final_adapter_and_selects_book(training_draft, monkeypatch, tmp_path):
     book, draft, folder = training_draft
     saved = {}
-    monkeypatch.setitem(sys.modules, 'artifact_editor.config', SimpleNamespace(
+    monkeypatch.setattr(artifact_editor, 'config', SimpleNamespace(
         get_config=lambda path: {'default_loras': ['existing']},
         save_config=lambda path, value: saved.update(value)))
     from artifact_editor import loras

@@ -5,9 +5,10 @@ import pytest
 
 def test_sections_load_from_delta_then_persist_edits(chapter_ui):
     ui = chapter_ui
-    assert ui.client.get('/chapter/sections').json == [{'typesetting_method': 'verse', 'ops': [{'insert': 'A door.\n'}]}]
-    sections = [{'typesetting_method': 'plain', 'ops': [{'insert': 'Revised.\n'}]}]
-    assert ui.client.post('/chapter/sections', data={'sections': json.dumps(sections)}).status_code == 200
+    assert ui.client.get('/chapter/sections').json == [{'section_type': 'chapter_text', 'typesetting_method': 'verse', 'ops': [{'insert': 'A door.\n'}]}]
+    sections = [{'section_type': 'chapter_text', 'typesetting_method': 'plain', 'ops': [{'insert': 'Revised.\n'}]}]
+    revision = ui.client.get('/chapter/sections').headers['ETag']
+    assert ui.client.post('/chapter/sections', data={'sections': json.dumps(sections)}, headers={'If-Match': revision}).status_code == 200
     assert ui.client.get('/chapter/sections').json == sections
     path = ui.root / 'book/chapter/0001/english/chapter.sections.json'
     assert json.loads(path.read_text()) == sections
@@ -21,7 +22,7 @@ def test_sections_reject_invalid_edits_without_writing(chapter_ui, sections):
 
 def test_sections_fall_back_to_plain_text(chapter_ui):
     chapter_ui.chapter.load_delta.return_value = None
-    assert chapter_ui.client.get('/chapter/sections').json == [{'typesetting_method': 'verse', 'ops': [{'insert': 'A door.'}]}]
+    assert chapter_ui.client.get('/chapter/sections').json == [{'section_type': 'chapter_text', 'typesetting_method': 'verse', 'ops': [{'insert': 'A door.'}]}]
 
 
 def test_title_edit_is_saved(chapter_ui):
@@ -58,7 +59,7 @@ def test_text_previews_serve_correct_artifacts(chapter_ui, kind, filename):
     assert chapter_ui.client.get('/chapter/preview/other.png').status_code == 404
 
 
-@pytest.mark.parametrize('kind,index', [('image', 0), ('phrase', 0), ('silence', 0)])
+@pytest.mark.parametrize('kind,index', [('silence', 0)])
 def test_delete_timeline_item_preserves_other_items_and_saves(chapter_ui, kind, index):
     response = chapter_ui.client.post(f'/chapter/timeline/delete/{kind}/{index}')
     assert response.status_code == 200
@@ -67,7 +68,7 @@ def test_delete_timeline_item_preserves_other_items_and_saves(chapter_ui, kind, 
     chapter_ui.chapter.save_timeline.assert_called_once()
 
 
-@pytest.mark.parametrize('kind,index', [('image', 99), ('unknown', 0)])
+@pytest.mark.parametrize('kind,index', [('image', 99), ('unknown', 0), ('image', 0), ('phrase', 0)])
 def test_delete_invalid_timeline_item_preserves_content(chapter_ui, kind, index):
     before = str(chapter_ui.tree)
     assert chapter_ui.client.post(f'/chapter/timeline/delete/{kind}/{index}').status_code == 400

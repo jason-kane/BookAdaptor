@@ -11,7 +11,7 @@ def test_library_inventory_excludes_internal_and_hidden_directories(library_ui):
     response = ui.client.get('/library/')
     assert response.status_code == 200
     assert [c.args[0] for c in ui.scope['Author'].call_args_list] == ['A Author', 'Z Author']
-    assert [n.text for n in BeautifulSoup(response.data, 'html.parser').select('h2')] == ['A Author', 'Z Author']
+    assert [n.text.strip() for n in BeautifulSoup(response.data, 'html.parser').select('h2 a')] == ['A Author', 'Z Author']
 
 
 def test_book_cards_navigate_to_book_and_request_cover(library_ui):
@@ -19,10 +19,10 @@ def test_book_cards_navigate_to_book_and_request_cover(library_ui):
     author = SimpleNamespace(name='Writer', pretty_name='Writer', books=[SimpleNamespace(title='A Book')], inventory_books=lambda: None)
     library_ui.scope['Author'].return_value = author
     library_ui.scope['Author'].side_effect = None
-    (library_ui.root / 'Writer').mkdir()
+    (library_ui.root / 'Writer/A Book').mkdir(parents=True)
     response = library_ui.client.get('/library/')
     soup = BeautifulSoup(response.data, 'html.parser')
-    assert soup.select_one('.card-link')['href'] == '/library.book.table_of_contents?author=Writer&title=A Book'
+    assert soup.select_one('.library-book a')['href'] == '/library.book.table_of_contents?author=Writer&title=A Book'
     assert soup.select_one('img')['src'] == '/library.book_cover?author=Writer&title=A Book'
 
 
@@ -58,7 +58,8 @@ def test_book_cover_serves_existing_or_copies_first_chapter_cover(library_ui, fa
     source.write_bytes(b'cover bytes')
     response = library_ui.client.get('/library/Writer/Book/cover.png')
     assert response.status_code == 200 and response.data == b'cover bytes'
-    assert (folder / 'cover.png').read_bytes() == b'cover bytes'
+    assert source.read_bytes() == b'cover bytes'
+    assert (folder / 'cover.png').exists() is (not fallback)
 
 
 @pytest.mark.parametrize('fallback', [False, True])
