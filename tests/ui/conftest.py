@@ -16,7 +16,9 @@ from types import SimpleNamespace
 import unicodedata
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Concatenate, ParamSpec, TypeVar
+from collections.abc import Callable
+from functools import wraps
 from unittest.mock import Mock
 
 import flask
@@ -35,7 +37,8 @@ def load_views(relative, **collaborators):
     scope = dict(vars(flask), __name__='ui_test_' + path.parent.name,
                  __file__=str(path), os=os, glob=glob, json=json, re=re,
                  shutil=shutil, tempfile=tempfile, uuid=uuid, datetime=datetime,
-                 Path=Path, Any=Any, unicodedata=unicodedata,
+                 Path=Path, Any=Any, Concatenate=Concatenate, ParamSpec=ParamSpec,
+                 TypeVar=TypeVar, Callable=Callable, wraps=wraps, unicodedata=unicodedata,
                  logger=SimpleNamespace(log=lambda _: Mock()), **collaborators)
     exec(compile(tree, str(path), 'exec'), scope)
     return SimpleNamespace(**scope), scope
@@ -223,7 +226,11 @@ def book_ui(tmp_path, monkeypatch):
 @pytest.fixture
 def author_ui(tmp_path):
     author = SimpleNamespace(name='Writer', pretty_name='Writer', authordir=str(tmp_path))
-    views, scope = load_views('artifact_editor/author/views.py', Author=Mock(return_value=author))
+    from artifact_editor.author.profile import safe_name, write_json
+    views, scope = load_views('artifact_editor/author/views.py', Author=Mock(return_value=author),
+        safe_name=safe_name, write_json=write_json,
+        const=SimpleNamespace(LIBRARY_DIR=str(tmp_path.parent)))
+    scope['author_directory'] = lambda name: tmp_path
     app = make_app(views, '/library/<author>')
     app.jinja_env.globals['url_for'] = lambda endpoint, **kw: '/' + endpoint
     return SimpleNamespace(client=app.test_client(), root=tmp_path, scope=scope)
