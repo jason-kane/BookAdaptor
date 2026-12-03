@@ -433,7 +433,7 @@ def get_chapterdir(
     author_name: str, title: str | None = None, chapter_number: int | None = None
 ) -> str:
     # this is hacky shit, obsolete.
-    log.warning(
+    log.debug(
         "Obsolete get_chapterdir called with %s, %s, %s",
         author_name,
         title,
@@ -699,6 +699,9 @@ def extract_frames(videofile, frame_dir):
         os.makedirs(frame_dir, exist_ok=True)
         cmd = [
             "/usr/bin/ffmpeg",
+            "-hide_banner",
+            "-loglevel", "warning",
+            "-nostats",
             "-nostdin",
             "-y",
             "-i",
@@ -759,6 +762,9 @@ def assemble_mp4(
 
     cmd = [
         "/usr/bin/ffmpeg",
+        "-hide_banner",
+        "-loglevel", "warning",
+        "-nostats",
         "-nostdin",
         "-y",
         "-thread_queue_size",

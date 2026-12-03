@@ -1967,7 +1967,7 @@ class Chapter:
             workflow["last_link_id"] = scaled_link_id
 
         if image_xml.name == "image" and video_index in (None, ""):
-            from artifact_editor.loras import image_selection, apply_to_workflow
+            from artifact_editor.loras import apply_to_workflow, image_selection
             if "zit" in workflow_name.lower():
                 apply_to_workflow(workflow, image_selection(self, image_xml))
                 if image_xml.attrs.get("styler_sample") != "true":
@@ -2428,7 +2428,8 @@ class Chapter:
         return image_xml.find_next_sibling("image") is None
 
     def get_scene(self, image_xml: Tag) -> dict[str, Any]:
-        from .scenes import setting_description, time_of_day, lighting
+        from .plot_outline import shot_plot_context
+        from .scenes import lighting, setting_description, time_of_day
         ch = {}
         character_tags = {}
         characters = as_str(image_xml.attrs.get("scene_characters") or "").split(",")
@@ -2897,12 +2898,12 @@ class Chapter:
             return self.soup
 
         if self.soup is not None:
-            log.info("Chapter XML already loaded")
+            log.debug("Chapter XML already loaded")
             if not force:
-                log.info("Cache hit")
+                log.debug("Cache hit")
                 return self.soup
             else:
-                log.info("** Forced reload of chapter XML **")
+                log.debug("** Forced reload of chapter XML **")
 
         if uses_postgres():
             from artifact_editor.db.chapter_content import load_content
@@ -3057,16 +3058,16 @@ class Chapter:
 
         # Start with and config for the parent book
         if os.path.exists(os.path.join(const.LIBRARY_DIR, self.bookdir)):
-            log.info("Loading config", bookdir=self.bookdir)
+            log.debug("Loading config", bookdir=self.bookdir)
             unified_config = config.get_config(self.bookdir).copy()
         else:
-            log.info("Book config not found", bookdir=self.bookdir)
+            log.debug("Book config not found", bookdir=self.bookdir)
             unified_config = {}
         # log.info(f"Got parent configdict: {unified_config}")
 
         # is there a chapter config?
         if os.path.exists(os.path.join(const.LIBRARY_DIR, self.chapterdir)):
-            log.info("Augmenting config", chapterdir=self.chapterdir)
+            log.debug("Augmenting config", chapterdir=self.chapterdir)
             try:
                 chapter_configdict = config.get_config(self.chapterdir)
             except json.JSONDecodeError:
@@ -3076,7 +3077,7 @@ class Chapter:
                 )
                 chapter_configdict = {}
         else:
-            log.info("Chapter config not found", chapterdir=self.chapterdir)
+            log.debug("Chapter config not found", chapterdir=self.chapterdir)
             chapter_configdict = {}
 
         # ultimate default with the path values
@@ -3117,7 +3118,7 @@ class Chapter:
         mplan = self.get_masterplan()
         saved = camera.load_camera(self)
         if saved and not force:
-            log.info("Camera loaded from disk, skipping build_frame_to_camera")
+            log.debug("Camera loaded from disk, skipping build_frame_to_camera")
             return
 
         if not mplan.words:
@@ -3272,8 +3273,9 @@ class Chapter:
         return None
 
     def get_all_audio_tracks(self) -> list[str]:
-        from .timeline import chapter_audio_tracks
         from artifact_editor.phrases.phrases import wav_append_delay
+
+        from .timeline import chapter_audio_tracks
 
         return chapter_audio_tracks(self, const.LIBRARY_DIR, wav_append_delay)
 

@@ -8,7 +8,10 @@ from pyfiglet import Figlet
 import structlog
 import sys
 
-logging.basicConfig(format="%(message)s", stream=sys.stdout, level=logging.DEBUG)
+# Normal runs show job milestones and problems. Opt in to frame-level detail
+# with LOG_LEVEL=DEBUG when diagnosing a render.
+LOG_LEVEL = logging.getLevelNamesMapping().get(os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO)
+logging.basicConfig(format="%(message)s", stream=sys.stdout, level=LOG_LEVEL)
 
 # pillow is noisy as hell.
 logging.getLogger("PIL").setLevel(logging.INFO)
@@ -80,6 +83,7 @@ logging.getLogger("httpcore").setLevel(logging.INFO)
 # rich_handler = RichHandler(rich_tracebacks=True)
 # logging.getLogger().handlers = [rich_handler]
 structlog.configure(
+    wrapper_class=structlog.make_filtering_bound_logger(LOG_LEVEL),
     processors=[
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso"),

@@ -1,3 +1,11 @@
+# Error panels
+
+- TODO: Standardize a copy-to-clipboard icon beside error headings across the application. Copy the full traceback with the error, provide accessible copy/success feedback, and retain concise visible error text. Director's comparison failure panel is the first implementation.
+
+# Director
+
+- TODO: Let the Director make sub-phrase video changes: briefly cut to a crowd reaction (or another supporting image), then return to the core story image while narration continues. Support insert timing and duration within a phrase without splitting or retiming its audio.
+
 # Jul 3
 
 ## Scene
@@ -168,7 +176,7 @@ Sound Effects.  Think knocking on the door at the end of Monkeys Paw.
 
     
     TODO:
-        Apply Style is broken        
+        DONE Apply Style targets the selected stable image ID, including reordered/sparse timelines, and handles deleted images without modifying another image.
         Re-Prompt and Redraw All Images (untested)
         rebuild prompt from Metadata only updates the T5 prompt
         enhance prompt (untested)
@@ -194,7 +202,7 @@ Sound Effects.  Think knocking on the door at the end of Monkeys Paw.
     BUG Location clickers are broken
 
     BUG Only characters listed in scene characters (ie: 1:1 with characters.json tags) should appear
-    BUG rebuild prompt from meta - should use the cosmetic character names, not the tags
+    DONE Rebuild prompt from Meta uses character display names in prose while retaining stable tags for scene metadata and appearance lookups.
 
     BUG Draw This Prompt doesn't refresh the forex panel
 
@@ -203,7 +211,7 @@ Sound Effects.  Think knocking on the door at the end of Monkeys Paw.
     MAYBE FIXED BUG - removing a character from a scene requires a page refresh to remove the detail section for them.
     MAYBE FIXED BUG - adding a character to the scene requires a page refresh to be visible.
 
-    BUG - removing a scene character doesn't remove them from focus_character
+    DONE - removing a scene character clears an invalid focus_character and refreshes the focus selector immediately (including clearing/re-adding the cast).
 
     DONE (differently) Settings should be bookmark-ble
 

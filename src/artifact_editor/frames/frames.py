@@ -186,7 +186,7 @@ def draw_frame(
     log.debug(f"{chapterdir=}")
     log.debug(f"{aspect=}")
     log.debug(f"{frame_fn=}")
-    log.info(f"{scroll_lock=}")
+    log.debug(f"{scroll_lock=}")
     log.debug(f"{first_frame_index=}")
     log.debug(f"{frame_index=}")
     log.debug(f"{max_frame_index=}")
@@ -211,7 +211,7 @@ def draw_frame(
     while success is False and failcount < 6:
         failcount += 1
         try:
-            log.info(f'[{frame_index:08}] Top of frame persistence loop (attempt {failcount})')
+            log.debug(f'[{frame_index:08}] Top of frame persistence loop (attempt {failcount})')
             #chapter = typography.page_segment.Chapter(chapterdir, aspect=aspect)
 
             # image_dict is a grab-bag of metadata
@@ -270,8 +270,8 @@ def draw_frame(
             os.makedirs(transition_frame_dir, exist_ok=True)
 
             if not os.path.exists(transition_done):
-                log.error('Transition frames defined but not found for frame', frame_index=frame_index, transition_frame_dir=transition_frame_dir)
-                # not critical, but something is wrong with transitions.
+                # Transition frames are optional; a static cut has none.
+                log.debug('No cached transition frames', frame_index=frame_index, transition_frame_dir=transition_frame_dir)
             else:
                 log.debug(f"Transition frame {transition_frame_dir} already exist...")
 
@@ -298,6 +298,8 @@ def draw_frame(
                     transition_frames.remove("done.flag")
 
             animation_frames = []
+            from artifact_editor.images.animation_source import animation_reuse_allowed
+            reuse_animation = animation_reuse_allowed(image_dict) and not image_dict.get('source_motion')
             for animation_frame_directory_name in sorted(glob(
                 os.path.join(
                     const.LIBRARY_DIR,
@@ -305,8 +307,8 @@ def draw_frame(
                     "animation",
                     f"image_{int(image_dict['index']):06d}_*",
                 )
-            )):
-                log.info(f"Found animation frame directory: {animation_frame_directory_name}")
+            )) if reuse_animation else []:
+                log.debug(f"Found animation frame directory: {animation_frame_directory_name}")
             
                 if os.path.exists(animation_frame_directory_name):
                     animation_frames += tools.expand_dir(
@@ -314,7 +316,7 @@ def draw_frame(
                         reverse=False
                     )
 
-                    log.info(
+                    log.debug(
                         'Animation frames loaded:  %s', 
                         len(animation_frames)
                     )
@@ -326,7 +328,7 @@ def draw_frame(
             # making the numbered-video search loop forever on JPEG inputs.
             image_stem = os.path.splitext(ii_pfn)[0]
             base_video_fn = image_stem + ".mp4"
-            if not animation_frames and os.path.exists(base_video_fn) and not image_dict.get("source_motion"):
+            if reuse_animation and not animation_frames and os.path.exists(base_video_fn):
                 # no frames.. but we have a video?  no problem.
                 video_index = 0
                 finding_frames = True
@@ -345,7 +347,7 @@ def draw_frame(
                         video_filename = f"{image_stem}_{video_index:02d}.mp4"
 
                     if os.path.exists(video_filename):
-                        log.info(f"Animation video found for {video_filename}, extracting frames...")
+                        log.debug(f"Animation video found for {video_filename}, extracting frames...")
                         os.makedirs(animate_frame_dir, exist_ok=True)
                         
                         tools.extract_frames(
@@ -356,7 +358,7 @@ def draw_frame(
                             os.path.join(animate_frame_dir, "*.png"), 
                             reverse=False
                         )
-                        log.info(
+                        log.debug(
                             'Animation frames extracted from video:  %s', 
                             len(animation_frames)
                         )
@@ -377,7 +379,7 @@ def draw_frame(
             if image_list in [None, []] and animation_frames in [None, []]:
                 # TODO: Optional zoom/pan effects for still images, without
                 # requiring an image-to-video generation workflow.
-                log.info(f"Static image: {ii_pfn}")
+                log.debug(f"Static image: {ii_pfn}")
                 image_list = itertools.cycle(
                     [
                         ii_pfn,
@@ -412,6 +414,13 @@ def draw_frame(
                 last_image_pfn = image_pfn
 
             fullscreen = image_dict.get("fullscreen", False)
+            citation = {}
+            if image_dict.get('source_image'):
+                from types import SimpleNamespace
+                from pathlib import Path
+                from artifact_editor.book.source import citation as source_citation
+                book_root = Path(const.LIBRARY_DIR) / paragraphdir.split('/chapter/')[0]
+                citation = source_citation(SimpleNamespace(bookdir=book_root), image_dict['source_image'])
             image_stat = os.stat(image_pfn)
             frame_inputs = {
                 "text_source": "chapter-png",
@@ -438,6 +447,8 @@ def draw_frame(
                                              (const.IMG_TARGET_WIDTH, const.IMG_TARGET_HEIGHT))
                 if image_dict.get("source_motion") else None,
             }
+            if image_dict.get('source_image'):
+                frame_inputs['citation'] = citation
             if not force and frame_is_current(frame_fn, frame_inputs):
                 return
             invalidate_frame_metadata(frame_fn)
@@ -460,7 +471,7 @@ def draw_frame(
                     )
                     raise ValueError('No scroll_lock set for non-fullscreen frame!')
 
-                log.info('Finding text_image for phrase with id %s_%s', paragraph_index, phrase_id)
+                log.debug('Finding text_image for phrase with id %s_%s', paragraph_index, phrase_id)
                 # phrase_str = f"{paragraph_index}_{phrase_id}"
                 phrase_xml = chapter.get_phrase(phrase_id)
 
@@ -481,10 +492,10 @@ def draw_frame(
                     log.error(f"! Failed to generate text image for phrase {phrase_id} !")
                     raise Exception(f"Failed to generate text image for phrase {phrase_id}")
             else:
-                log.info('Fullscreen image, no text_image needed')
+                log.debug('Fullscreen image, no text_image needed')
 
             if aspect == "widescreen":
-                log.info('Creating widescreen canvas')
+                log.debug('Creating widescreen canvas')
                 # make an output dimensioned canvas
                 canvas = Image.new("RGBA", size=(G["HSIZE"], G["VSIZE"]), color="black")
 
@@ -585,7 +596,7 @@ def draw_frame(
                 if fullscreen:
                     # better have the right aspect ratio
                     if not changed and imaginative_image.size != G["SIZE"]:
-                        log.info(f"Resizing imaginative image from {imaginative_image.size} to {G['SIZE']}")
+                        log.debug(f"Resizing imaginative image from {imaginative_image.size} to {G['SIZE']}")
                         imaginative_image = imaginative_image.resize(G["SIZE"])
 
                     canvas.paste(
@@ -623,7 +634,7 @@ def draw_frame(
                         continue
 
             elif aspect == "portrait":
-                log.info('Creating portrait canvas for frame')
+                log.debug('Creating portrait canvas for frame')
                 # make an output dimensioned canvas
                 # gasps from gramps, hi gramps
                 canvas = Image.new(
@@ -683,7 +694,7 @@ def draw_frame(
                     )
 
                     # text on the bottom, centered
-                    log.info(
+                    log.debug(
                         'Pasting text_image (%s) on canvas @ %sx%s',
                         text_image.size,
                         (canvas.width - text_image.width) // 2,
@@ -698,9 +709,11 @@ def draw_frame(
                         )
                     )
 
+            from artifact_editor.images.citation import overlay as overlay_citation
+            overlay_citation(canvas, citation)
             canvas.save(frame_fn)
             save_frame_metadata(frame_fn, frame_inputs)
-            log.info(f"[{frame_index:08}/{max_frame_index:08}] Saved {frame_fn}")
+            log.debug(f"[{frame_index:08}/{max_frame_index:08}] Saved {frame_fn}")
             success = True
         except Exception as err:
             log.error(f"Error drawing frame {frame_index}: {err}")
@@ -710,7 +723,7 @@ def draw_frame(
     if not success:
         raise RuntimeError(f"Failed to draw frame {frame_index} after {failcount} attempts")
     publish_frame_completion(chapter, aspect, frame_index, chapter_identity)
-    log.info(f"[{frame_index:08}/{max_frame_index:08}] draw_frame() complete")
+    log.debug(f"[{frame_index:08}/{max_frame_index:08}] draw_frame() complete")
 
 
 def hpan(image_pfn, imaginative_image, first_frame: int, this_frame:int, last_frame:int):
@@ -785,5 +798,5 @@ def clear_cache(chapter):
     r = redis.Redis(host="redis")
     pattern = f"segment:{chapter.key}:*"
     for key in r.scan_iter(pattern):
-        log.info(f'Deleting cache key {key.decode("utf-8")}')
+        log.debug(f'Deleting cache key {key.decode("utf-8")}')
         r.delete(key)

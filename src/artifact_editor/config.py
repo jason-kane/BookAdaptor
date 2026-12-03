@@ -45,7 +45,7 @@ def get_config(chapterdir: str) -> dict[str, str]:
         'config.json'
     )
     
-    log.info(f'Opening {pfn}')
+    log.debug('Opening %s', pfn)
     config = {}
     if os.path.exists(pfn):
         with open(pfn, 'r') as h:

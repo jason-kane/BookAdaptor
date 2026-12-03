@@ -302,6 +302,9 @@ The review/apply service retains its existing writable workspace. Configure
 `OLLAMA_BASE_URL` and `OPENAI_API_KEY` on `polish_worker`; credentials are never
 stored with job evidence or sent to the browser. The local request unloads its
 model after generation (`keep_alive=0`). No generation is initiated on page load.
+For Compose, put the OpenAI key in the ignored, mode-600 repository-root `.env`
+file and recreate `polish_worker` to apply it. `.env.example` contains a blank
+template.
 
 ## Code validation and bounded correction
 

@@ -501,7 +501,7 @@ def str_prompt(
 
         set_cached_prompt(prompt, content, format="txt")
 
-    log.info("LLM response is: %s", content)
+    log.info("LLM text response received")
     return content
 
 
@@ -523,7 +523,7 @@ def str_fast_prompt(prompt, system_prompt="You are a helpful assistant.", force=
     if os.path.exists(outputfile):
         os.remove(outputfile)
     
-    log.info("Running LLM workflow", prompt=prompt)
+    log.info("Running LLM workflow")
         
     # anything inside a template gets the "comfyui" version of the
     # COMFY_DIRS.
@@ -542,12 +542,11 @@ def str_fast_prompt(prompt, system_prompt="You are a helpful assistant.", force=
         }
     )
 
-    log.info(f"LLM workflow response: {response}")
     content = response
 
     set_cached_prompt(prompt, content, format="txt")
 
-    log.info("LLM responce is: %s", content)
+    log.info("LLM workflow response received")
     return content
 
 
