@@ -146,33 +146,47 @@ def render_sections(sections, phrases=None):
         ]
         source = "".join(source_characters)
         spoken = "".join(phrase_characters)
-        aligned_colors = [None] * len(source_characters)
-        matcher = SequenceMatcher(None, source, spoken, autojunk=False)
-        for source_start, spoken_start, size in matcher.get_matching_blocks():
-            for offset in range(size):
-                aligned_colors[source_start + offset] = phrase_colors[spoken_start + offset]
-        if source != spoken:
-            log.warning(
-                "Audio phrase text differs from chapter sections; aligning matching text for rainbow typesetting",
-                chapter_characters=len(source), phrase_characters=len(spoken),
-            )
-        # Keep unmatched punctuation or edited characters in the nearest phrase
-        # color, so text differences do not prevent the rainbow document from
-        # being generated or shift highlighting for the rest of the chapter.
-        previous = None
-        for index, color in enumerate(aligned_colors):
-            if color is not None:
-                previous = color
-            elif previous is not None:
-                aligned_colors[index] = previous
-        following = None
-        for index in range(len(aligned_colors) - 1, -1, -1):
-            if aligned_colors[index] is not None:
-                following = aligned_colors[index]
-            elif following is not None:
-                aligned_colors[index] = following
+        spoken_phrases = [phrase for phrase in phrases if phrase.get('type') != 'dinkus']
+        if all('character_start' in phrase and 'character_end' in phrase for phrase in spoken_phrases):
+            aligned_colors = [None] * len(source_characters)
+            for phrase in spoken_phrases:
+                start, end = phrase['character_start'], phrase['character_end']
+                color = f"B{(10 + 2654435 * int(phrase['index'])) % 16777216:X}"
+                aligned_colors[start:end] = [color] * (end - start)
+            if any(color is None for color in aligned_colors):
+                raise ValueError('Rainbow phrase ranges do not cover the section text.')
+        else:
+            aligned_colors = [None] * len(source_characters)
+            matcher = SequenceMatcher(None, source, spoken, autojunk=False)
+            for source_start, spoken_start, size in matcher.get_matching_blocks():
+                for offset in range(size):
+                    aligned_colors[source_start + offset] = phrase_colors[spoken_start + offset]
+            if source != spoken:
+                log.warning(
+                    "Audio phrase text differs from chapter sections; aligning matching text for rainbow typesetting",
+                    chapter_characters=len(source), phrase_characters=len(spoken),
+                )
+            # Keep unmatched punctuation or edited characters in the nearest phrase
+            # color, so text differences do not prevent the rainbow document from
+            # being generated or shift highlighting for the rest of the chapter.
+            previous = None
+            for index, color in enumerate(aligned_colors):
+                if color is not None:
+                    previous = color
+                elif previous is not None:
+                    aligned_colors[index] = previous
+            following = None
+            for index in range(len(aligned_colors) - 1, -1, -1):
+                if aligned_colors[index] is not None:
+                    following = aligned_colors[index]
+                elif following is not None:
+                    aligned_colors[index] = following
         phrase_character_colors = aligned_colors
 
+    ornament_colors = iter(
+        f"B{(10 + 2654435 * int(p['index'])) % 16777216:X}"
+        for p in (phrases or []) if p.get('type') == 'dinkus'
+    )
     character_index = 0
     output = [
         r"\begingroup", r"\quillHelvetica",
@@ -196,6 +210,17 @@ def render_sections(sections, phrases=None):
                 r"\begin{verse}",
             ])
         for runs, block_attributes in lines:
+            if block_attributes.get('dinkus'):
+                from artifact_editor.dinkus import validate_style
+                style = validate_style(block_attributes['dinkus'])
+                # A parbox isolates froufrou's paragraph/spacing settings from
+                # the verse list, and gives it the full available text width.
+                width = r"\dimexpr\linewidth+\vindent\relax" if method == 'verse' else r"\linewidth"
+                ending = r"\\" if method == 'verse' else r"\par"
+                color = next(ornament_colors, None) if phrases is not None else None
+                paint = rf"\color{{{color}}}" if color else ''
+                output.append(rf"\parbox{{{width}}}{{{paint}\quillCardo\froufrou[{style}]}}{ending}")
+                continue
             size = max([12.0, _run_size(block_attributes)] + [_run_size(attrs) for _, attrs in runs])
             segments = []
             for text, attributes in runs:

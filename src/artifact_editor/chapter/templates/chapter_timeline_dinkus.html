@@ -1,0 +1,16 @@
+<fieldset class="phrase-container wa-stack wa-gap-s" id="timeline-dinkus-{{ dinkus['index'] }}"
+          tabindex="0" aria-label="Dinkus" data-timeline-type="dinkus" data-timeline-index="{{ dinkus['index'] }}">
+    <legend>Dinkus</legend>
+    <img class="chapter-dinkus-preview" src="/static/images/dinkus_{{ dinkus.get('style', 'dinkus') }}.svg"
+         alt="{{ dinkus.get('style', 'dinkus') }} dinkus">
+    <div class="chapter-dinkus-controls wa-stack wa-gap-s">
+        <form data-dinkus-style-form data-source-section="{{ dinkus.get('section_index', '') }}" data-source-position="{{ dinkus.get('source_dinkus', '') }}" action="{{ url_for('library.book.chapter.update_timeline_dinkus', phrase_index=dinkus['index'], **chapter.kwargs) }}">
+            <wa-select label="Dinkus style" name="style" value="{{ dinkus.get('style', 'dinkus') }}">
+                {% for style in dinkus_styles %}
+                <wa-option value="{{ style }}"><img slot="start" src="/static/images/dinkus_{{ style }}.svg" alt="" width="48" height="24">{{ style|capitalize }}</wa-option>
+                {% endfor %}
+            </wa-select>
+        </form>
+        <p>Add or remove whole-line ornaments in Text, then import the chapter.</p>
+    </div>
+</fieldset>

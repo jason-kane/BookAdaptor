@@ -685,7 +685,7 @@ class Chapter:
                               item[1].get("name", item[0]).casefold(), item[0]),
         )
         for _, character in ordered_characters:
-            speakers.append(Speaker(**character))
+            speakers.append(character)
         return speakers
 
     def paragraphs(self) -> Iterable[Tag]:

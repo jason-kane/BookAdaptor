@@ -62,7 +62,7 @@ def image_timings(soup):
     seconds, frame = Decimal(0), 0
     timings = {}
     current = None
-    for tag in soup.find_all(["image", "phrase", "silence"]):
+    for tag in soup.find_all(["image", "phrase", "silence", "sound"]):
         if tag.name == "image":
             current = str(tag["index"])
             timings[current] = {
@@ -94,6 +94,9 @@ def add_image_below(chapter, phrase_index, position="below"):
     phrase = soup.find("phrase", attrs={"index": str(phrase_index)})
     if phrase is None:
         raise ValueError("Phrase no longer exists; reload the chapter")
+    following = phrase.find_next('image')
+    if following is not None and following.has_attr('sequence_parent'):
+        raise ValueError('An independent image cannot be inserted inside an image sequence.')
     image_index = max((int(image["index"]) for image in soup.find_all("image")), default=-1) + 1
     image = soup.new_tag("image", attrs={"index": str(image_index)})
     (phrase.insert_before if position == "above" else phrase.insert_after)(image)
@@ -103,7 +106,7 @@ def add_image_below(chapter, phrase_index, position="below"):
 
 
 def move_image(chapter, image_index, target_type, target_index, position, library_dir="."):
-    if target_type not in ("phrase", "image", "silence", "scene") or position not in ("before", "after"):
+    if target_type not in ("phrase", "image", "silence", "scene", "sound") or position not in ("before", "after"):
         raise ValueError("Invalid timeline destination")
     soup = chapter.get_xml()
     image = soup.find("image", attrs={"index": str(image_index)})
@@ -329,7 +332,7 @@ def add_import_silences(soup, fps):
 
     # Consecutive illustrations need screen time without inventing narration.
     # Document order also covers image runs that cross paragraph boundaries.
-    items = soup.find_all(["image", "phrase", "silence"])
+    items = soup.find_all(["image", "phrase", "silence", "sound"])
     for previous, following in zip(items, items[1:]):
         if previous.name == following.name == "image":
             append_pause(previous, 5.0)
@@ -359,7 +362,16 @@ def place_image_slots(chapter):
     if any("duration" not in phrase.attrs or "frames" not in phrase.attrs
            for phrase in soup.find_all("phrase")):
         raise ValueError("Add missing audio before placing image slots")
+    planned = soup.find('phrase', visual_scene=True) is not None
+    if planned:
+        from artifact_editor.images.import_sequences import pace_visual_beats
+        pace_visual_beats(soup)
+    existing = {str(image['index']) for image in soup.find_all('image')}
     add_import_images(soup)
+    if planned:
+        from artifact_editor.images.import_sequences import configure_sequences
+        configure_sequences(soup, new_indices={str(image['index']) for image in soup.find_all('image')} - existing)
+        update_image_frames(soup)
     chapter.save_timeline()
 
 
@@ -370,12 +382,12 @@ def add_import_images(soup):
     document = soup if isinstance(soup, BeautifulSoup) else BeautifulSoup("", "xml")
     elapsed = Decimal(0)
     starts, anchors = [], []
-    for tag in soup.find_all(["phrase", "silence", "illustration", "image"]):
+    for tag in soup.find_all(["phrase", "silence", "sound", "illustration", "image"]):
         if tag.name in ("illustration", "image"):
             anchors.append((elapsed, tag))
         elif tag.name == "phrase":
             starts.append((elapsed, tag))
-        if tag.name in ("phrase", "silence"):
+        if tag.name in ("phrase", "silence", "sound"):
             elapsed += Decimal(str(tag.get("duration", 0)))
     if not starts and not anchors:
         return

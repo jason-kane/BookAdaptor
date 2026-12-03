@@ -1062,6 +1062,9 @@
 
 <script type="module">
     // import Quill from "/static/js/quill.js";
+    import {createSectionSaver} from '{{ url_for("static", filename="js/chapter-sections.mjs", v="section-authority-1") }}';
+    import {registerDinkus, editorDinkuses, storedDinkuses, insertDinkus} from '{{ url_for("static", filename="js/chapter-dinkus.mjs", v="1") }}';
+    registerDinkus(Quill);
     const Parchment = Quill.import('parchment');
     
     let Phrase = new Parchment.Attributor('phrase', 'phrase', {
@@ -1108,7 +1111,7 @@
         typesetting_method: section.typesetting_method,
         section_type: section.section_type,
         template: section.template || '',
-        ops: section.editor.getContents().ops
+        ops: storedDinkuses(section.editor.getContents().ops)
     }));
 
     const sectionSaver = createSectionSaver({
@@ -1183,6 +1186,7 @@
                     <wa-option value="verse">Verse</wa-option>
                     <wa-option value="plain">Plain</wa-option>
                 </wa-select>
+                <wa-button class="add-dinkus" type="button" appearance="outlined">Add dinkus</wa-button>
                 <wa-button class="add-section-before" type="button" variant="neutral" appearance="accent" aria-label="Add section above" title="Add section above">Add Section <wa-icon slot="end" name="arrow-up" aria-hidden="true"></wa-icon></wa-button>
                 <wa-button class="add-section-after" type="button" variant="neutral" appearance="accent" aria-label="Add section below" title="Add section below">Add Section <wa-icon slot="end" name="arrow-down" aria-hidden="true"></wa-icon></wa-button>
                 <wa-button class="delete-section" type="button" variant="danger" appearance="outlined" aria-label="Delete this section">Delete Section</wa-button>
@@ -1215,7 +1219,8 @@
         };
         chapterSections.splice(insertIndex, 0, section);
         sectionElement.querySelector('.typesetting-method').value = section.typesetting_method;
-        editor.setContents({ops: sectionData.ops || []});
+        editor.setContents({ops: editorDinkuses(sectionData.ops || [])});
+        sectionElement.querySelector('.add-dinkus').addEventListener('click', () => insertDinkus(editor, 'dinkus'));
         showUniformTypography(editor);
         sectionElement.querySelector('.section-type').value = section.section_type;
         sectionElement.querySelector('.section-type').addEventListener('change', event => {
