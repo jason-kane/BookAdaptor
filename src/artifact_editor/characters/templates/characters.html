@@ -3,7 +3,7 @@
 
 {% block scripts %}
 <script src="https://unpkg.com/imagesloaded@5/imagesloaded.pkgd.js"></script>
-<script src="/static/js/characters.js"></script>
+<script src="{{ url_for('static', filename='js/characters.js', v='5') }}"></script>
 {% endblock %}
 
 {% block title %}

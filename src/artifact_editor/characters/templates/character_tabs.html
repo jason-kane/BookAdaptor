@@ -31,6 +31,10 @@
                             name="tts_engine"
                             value="kokoro">
                             <wa-option value="kokoro">Kokoro</wa-option>
+                            <wa-option value="elevenlabs">Eleven Labs</wa-option>
+                            {% for source in recorded_sources %}
+                            <wa-option value="source:{{ source }}">{{ recorded_voice_labels.get(source, source) }}</wa-option>
+                            {% endfor %}
                         </wa-select>
             
                         <wa-button

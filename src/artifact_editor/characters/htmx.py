@@ -927,21 +927,23 @@ def character_data(chapter, character_dict: dict[str, Any], book_scope=False):
                 </div>
 
                 <wa-checkbox name="has_voice" {'checked' if has_voice else ''}
-                    hx-post="{url_for('library.book.chapter.characters.set_has_voice', **chapter.kwargs, character_tag=tag)}"
+                    hx-post="{url_for('library.book.chapter.characters.set_has_voice', **chapter.kwargs, character_tag=character.tag)}"
                     hx-trigger="change"
                     hx-vals='js:{{"has_voice": event.target.checked}}'
-                    hx-target="#character_{tag}"
+                    hx-target="#character_{character.tag}"
                     hx-swap="outerHTML">Has voice</wa-checkbox>
+                <wa-checkbox name="is_visible" {'checked' if is_visible else ''}
+                    {'disabled' if is_narrator and not narrator_character else ''}
+                    hx-post="{url_for('library.book.chapter.characters.set_is_visible', **chapter.kwargs, character_tag=character.tag)}"
+                    hx-trigger="change" hx-include="#{character.tag}_scope"
+                    hx-vals='js:{{"is_visible": event.target.checked, "book_scope": {str(book_scope).lower()}}}'
+                    hx-target="#character_{character.tag}" hx-swap="outerHTML">Is Visible</wa-checkbox>
                 {voice_controls}
-
-
-            </div>
-            
-            {headshot_editor}
+                </div>
             </div>
         </div>
 
-        <div class="wa-stack" id="{tag}_after_split">
+        <div class="wa-stack" id="{character.tag}_after_split">
 
             <div class="wa-cluster">
 

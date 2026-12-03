@@ -15,6 +15,7 @@ class CharacterTimelinePanelTests(unittest.TestCase):
         for action, suffix in (
             ("save_character_timeline_event", ""),
             ("extract_character_timeline", "/extract"),
+            ("appearance_location_selector", "/location"),
             ("delete_character_timeline_event", "/<int:phrase_index>"),
         ):
             self.app.add_url_rule(
@@ -60,13 +61,16 @@ class CharacterTimelinePanelTests(unittest.TestCase):
             panel.select_one('[hx-post]')["hx-post"],
             "/Author/Book/3/english/characters/Tip/timeline/extract",
         )
-        self.assertEqual(panel.select_one('wa-input[value]')["value"], "14")
-        self.assertEqual(panel.select_one('wa-textarea[name="description"][value]')["value"], "Blue shirt")
+        self.assertEqual(panel.select_one('wa-input[value]')["value"], "7")
+        self.assertEqual(panel.select_one('wa-textarea[name="description"][value]')["value"], "Red shirt")
         self.assertEqual(
             panel.select_one('[hx-delete]')["hx-delete"],
-            "/Author/Book/3/english/characters/Tip/timeline/14",
+            "/Author/Book/3/english/characters/Tip/timeline/7?event_chapter=2",
         )
-        self.assertEqual(len(panel.select('form[hx-put]')), 2)
+        self.assertEqual(len(panel.select('form[hx-put]')), 3)
+        self.assertEqual(panel.select_one('[data-appearance-location]')["hx-target"], "this")
+        self.assertEqual([field["value"] for field in history.select('input[name="event_chapter"]')], ["2", "3"])
+        self.assertTrue(all(field.has_attr("readonly") for field in history.select('wa-input[name="phrase"]')))
 
     def test_empty_catalog_shows_explanation(self):
         panel = self.render_panel({}, {})

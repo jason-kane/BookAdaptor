@@ -93,20 +93,23 @@ def import_character():
 
 @bp.route("/", methods=["GET"])
 def base(embedded=False, extraction_message=""):
+    from artifact_editor.characters.voice_usage import assignments, usage_label
     log.info(f'author: "{g.author}", title: "{g.title}", chapter: "{g.chapter_number}"')
 
     if request.args.get("panel") == "1":
+        from artifact_editor.characters.narrator import narrator_is_character
+        narrator_character = narrator_is_character(g.chapter)
         book_characters = characters.get_all_characters(g.chapter, is_global=True)
         chapter_characters = characters.get_all_characters(g.chapter)
         for tag, reference in chapter_characters.items():
-            if tag == "Narrator" or tag in book_characters:
+            if (tag == "Narrator" and not narrator_character) or tag in book_characters:
                 continue
             resolved = characters.get_character(g.chapter, tag)
             if resolved:
                 book_characters[tag] = resolved
         book_characters = {
             tag: record for tag, record in book_characters.items()
-            if tag != "Narrator"
+            if tag != "Narrator" or narrator_character
         }
         return render_template(
             "character_timeline_panel.html",
@@ -125,12 +128,8 @@ def base(embedded=False, extraction_message=""):
         if character_name and character_name not in all_characters:
             unattached_speakers.add(character_name)
 
-    appearance_counts = characters.book_audio_appearance_counts(g.chapter)
-    all_characters = dict(sorted(
-        all_characters.items(),
-        key=lambda item: (-appearance_counts.get(item[0], 0),
-                          item[1].get("name", item[0]).casefold(), item[0]),
-    ))
+    from artifact_editor.characters.appearance_counts import sort_character_tabs
+    all_characters = sort_character_tabs(g.chapter, all_characters, book_scope=True)
 
     # we want the characters from the previous chapter.
     previous_chapter = g.chapter.previous()
@@ -213,6 +212,9 @@ def base(embedded=False, extraction_message=""):
         section="characters",
         section_cosmetic="Characters",
         embedded=embedded,
+        recorded_sources=recorded_sources(g.chapter),
+        recorded_voice_labels={name: name + usage_label(assignments(g.chapter), 'source:' + name)
+                               for name in recorded_sources(g.chapter)},
         character_tabs=[
             {"name": character["name"], "card": htmx.character_data(g.chapter, character)}
             for character in all_characters.values()
@@ -222,21 +224,66 @@ def base(embedded=False, extraction_message=""):
     )
 
 
+def _appearance_chapter_numbers():
+    root = os.path.join(const.LIBRARY_DIR, g.chapter.bookdir, "chapter")
+    return sorted({int(entry) for entry in os.listdir(root)
+                   if entry.isdigit() and os.path.isdir(os.path.join(root, entry))}) if os.path.isdir(root) else []
+
+
+@bp.get("<character_tag>/timeline/location")
+def appearance_location_selector(character_tag):
+    event_chapter = _timeline_event_chapter(character_tag, allow_new=True)
+    phrases = [
+        {"index": phrase["index"], "text": phrase.get_text(" ", strip=True)}
+        for phrase in event_chapter.get_xml().find_all("phrase")
+        if str(phrase.get("index", "")).isdigit() and phrase.get_text(" ", strip=True)
+    ]
+    return render_template(
+        "appearance_location_selector.html", chapter=g.chapter,
+        character_tag=character_tag, selected_chapter=event_chapter.number,
+        chapter_numbers=_appearance_chapter_numbers(), phrases=phrases,
+        phrases_only=request.args.get("phrases_only") == "1",
+    )
+
+
+def _timeline_event_chapter(character_tag, allow_new=False):
+    """Keep historical corrections anchored to the event's own chapter."""
+    number = request.values.get("event_chapter", str(g.chapter.number))
+    if not number.isdigit() or int(number) < 1:
+        abort(400, description="Invalid appearance chapter.")
+    number = int(number)
+    catalog = characters.get_all_characters(g.chapter, is_global=True)
+    if character_tag not in catalog:
+        abort(404, description="Book character not found.")
+    if number == g.chapter.number:
+        return g.chapter
+    # Add forms may select any existing chapter; corrections retain their anchor.
+    if allow_new:
+        if number not in _appearance_chapter_numbers():
+            abort(404, description="Book chapter not found.")
+    elif not any(int(event.get("chapter", -1)) == number
+               for event in catalog[character_tag].get("description_timeline", [])):
+        abort(404, description="Appearance history chapter not found.")
+    return Chapter(g.chapter.author, g.chapter.title, number, g.chapter.language)
+
+
 @bp.route("<character_tag>/timeline", methods=["PUT"])
 def save_character_timeline_event(character_tag):
     phrase_index = request.form.get("phrase", "")
     description = request.form.get("description", "").strip()
     if not phrase_index.isdigit() or not description:
         return "Choose a phrase and enter the appearance at that point.", 400
-    if g.chapter.get_phrase(phrase_index) is None:
-        return "Phrase not found in this chapter.", 404
+    event_chapter = _timeline_event_chapter(character_tag, allow_new=True)
+    if event_chapter.get_phrase(phrase_index) is None:
+        return "Phrase not found in the appearance change’s chapter.", 404
     characters.save_description_timeline_event(
-        g.chapter, character_tag, int(phrase_index), description,
+        event_chapter, character_tag, int(phrase_index), description,
         request.form.get("evidence", ""),
     )
     return render_template(
         "character_timeline_panel.html",
-        chapter=g.chapter,
+        chapter=g.chapter, active_character=character_tag,
+        timeline_message="Appearance change saved.",
         characters=(book_characters := characters.get_all_characters(g.chapter, is_global=True)),
         starting_descriptions={
             tag: characters.character_description_at(record, g.chapter.number, -1)
@@ -262,10 +309,13 @@ def extract_character_timeline(character_tag):
 
 @bp.route("<character_tag>/timeline/<int:phrase_index>", methods=["DELETE"])
 def delete_character_timeline_event(character_tag, phrase_index):
-    characters.delete_description_timeline_event(g.chapter, character_tag, phrase_index)
+    event_chapter = _timeline_event_chapter(character_tag)
+    if not characters.delete_description_timeline_event(event_chapter, character_tag, phrase_index):
+        return "Appearance change not found.", 404
     return render_template(
         "character_timeline_panel.html",
-        chapter=g.chapter,
+        chapter=g.chapter, active_character=character_tag,
+        timeline_message="Incorrect appearance change deleted.",
         characters=(book_characters := characters.get_all_characters(g.chapter, is_global=True)),
         starting_descriptions={
             tag: characters.character_description_at(record, g.chapter.number, -1)

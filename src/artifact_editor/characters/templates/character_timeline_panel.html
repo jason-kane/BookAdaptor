@@ -1,13 +1,14 @@
 <div id="character-timeline-panel" class="wa-stack">
+    {% if timeline_message %}<p role="status">{{ timeline_message }}</p>{% endif %}
     <p>Appearance changes take effect at the selected phrase and continue until the next change.</p>
     {% for tag, character in characters.items() if tag != 'Narrator' %}
-    <details class="wa-stack">
+    <details class="wa-stack"{% if active_character == tag %} open{% endif %}>
         <summary><strong>{{ character.name }}</strong> <small>({{ tag }})</small></summary>
         <p><strong>Starting appearance in this chapter:</strong> {{ starting_descriptions.get(tag) or 'No baseline description yet.' }}</p>
         {% set invalid_descriptions = ['No description found.', 'No baseline description yet.'] %}
         {% set history = character.get('description_timeline', [])|rejectattr('description', 'in', invalid_descriptions)|sort(attribute='chapter') %}
         {% if history %}
-        <details class="wa-stack character-appearance-history">
+        <details class="wa-stack character-appearance-history"{% if active_character == tag %} open{% endif %}>
             <summary>Appearance change history ({{ history|length }})</summary>
             <ol>
                 {% for event in history %}
@@ -15,6 +16,23 @@
                     <strong>Chapter {{ event.chapter }}, phrase {{ event.phrase }}:</strong>
                     {{ event.description }}
                     {% if event.get('evidence') %}<blockquote>{{ event.evidence }}</blockquote>{% endif %}
+                    <details>
+                        <summary>Edit or delete this change</summary>
+                        <form class="wa-stack" style="border-top: 1px solid var(--wa-color-neutral-300); padding-block: .75rem"
+                            hx-put="{{ url_for('library.book.chapter.characters.save_character_timeline_event', character_tag=tag, **chapter.kwargs) }}"
+                            hx-target="#character-timeline-panel" hx-swap="outerHTML">
+                            <input type="hidden" name="event_chapter" value="{{ event.chapter }}">
+                            <wa-input type="number" label="Starts at phrase" name="phrase" min="0" value="{{ event.phrase }}" readonly required></wa-input>
+                            <wa-textarea label="Appearance from this phrase onward" name="description" rows="3" value="{{ event.description }}" required></wa-textarea>
+                            <wa-textarea label="Story evidence" name="evidence" rows="2" value="{{ event.get('evidence', '') }}"></wa-textarea>
+                            <div class="wa-cluster">
+                                <wa-button type="submit">Save change</wa-button>
+                                <wa-button type="button" appearance="outlined" variant="danger"
+                                    hx-delete="{{ url_for('library.book.chapter.characters.delete_character_timeline_event', character_tag=tag, phrase_index=event.phrase, event_chapter=event.chapter, **chapter.kwargs) }}"
+                                    hx-target="#character-timeline-panel" hx-swap="outerHTML">Delete incorrect change</wa-button>
+                            </div>
+                        </form>
+                    </details>
                 </li>
                 {% endfor %}
             </ol>
@@ -31,29 +49,18 @@
             {% if scanned %}No appearance changes were found in this chapter.{% else %}Appearance changes have not been scanned for this chapter yet.{% endif %}
         </p>
         {% endif %}
-        {% for event in events %}
-        <form class="wa-stack" style="border-top: 1px solid var(--wa-color-neutral-300); padding-block: .75rem"
-            hx-put="{{ url_for('library.book.chapter.characters.save_character_timeline_event', character_tag=tag, **chapter.kwargs) }}"
-            hx-target="#character-timeline-panel" hx-swap="outerHTML">
-            <wa-input type="number" label="Starts at phrase" name="phrase" min="0" value="{{ event.phrase }}" required></wa-input>
-            <wa-textarea label="Appearance from this phrase onward" name="description" rows="3" value="{{ event.description }}" required></wa-textarea>
-            <wa-textarea label="Story evidence" name="evidence" rows="2" value="{{ event.get('evidence', '') }}"></wa-textarea>
-            <div class="wa-cluster">
-                <wa-button type="submit">Save change</wa-button>
-                <wa-button type="button" appearance="outlined" variant="danger"
-                    hx-delete="{{ url_for('library.book.chapter.characters.delete_character_timeline_event', character_tag=tag, phrase_index=event.phrase, **chapter.kwargs) }}"
-                    hx-target="#character-timeline-panel" hx-swap="outerHTML">Delete</wa-button>
-            </div>
-        </form>
-        {% endfor %}
-        <form class="wa-stack" style="border-top: 1px solid var(--wa-color-neutral-300); padding-block: .75rem"
+        <form data-appearance-add class="wa-stack" style="border-top: 1px solid var(--wa-color-neutral-300); padding-block: .75rem"
             hx-put="{{ url_for('library.book.chapter.characters.save_character_timeline_event', character_tag=tag, **chapter.kwargs) }}"
             hx-target="#character-timeline-panel" hx-swap="outerHTML">
             <strong>Add appearance change</strong>
-            <wa-input type="number" label="Starts at phrase" name="phrase" min="0" required></wa-input>
+            <div data-appearance-location
+                hx-get="{{ url_for('library.book.chapter.characters.appearance_location_selector', character_tag=tag, **chapter.kwargs) }}"
+                hx-trigger="intersect once" hx-target="this" hx-swap="innerHTML">
+                <p role="status">Loading chapter and phrase selectors…</p>
+            </div>
             <wa-textarea label="Appearance from this phrase onward" name="description" rows="3" required></wa-textarea>
             <wa-textarea label="Story evidence" name="evidence" rows="2"></wa-textarea>
-            <wa-button type="submit">Add change</wa-button>
+            <wa-button type="submit" disabled>Add change</wa-button>
         </form>
     </details>
     {% else %}

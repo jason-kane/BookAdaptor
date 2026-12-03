@@ -1,0 +1,13 @@
+{% if not phrases_only %}
+<wa-select label="Chapter" name="event_chapter" value="{{ selected_chapter }}" required
+    data-appearance-chapter
+    data-phrases-url="{{ url_for('library.book.chapter.characters.appearance_location_selector', character_tag=character_tag, **chapter.kwargs) }}">
+    {% for number in chapter_numbers %}<wa-option value="{{ number }}">Chapter {{ number }}</wa-option>{% endfor %}
+</wa-select>
+<div data-appearance-phrases class="wa-stack wa-gap-xs">
+{% endif %}
+<wa-select label="Starts at phrase" name="phrase" placeholder="Choose a phrase" required{% if not phrases %} disabled{% endif %}>
+    {% for phrase in phrases %}<wa-option value="{{ phrase.index }}">{{ phrase.index }} — {{ phrase.text }}</wa-option>{% endfor %}
+</wa-select>
+{% if not phrases %}<p role="status">No phrases are available in this chapter.</p>{% endif %}
+{% if not phrases_only %}</div>{% endif %}
