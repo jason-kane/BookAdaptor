@@ -542,27 +542,26 @@ def generate_metadata_setting(image_xml, force=False):
     return image_xml.attrs.get("setting")
 
 
-def build_replacement_prompt(all_characters: dict[str, Character], image_xml, build_clip=False, all_props=None):
+def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, build_clip=False, all_props=None):
+    # Accept older callers that still pass the book directory explicitly.
+    bookdir = image_or_bookdir if image_xml is not None else None
+    if image_xml is None:
+        image_xml = image_or_bookdir
     import re
 
-    # Merge canonical book records over chapter references while retaining
-    # chapter-local aliases.
-    # all_characters = characters.get_all_characters(chapter)
-    # book_characters_fn = os.path.join(const.LIBRARY_DIR, bookdir, "characters.json")
-    # if os.path.isfile(book_characters_fn):
-    #     try:
-    #         with open(book_characters_fn, "r") as handle:
-    #             book_characters = json.load(handle)
-    #         for tag, reference in list(all_characters.items()):
-    #             if isinstance(reference, dict) and reference.get("is_global") and tag in book_characters:
-    #                 canonical = dict(book_characters[tag])
-    #                 if reference.get("alias"):
-    #                     canonical["alias"] = reference["alias"]
-    #                 all_characters[tag] = canonical
-    #     except (OSError, json.JSONDecodeError):
-    #         log.exception("Could not load book character descriptions for prompt")
+    if bookdir is not None:
+        path = os.path.join(const.LIBRARY_DIR, bookdir, 'characters.json')
+        if os.path.isfile(path):
+            try:
+                with open(path) as handle:
+                    canonical = json.load(handle)
+                for tag, record in list(all_characters.items()):
+                    if isinstance(record, dict) and record.get('is_global') and tag in canonical:
+                        all_characters[tag] = {**canonical[tag], 'alias': record.get('alias', [])}
+            except (OSError, ValueError):
+                log.exception('Could not load book character descriptions for prompt')
 
-    def character_identity(reference: str) -> tuple[str, Character | None, str]:
+    def character_identity(reference: str) -> tuple[str, object, str]:
         """
         returns the tag, the Character record if found, and the display label for the character.
 
@@ -570,12 +569,12 @@ def build_replacement_prompt(all_characters: dict[str, Character], image_xml, bu
         reference (str): The reference string for the character.
 
         Returns:
-        tuple[str, Character | None, str]: A tuple containing the tag, the Character record if found, and the display label.
+        tuple[str, object, str]: A tuple containing the tag, the Character record if found, and the display label.
         """
         reference = reference.strip()
         tag = characters.resolve_character_tag(all_characters, reference) or characters.name_to_tag(reference)
         record = all_characters.get(tag)
-        label = record.name if record else reference.replace('_', ' ')
+        label = record.get('name', tag) if record else reference.replace('_', ' ')
         return tag, record, label
 
     paragraph = image_xml.find_parent("paragraph")
@@ -638,6 +637,11 @@ def build_replacement_prompt(all_characters: dict[str, Character], image_xml, bu
 
             description = ''
             saved_description = image_xml.attrs.get(f"{character_tag}_description", "")
+            description_text = (cd or {}).get('description', '')
+            if cd and cd.get('is_global') and chapter_number:
+                description_text = characters.character_description_at(cd, chapter_number, phrase_index)
+                if saved_description == f"{character_name} is {cd.get('description', '')}":
+                    saved_description = ''
 
             if saved_description:
                 # use the character description provided for this image
@@ -646,7 +650,7 @@ def build_replacement_prompt(all_characters: dict[str, Character], image_xml, bu
                 # use the default character description
                 log.info(f"Using default description for {character_name}")
                 if cd:
-                    description = f"{display_name} is {cd.description}"
+                    description = f"{display_name} is {description_text}"
 
             if description:
                 if pose:
@@ -662,7 +666,7 @@ def build_replacement_prompt(all_characters: dict[str, Character], image_xml, bu
                     pose = " is " + pose
 
                 character_list.append(
-                    f"{display_name} a {cd.age} {cd.gender}. {pose}{location}. {action}. {display_name}: {description}"
+                    f"{display_name} a {(cd or {}).get('age', '')} {(cd or {}).get('gender', '')}. {pose}{location}. {action}. {display_name}: {description}"
                 )
             else:
                 character_list.append(f"{display_name} is {pose} {location} {action}")
@@ -684,7 +688,7 @@ def build_replacement_prompt(all_characters: dict[str, Character], image_xml, bu
     # their stable identity, and longer identifiers are not partially replaced.
     display_names = {}
     for c in all_characters:
-        display_names[all_characters[c].name] = all_characters[c].tag
+        display_names[c] = all_characters[c].get('name') or c.replace('_', ' ')
 
     if display_names:
         protected_names = set(display_names.values())
