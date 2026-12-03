@@ -101,7 +101,7 @@ def generate_timeline_metadata(chapter, image_index, progress):
         chapter, image, force_all=True, progress=report_detail
     )
     report_detail(90, 'Writing illustration description')
-    images.generate_image_description(image, force=True)
+    images.generate_image_description(image, force=True, chapter=chapter)
     chapter.save_image(image)
 
 

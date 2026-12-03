@@ -56,6 +56,11 @@ def generate_missing_metadata_button(chapter: Chapter):
     return missing_asset_button(chapter, "chapter_missing_metadata", "Add Missing Metadata")
 
 
+def director_review_button(chapter: Chapter):
+    return (f'<a href="{url_for("library.book.chapter.director_review", **chapter.kwargs)}">Director</a>'
+            + missing_asset_button(chapter, "chapter_director_rebuild", "Rebuild Director Changes"))
+
+
 
 def time_align_button(chapter: Chapter):
     import json

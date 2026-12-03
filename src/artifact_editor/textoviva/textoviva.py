@@ -1219,7 +1219,8 @@ class Textoviva:
                     "prepare_vram": item["workflow_template"] == "h3turbo",
                     "label": (
                         f"{_animation_workflow_label(item['workflow_template'])} · "
-                        f"{self.chapter.title} · Image {image_index} · {quality} quality"
+                        f"{self.chapter.title} · Chapter {self.chapter.number} · "
+                        f"Image {image_index} · {quality} quality"
                     ),
                 })
 

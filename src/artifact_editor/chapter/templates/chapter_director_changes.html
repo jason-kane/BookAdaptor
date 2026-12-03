@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en" class="wa-light wa-theme-glossy wa-palette-elegant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Process Changes · Director</title>
+<link rel="stylesheet" href="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/styles/native.css">
+<link rel="stylesheet" href="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/styles/themes/glossy.css">
+<link rel="stylesheet" href="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/styles/color/palettes/elegant.css">
+<script type="module" src="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/webawesome.loader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htmx-ext-ws@2.0.4"></script>
+{% if record.status in ['queued', 'running'] %}<meta http-equiv="refresh" content="4">{% endif %}
+<style>
+body { font: 17px/1.55 system-ui,sans-serif; max-width: 1240px; margin: 2.5rem auto; padding: 0 1.5rem 4rem; background:#faf9f6; color:#24282d; }
+h1 { margin:.3rem 0; } h2 { margin:.3rem 0 1rem; } h3 { margin:.2rem 0 .7rem; }
+.eyebrow { font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:#5a6471; }
+.progress { display:flex; align-items:center; flex-wrap:wrap; gap:1rem; margin:1.5rem 0; }
+.progress progress { width:min(420px,100%); accent-color:#5c56aa; }
+.panel { padding:1.4rem; border:1px solid #d9dce2; border-radius:12px; background:white; min-width:0; }
+.problem { border-left:4px solid #b07837; margin:1.5rem 0; }
+.comparison { display:grid; grid-template-columns:1fr 1fr; gap:1.25rem; align-items:stretch; }
+.proposed { border-color:#7771c3; background:#fbfaff; }
+.result { padding:1rem; background:#eeecf8; border-radius:8px; }
+.field { border-top:1px solid #e3e3e8; padding-top:1rem; margin-top:1rem; }
+.field p { white-space:pre-wrap; overflow-wrap:anywhere; max-height:24rem; overflow:auto; }
+label { display:block; font-weight:600; margin-top:1rem; }
+textarea { width:100%; box-sizing:border-box; min-height:8rem; font:inherit; padding:.8rem; }
+.note { min-height:4rem; }
+.decisions { display:flex; flex-wrap:wrap; gap:.75rem; margin:1.5rem 0; align-items:center; }
+.error-heading { display:flex; align-items:center; gap:.75rem; }
+.error-heading h2 { margin:0; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.8rem; }
+.alert { padding:1rem; border:1px solid #b15b45; background:#fff2eb; border-radius:8px; }
+.steps { display:flex; flex-wrap:wrap; gap:.7rem; margin:1.5rem 0; }
+.steps a { padding:.3rem .6rem; border:1px solid #ccc; border-radius:5px; }
+.current { font-weight:bold; outline:2px solid #7771c3; }
+small { color:#59616b; }
+blockquote { margin:1rem 0; padding-left:1rem; border-left:3px solid #b3b9c2; }
+@media(max-width:760px) { .comparison { grid-template-columns:1fr; } body { padding:0 1rem 3rem; margin-top:1.5rem; } }
+</style>
+</head>
+<body>
+<header><p class="eyebrow">Director · {{ chapter.title }} · Chapter {{ chapter.number }}</p>
+<h1>Process Changes</h1><p>Compare the choices. Keep the story clear.</p>
+<a href="{{ url_for('.director_review') }}">Back to Director</a></header>
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+{% if record.status in ['queued', 'running'] %}
+<section class="panel" role="status" aria-live="polite"><h2>{{ 'Comparisons queued' if record.status == 'queued' else 'Preparing comparisons' }}</h2>
+<div class="progress"><progress value="{{ record.progress|default(0, true) }}" max="100" aria-label="Preparing Director comparisons"></progress><strong>{{ record.progress|default(0, true) }}%</strong></div>
+<p aria-live="polite">{{ record.message|default('Waiting for the Director worker') }}</p>
+<p>The Director is using the prepared plot, tension and character analysis to propose changes. This page updates automatically.</p>
+{% if record.error %}<p>{{ record.error }}</p><form method="post" action="{{ url_for('.director_changes_start') }}"><wa-button type="submit">Retry worker startup</wa-button></form>{% endif %}</section>
+{% elif record.status == 'failed' %}
+<section class="panel"><div class="error-heading"><h2>Comparisons could not be prepared</h2>
+<wa-copy-button from="comparison-error-traceback.textContent" copy-label="Copy error traceback" success-label="Traceback copied" error-label="Could not copy traceback"></wa-copy-button></div>
+<p role="alert">{{ record.error }}</p>
+<details><summary>Technical details</summary><pre id="comparison-error-traceback">{% if record.traceback %}{{ record.traceback }}{% else %}No traceback was saved for this run.
+{{ record.error }}{% endif %}</pre></details>
+<form method="post" action="{{ url_for('.director_changes_start') }}"><wa-button type="submit">Try Process Changes again</wa-button></form></section>
+{% else %}
+{% set approved = record.proposals|selectattr('status', 'equalto', 'approved')|list %}
+{% set denied = record.proposals|selectattr('status', 'equalto', 'denied')|list %}
+<div class="progress"><progress value="{{ approved|length + denied|length }}" max="{{ [record.proposals|length, 1]|max }}" aria-label="Decisions completed"></progress>
+<span>{{ approved|length }} approved · {{ denied|length }} denied · {{ record.proposals|selectattr('status', 'equalto', 'pending')|list|length }} remaining</span></div>
+{% if proposal %}
+<p class="eyebrow">Comparison {{ step + 1 }} of {{ record.proposals|length }} · Image {{ proposal.issue.index }}{% if proposal.modified %} · Your modified proposal{% endif %}</p>
+<h2>{{ proposal.issue.title }}</h2>
+<section class="panel problem"><h3>The problem this solves</h3><p>{{ proposal.issue.problem }}</p>
+<details><summary>Story evidence and Director reasoning</summary><p>{{ proposal.issue.reason }}</p><blockquote>{{ proposal.issue.source_quote }}</blockquote>
+<p>Director confidence: {{ proposal.issue.confidence_percent }}% (self-assessment).</p></details></section>
+{% if proposal.status == 'pending' %}<form id="comparison-decision" method="post" action="{{ url_for('.director_changes_decision', changes_id=record.id, proposal_id=proposal.id) }}">
+<input type="hidden" name="revision" value="{{ proposal.revision }}"><input type="hidden" name="step" value="{{ step }}">{% endif %}
+<div class="comparison">
+<section class="panel" aria-label="A current plan"><p class="eyebrow">A · Current plan</p><h3>Keep the current direction</h3>
+{% for field, value in proposal.issue.changes.items() %}<div class="field"><h4>{{ field|replace('_', ' ')|title }}</h4><p>{{ proposal.before.metadata.get(field) or 'Not set' }}</p></div>{% endfor %}
+</section>
+<section class="panel proposed" aria-label="B proposed plan"><p class="eyebrow">B · {{ 'Modified' if proposal.modified else 'Proposed' }} plan</p><h3>{{ 'Your revision' if edit else 'Proposed direction' }}</h3>
+<div class="result"><strong>Expected result</strong>
+{% if edit and proposal.status == 'pending' %}<label for="expected-result">What should the audience see or understand?</label><textarea id="expected-result" name="expected_result" maxlength="600">{{ proposal.issue.expected_result }}</textarea>
+{% else %}<p>{{ proposal.issue.expected_result }}</p>{% endif %}</div>
+{% for field, value in proposal.issue.changes.items() %}<div class="field">
+{% if edit and proposal.status == 'pending' %}<label for="field-{{ field }}">{{ field|replace('_', ' ')|title }}</label><textarea id="field-{{ field }}" name="field_{{ field }}" maxlength="5000">{{ value }}</textarea>
+{% else %}<h4>{{ field|replace('_', ' ')|title }}</h4><p>{{ value or 'Cleared' }}</p>{% endif %}</div>{% endfor %}
+</section></div>
+<p><small>A and B compare shot plans. B has not been rendered. Approval updates direction; rebuild approved changes to generate the result.</small></p>
+{% if proposal.status == 'pending' %}
+<label for="decision-note">Decision note (optional)</label><textarea class="note" id="decision-note" name="note" maxlength="4000" placeholder="Explain a preference the Director should consider in later comparisons.">{{ proposal.note }}</textarea>
+<div class="decisions">
+{% if edit %}<wa-button type="submit" name="decision" value="modify" variant="brand">Save B for review</wa-button><wa-button href="{{ url_for('.director_changes_wizard', changes_id=record.id, step=step) }}" appearance="outlined">Cancel editing</wa-button>
+{% else %}<wa-button type="submit" name="decision" value="approve" variant="brand">Approve</wa-button>
+<wa-button href="{{ url_for('.director_changes_wizard', changes_id=record.id, step=step, edit='1') }}" appearance="outlined">Modify</wa-button>
+<wa-button type="submit" name="decision" value="deny" variant="danger" appearance="outlined">Deny</wa-button>{% endif %}
+</div></form>
+{% else %}<p role="status"><strong>{{ proposal.status|title }}</strong>{% if proposal.modified %} after modification{% endif %}. {{ proposal.note }}</p>
+<wa-button href="{{ url_for('.director_changes_wizard', changes_id=record.id) }}">Continue</wa-button>{% endif %}
+{% else %}
+<section class="panel"><h2>{{ ('Choose a comparison to continue' if record.proposals|selectattr('status', 'equalto', 'pending')|list else 'All comparisons processed') if record.proposals else 'No eligible changes suggested' if record.rejected_proposals else 'No changes suggested' }}</h2>
+<p>{{ record.summary }}</p>
+{% if record.rejected_proposals %}<div class="notice" role="status"><strong>{{ record.rejected_proposals|length }} comparison{{ '' if record.rejected_proposals|length == 1 else 's' }} omitted</strong> because its source quote occurs later in the narration.{% for rejected in record.rejected_proposals %}<p>Image {{ rejected.index }} · {{ rejected.title }}: {{ rejected.reason }}</p>{% endfor %}</div>{% endif %}
+{% if approved %}<p>{{ approved|length }} approved changes are saved. Existing images and videos remain selected until you rebuild.</p>{{ rebuild_button|safe }}{% endif %}
+<form method="post" action="{{ url_for('.director_changes_start') }}" style="margin-top:1rem"><input type="hidden" name="fresh" value="1"><wa-button type="submit" appearance="outlined">Suggest more changes</wa-button></form>
+</section>
+{% endif %}
+{% if record.proposals %}<nav class="steps" aria-label="Comparison navigation">{% for item in record.proposals %}
+<a class="{{ 'current' if loop.index0 == step else '' }}" href="{{ url_for('.director_changes_wizard', changes_id=record.id, step=loop.index0) }}"{% if loop.index0 == step %} aria-current="step"{% endif %}>{{ loop.index }} · {{ item.status|title }}</a>{% endfor %}</nav>{% endif %}
+{% endif %}
+</body></html>

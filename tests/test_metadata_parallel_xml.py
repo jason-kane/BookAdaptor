@@ -13,6 +13,8 @@ from bs4 import BeautifulSoup
 
 def test_parallel_metadata_parses_independent_snapshots_and_merges_results(monkeypatch):
     import sys
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.plot_outline',
+                        SimpleNamespace(ensure_plot_outline=Mock()))
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.scenes',
                         SimpleNamespace(active_scene=lambda image: object()))
     path = Path('src/artifact_editor/images/images.py')
@@ -44,7 +46,7 @@ def test_parallel_metadata_parses_independent_snapshots_and_merges_results(monke
         image['camera'] = 'wide ' + image['index']
         del image['setting']
         local.save_image(image)  # This must be isolated from actual disk saves.
-    def describe(image):
+    def describe(image, *, chapter):
         image['description'] = 'drawing ' + image['index']
     namespace = dict(BeautifulSoup=BeautifulSoup, copy=copy, Lock=Lock,
         ThreadPoolExecutor=ThreadPoolExecutor, as_completed=as_completed,

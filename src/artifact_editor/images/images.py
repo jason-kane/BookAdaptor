@@ -1113,7 +1113,7 @@ def generate_metadata_character_action_old(character_dict, image_xml, force=Fals
             )
 
 
-def generate_image_description(image_xml, force=False):
+def generate_image_description(image_xml, force=False, chapter=None):
     """Describe the complete illustration, separately from its scene backdrop."""
     if not force and image_xml.get("description", "").strip():
         return image_xml["description"]
@@ -1121,6 +1121,9 @@ def generate_image_description(image_xml, force=False):
         image_xml=image_xml, next_image_xml=image_xml.find_next("image")
     )
     context = get_image_narration_context(image_xml)
+    if chapter is not None:
+        from artifact_editor.chapter.plot_outline import ensure_plot_outline, shot_plot_context
+        context += shot_plot_context(chapter, image_xml, outline=ensure_plot_outline(chapter))
     from artifact_editor.chapter.scenes import setting_description, time_of_day, lighting
     metadata = {key: value for key, value in image_xml.attrs.items()
                 if key in ("setting", "tod", "camera")
@@ -1218,6 +1221,9 @@ def generate_missing_metadata(chapter, progress=None, skip_existing_images=False
     if not image_list:
         progress(100, "Missing metadata complete")
         return
+    from artifact_editor.chapter.plot_outline import ensure_plot_outline
+    progress(0, 'Checking required plot outline')
+    ensure_plot_outline(chapter)
 
     # Prime/migrate the chapter catalog once before worker threads read it.
     characters.get_all_characters(chapter)
@@ -1275,7 +1281,7 @@ def generate_missing_metadata(chapter, progress=None, skip_existing_images=False
                 )
                 if not local_image.get("description", "").strip():
                     report_image(90, "Writing illustration description")
-                    generate_image_description(local_image)
+                    generate_image_description(local_image, chapter=local_chapter)
             except Exception as exc:
                 error = exc
             changed_attrs = {
@@ -1436,7 +1442,7 @@ def generate_metadata_from_text(chapter, image_xml: Tag, force_all=False, progre
     all_characters = characters.get_all_characters(chapter)
     for c in list(all_characters.keys()):
         # index by both name and tag
-        all_characters[all_characters[c]["name"]] = c
+        all_characters[all_characters[c].name] = c
 
     # remove any empty character names from scene_characters
     if "scene_characters" in image_xml.attrs:
@@ -1454,24 +1460,24 @@ def generate_metadata_from_text(chapter, image_xml: Tag, force_all=False, progre
             if not character_name:
                 continue
 
-            character_dict = characters.get_character(chapter, character_name)
-            if character_dict:
+            character_obj = characters.get_character(chapter, character_name)
+            if character_obj:
                 log.info(f"Found character {character_name} in {chapter}")
                 # choose an appropriate pose, location, and action
-                if f"{character_dict['tag']}_pose" not in image_xml.attrs or force_all:
+                if f"{character_obj.tag}_pose" not in image_xml.attrs or force_all:
                     log.warning('Missing pose for character %s in image %s, generating...', character_name, image_xml.attrs['index'])
                     progress(76, f"Choosing pose for {character_name}")
-                    generate_metadata_character_pose(character_dict, image_xml, chapter, force=force_all)
+                    generate_metadata_character_pose(character_obj, image_xml, chapter, force=force_all)
 
-                if f"{character_dict['tag']}_location" not in image_xml.attrs or force_all:
+                if f"{character_obj.tag}_location" not in image_xml.attrs or force_all:
                     log.warning('Missing location for character %s in image %s, generating...', character_name, image_xml.attrs['index'])
                     progress(82, f"Choosing location for {character_name}")
-                    generate_metadata_character_location(character_dict, image_xml, chapter, force=force_all)
+                    generate_metadata_character_location(character_obj, image_xml, chapter, force=force_all)
 
-                if f"{character_dict['tag']}_action" not in image_xml.attrs or force_all:
+                if f"{character_obj.tag}_action" not in image_xml.attrs or force_all:
                     log.warning('Missing action for character %s in image %s, generating...', character_name, image_xml.attrs['index'])
                     progress(88, f"Choosing action for {character_name}")
-                    generate_metadata_character_action(character_dict, image_xml, force=force_all)
+                    generate_metadata_character_action(character_obj, image_xml, force=force_all)
 
             else:
                 log.warning(f"Character {character_name} not found")

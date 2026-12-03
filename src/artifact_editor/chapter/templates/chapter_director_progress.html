@@ -1,0 +1,24 @@
+<section id="preparation-steps" aria-label="Preparation progress"
+{% if chapter is defined %}hx-get="{{ url_for('.director_progress') }}" hx-trigger="every 3s" hx-swap="outerHTML" hx-sync="this:drop"{% endif %}>
+<h2>Preparation steps</h2>
+<p>Analyze the plot and characters, prepare visual metadata and directions, review continuity,
+review the narrative, then check plot coverage for each image. Each successful step is saved.
+Run again to continue from the first unfinished step.</p>
+{% if saved_progress %}
+{% if not saved_progress.current %}<p role="status">The script, guidance, character data or plan has changed. The next run will prepare a fresh review.</p>
+{% elif saved_progress.complete %}<p role="status">All steps are complete for the current plan.</p>
+{% else %}<p role="status">Saved progress is current. Completed steps will be skipped on the next run.</p>{% endif %}
+<ol>{% for step in saved_progress.steps %}
+<li>{{ step.label }} — <strong>{{ 'Complete' if step.status == 'complete' else 'Retry needed' if step.status == 'failed' else 'In progress / unfinished' }}</strong></li>
+{% endfor %}</ol>
+{% if chapter is defined %}<form method="post" action="{{ url_for('.director_review') }}">
+<input type="hidden" name="operation" value="reset_progress">
+<wa-button type="submit" appearance="outlined">Reset saved progress</wa-button>
+<small>The next Prepare and Review starts a fresh review. Existing corrections and media are retained.</small>
+</form>{% endif %}
+{% else %}
+<ol><li>Analyze the plot and characters</li><li>Prepare missing visual metadata</li>
+<li>Complete still and animation directions</li><li>Review scene and conversation continuity</li>
+<li>Review the narrative in groups</li><li>Check plot coverage for each image</li></ol>
+{% endif %}
+</section>

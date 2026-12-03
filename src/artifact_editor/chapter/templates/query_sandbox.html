@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}<title>Director query sandbox · {{ chapter.title }}</title>{% endblock %}
+{% block styles %}
+<style>
+.query-sandbox { max-width: 1400px; margin: 2rem auto; padding: 0 1.25rem; }
+.query-sandbox h1 { margin-bottom: .35rem; }
+.query-sandbox .intro { max-width: 80ch; color: var(--wa-color-text-quiet); }
+.query-card { border: 6px solid #71717a; border-radius: 12px; padding: 1.25rem; margin: 1.5rem 0; background: var(--wa-color-surface-raised, #202026); }
+.query-card[data-status="passed"] { border-color: #22c55e; }
+.query-card[data-status="failed"] { border-color: #ef4444; }
+.query-card header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+.query-card h2 { font-size: 1.15rem; margin: 0; }
+.query-card .status { font-weight: 750; }
+.query-card .meta { font-size: .85rem; color: var(--wa-color-text-quiet); overflow-wrap: anywhere; }
+.query-card pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.6 ui-monospace, monospace; max-height: 34rem; overflow: auto; padding: 1rem; background: var(--wa-color-surface-lowered, #111116); border-radius: .5rem; }
+.query-sandbox textarea { display: block; box-sizing: border-box; width: 100%; min-height: 15rem; resize: vertical; font: 13px/1.6 ui-monospace, monospace; padding: 1rem; margin: .5rem 0 1rem; border: 1px solid var(--wa-color-surface-border, #777); border-radius: .5rem; background: var(--wa-color-surface-lowered, #111116); color: inherit; }
+.query-sandbox textarea:focus { outline: 2px solid var(--wa-color-brand-60, #818cf8); outline-offset: 2px; }
+.query-card label { font-weight: 650; }
+.query-card .error { white-space: pre-wrap; color: #fca5a5; }
+.query-card details { margin: 1rem 0; }
+.query-sandbox #query-list:has(article) + .empty-queries { display: none; }
+.query-sandbox .new-query { border: 1px solid var(--wa-color-surface-border, #777); border-radius: 12px; padding: 1rem; margin-top: 1.5rem; }
+.query-sandbox .htmx-indicator { display: none; }
+.query-sandbox .htmx-request .htmx-indicator { display: inline; }
+</style>
+{% endblock %}
+{% block scripts %}
+<script>
+function formatQueryTimes() {
+  document.querySelectorAll('.query-card time[datetime]').forEach(element => {
+    element.textContent = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(element.dateTime));
+  });
+}
+document.addEventListener('DOMContentLoaded', formatQueryTimes);
+document.addEventListener('htmx:afterSwap', formatQueryTimes);
+</script>
+{% endblock %}
+{% block body %}
+<main class="query-sandbox">
+<a href="{{ url_for('.director_review') }}">← Director review</a>
+<h1>Query sandbox</h1>
+<p>{{ chapter.title }} · Chapter {{ chapter.number }} · <strong>{{ model }}</strong></p>
+<p class="intro">Inspect complete queries and responses. Edit a query and rerun it independently. Reruns check the response without applying changes to the book. Green means the query checks passed; red shows an error or rejected finding. A passing query does not approve the entire Director plan.</p>
+<wa-button href="{{ url_for('.query_sandbox') }}" appearance="outlined">Refresh queries</wa-button>
+<details class="new-query"><summary>New query</summary>
+<form hx-post="{{ url_for('.query_sandbox_new') }}" hx-target="#query-list" hx-swap="afterbegin" hx-disabled-elt="find wa-button">
+<label for="new-query">Query</label><textarea id="new-query" name="prompt" required placeholder="Enter a query to test with the current context model."></textarea>
+<wa-button type="submit" variant="brand">Run query</wa-button> <span class="htmx-indicator" role="status">Queuing…</span>
+</form></details>
+<div id="query-list">
+{% for query in queries %}{% include 'query_sandbox_card.html' %}{% endfor %}
+</div>
+{% if not queries %}<p class="empty-queries">No queries captured yet. Run a Director review to capture each request here, or try a new query above. Earlier reviews did not save their complete queries.</p>{% endif %}
+</main>
+{% endblock %}

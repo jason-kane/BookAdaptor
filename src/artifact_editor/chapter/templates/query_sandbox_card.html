@@ -1,0 +1,18 @@
+<article id="query-{{ query.id }}" class="query-card" data-status="{{ query.status }}"
+{% if query.status in ['queued', 'running'] %}hx-get="{{ url_for('.query_sandbox_card', query_id=query.id) }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<header><h2>{{ query.label }}</h2><span class="status" role="status">{% if query.status == 'passed' %}Passed query checks{% elif query.status == 'failed' %}Failed{% else %}{{ query.status|title }}{% endif %}</span></header>
+<p class="meta"><time datetime="{{ query.created_at }}">{{ query.created_at }}</time> · {{ query.request.model }}{% if query.parent_id %} · Rerun of {{ query.parent_id }}{% endif %}{% if query.cached %} · Cached response (formatted from saved JSON){% endif %}</p>
+{% if query.error %}<p class="error" role="alert">{{ query.error }}</p>{% endif %}
+<h3>System instruction</h3><pre>{{ query.request.messages[0].content }}</pre>
+<form hx-post="{{ url_for('.query_sandbox_rerun', query_id=query.id) }}" hx-target="#query-list" hx-swap="afterbegin" hx-disabled-elt="find wa-button">
+<h3>Full query</h3><pre data-query-prompt>{{ query.request.messages[-1].content }}</pre>
+<details><summary>Edit query before rerunning</summary>
+<label for="prompt-{{ query.id }}">Edited query</label>
+<textarea id="prompt-{{ query.id }}" name="prompt" required {% if query.status in ['queued', 'running'] %}disabled{% endif %}>{{ query.request.messages[-1].content }}</textarea>
+</details>
+<wa-button type="submit" variant="brand" {% if query.status in ['queued', 'running'] %}disabled{% endif %}>Re-run query</wa-button>
+<span class="htmx-indicator" role="status">Queuing…</span>
+</form>
+<h3>Full response</h3><pre data-query-response>{{ query.response if query.response else ('No response returned.' if query.status == 'failed' else 'Waiting for response…') }}</pre>
+<details><summary>Complete request settings and response schema</summary><pre>{{ query.request|tojson(indent=2) }}</pre></details>
+</article>

@@ -551,45 +551,61 @@ def str_fast_prompt(prompt, system_prompt="You are a helpful assistant.", force=
     return content
 
 
-def json_prompt(prompt, force=False, label=None, max_output_tokens=2048):
+def json_prompt(prompt, force=False, label=None, max_output_tokens=2048, response_schema=None, retry_max_tokens=None):
+    from query_trace import begin, response
     content = get_cached_prompt(prompt, format="json", force=force)
     if content is None:
         from gpu_tasks import gpu_label
         from llama_inference import chat_completion
 
-        log.info("Running JSON prompt through Llama", prompt=prompt)
+        log.info("Running JSON prompt through Llama")
         budget = max(1, int(max_output_tokens))
-        for attempt in range(2):
+        attempts = 3 if retry_max_tokens is not None else 2
+        for attempt in range(attempts):
             request_prompt = prompt if attempt == 0 else (
                 prompt + "\n\nThe previous response was incomplete or invalid JSON. "
                 "Return the complete requested JSON from the beginning, with concise values. "
                 "Do not repeat entries or include commentary."
             )
-            raw = chat_completion(
-                None,
-                request_prompt,
-                system_prompt=(
-                    "Return only the JSON object or JSON array requested by the user. "
-                    "Do not include explanations or markdown."
-                ),
-                max_tokens=budget * (2 ** attempt),
-                response_format={
-                    "type": "json_object",
-                    "schema": {"anyOf": [{"type": "object"}, {"type": "array"}]},
-                },
-                thinking_budget_tokens=0,
-                label=label or "JSON prompt · " + gpu_label.get(),
-            )
+            trace = begin(request_prompt, label=label, schema=response_schema,
+                          max_tokens=(min(budget * (2 ** attempt), int(retry_max_tokens))
+                                      if retry_max_tokens is not None else budget * (2 ** attempt)))
+            try:
+                raw = chat_completion(
+                    None,
+                    request_prompt,
+                    system_prompt=(
+                        "Return only the JSON object or JSON array requested by the user. "
+                        "Do not include explanations or markdown."
+                    ),
+                    max_tokens=(min(budget * (2 ** attempt), int(retry_max_tokens))
+                                if retry_max_tokens is not None else budget * (2 ** attempt)),
+                    response_format={
+                        "type": "json_object",
+                        "schema": response_schema if response_schema is not None else {"anyOf": [{"type": "object"}, {"type": "array"}]},
+                    },
+                    thinking_budget_tokens=0,
+                    label=label or "JSON prompt · " + gpu_label.get(),
+                )
+            except Exception as error:
+                response(trace, '', error=error)
+                raise
             try:
                 content = json.loads(raw)
+                response(trace, raw, result=content)
                 break
-            except json.JSONDecodeError:
-                if attempt:
+            except json.JSONDecodeError as error:
+                response(trace, raw, error=error)
+                if attempt + 1 == attempts:
                     raise
                 log.warning("Invalid or incomplete JSON response; retrying with a larger output budget")
         set_cached_prompt(prompt, content, format="json")
 
-    log.info("LLM responce is: %s", content)
+    else:
+        trace = begin(prompt, label=label, max_tokens=max_output_tokens, schema=response_schema)
+        response(trace, json.dumps(content, ensure_ascii=False, indent=2), result=content, cached=True)
+
+    log.info("JSON LLM response received")
     return content
 
 

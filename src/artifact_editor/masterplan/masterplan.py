@@ -274,7 +274,7 @@ def generate_masterplan(chapter: Chapter, force: bool=False) -> Plan:
             for fragment in paragraph.contents:
                 if isinstance(fragment, Tag):
                         
-                    if fragment.name == "silence":
+                    if fragment.name in ("silence", "sound"):
                         silence_frames = round(as_float(fragment.attrs.get("duration", 0)) * const.FPS)
                         fragment.attrs["frames"] = str(silence_frames)
                         frames += silence_frames
@@ -369,8 +369,13 @@ def generate_masterplan(chapter: Chapter, force: bool=False) -> Plan:
                                 "tags": tags,
                                 "mode": "scale"
                             }
+                            image_config['do_not_animate'] = fragment.get('do_not_animate', '')
 
                             from artifact_editor.images.source_motion import active_motion
+                            # Keep the source identity so frame rendering can read
+                            # current citation metadata, including visibility.
+                            if fragment.get('source_image'):
+                                image_config['source_image'] = fragment['source_image']
                             source_motion = active_motion(fragment)
                             if source_motion:
                                 from artifact_editor.images.animation_source import animation_filename
@@ -413,7 +418,7 @@ def generate_masterplan(chapter: Chapter, force: bool=False) -> Plan:
 
                         image_frame_index += frame_duration
 
-                    elif fragment.name == "silence":
+                    elif fragment.name in ("silence", "sound"):
                         # Audio assembly emits these pauses too. Keep the last
                         # highlight visible and advance the next phrase's start.
                         frame_duration = as_int(fragment.attrs.get("frames", 0))

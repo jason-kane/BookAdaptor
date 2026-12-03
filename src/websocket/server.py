@@ -179,6 +179,21 @@ def progress_html(event):
         completed_images = '[]'
     bar = 'value="100"' if state == 'complete' else 'value="0"' if state == 'cancelled' else 'indeterminate'
     detail = escape(str(event.get('comfy_message', '')))
+    error_details = ''
+    message_html = f'<div>{message}</div>'
+    traceback_labels = {
+        'chapter_director_rebuild': 'Copy media rebuild traceback',
+        'chapter_director': 'Copy Director review traceback',
+    }
+    if state == 'failed' and event.get('action') in traceback_labels:
+        trace_id = f'video-traceback-{job_id}'
+        trace = escape(str(event.get('debug_details') or event.get('message', '')))
+        message_html = (
+            f'<div class="wa-cluster" role="alert"><span>{message}</span>'
+            f'<wa-copy-button from="{trace_id}.textContent" copy-label="{traceback_labels[event["action"]]}" '
+            'success-label="Traceback copied" error-label="Could not copy traceback"></wa-copy-button></div>')
+        error_details = (f'<details><summary>Traceback</summary><pre id="{trace_id}" '
+                         f'style="white-space:pre-wrap;overflow-wrap:anywhere">{trace}</pre></details>')
     return (
         f'<div id="video-progress-{job_id}" data-task-progress '
         f'hx-swap-oob="outerHTML:#video-progress-{job_id}" class="wa-stack" '
@@ -189,7 +204,7 @@ def progress_html(event):
         f'<wa-progress-bar {bar} data-task-timing="{metadata}" variant="{status}"></wa-progress-bar>'
         f'<span data-task-eta class="task-timing-label">{escape(eta_label(event))}</span>'
         f'<small data-task-timing-stats class="task-timing-stats"></small>'
-        f'<div>{message}</div>' + (f'<small>{detail}</small>' if detail else '') + '</div>'
+        + message_html + error_details + (f'<small>{detail}</small>' if detail else '') + '</div>'
     )
 
 
@@ -225,6 +240,7 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None):
     from gpu_tasks import task_label
     from artifact_editor.chapter.workflow import complete_step
     from artifact_editor.images.source_layout import prepare_chapter_sources
+    from artifact_editor.chapter.director import direct_chapter
 
     prepare_chapter_sources(chapter)
 
@@ -243,9 +259,7 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None):
         ('chapter_place_image_slots', "Placing image slots", lambda report: place_image_slots(chapter)),
         ('chapter_missing_props', "Finding missing props", lambda report: extract_props(chapter)),
         ('chapter_missing_metadata', "Generating missing metadata", lambda report: generate_missing_metadata(chapter, progress=report)),
-        (None, "Preparing animation descriptions", lambda report: chapter.textoviva.generate_missing_animations(
-            progress=report, regenerate_insufficient=True, prepare_prompts_only=True,
-        )),
+        (None, "Director reviewing visual plan", lambda report: direct_chapter(chapter, progress=report)),
         ('chapter_missing_images', "Generating missing images", lambda report: chapter.textoviva.generate_missing_images(progress=report)),
         ('chapter_missing_animations', "Generating missing animations", lambda report: chapter.textoviva.generate_missing_animations(progress=report, regenerate_insufficient=True)),
     ]
@@ -460,6 +474,42 @@ def run_video_job(client, task):
                    if task["action"] == "chapter_missing_animations" else {})
             )
             report_progress(client, job_id, 100, "Missing assets complete", "complete")
+            return
+        if task.get("action") == "chapter_director_rebuild":
+            from artifact_editor.chapter.director_media import rebuild_director_media
+
+            result = rebuild_director_media(chapter, progress=lambda percent, message: report_progress(
+                client, job_id, percent, message))
+            report_progress(client, job_id, 100,
+                            f"Director rebuild complete; {len(result['images'])} images and "
+                            f"{len(result['animations'])} animations rebuilt.", "complete")
+            return
+        if task.get("action") == "chapter_query_rerun":
+            from query_trace import rerun
+            result = rerun(chapter, task['query_id'], client)
+            report_progress(client, job_id, 100, result.get('error') or 'Query checks passed',
+                            'complete' if result['status'] == 'passed' else 'failed')
+            return
+        if task.get("action") == "chapter_director_changes":
+            from artifact_editor.chapter.director_changes import generate
+            from query_trace import capture
+            with capture(chapter, job_id):
+                result = generate(chapter, task['changes_id'], progress=lambda percent, message: report_progress(
+                    client, job_id, percent, message))
+            report_progress(client, job_id, 100,
+                            f"{len(result['proposals'])} Director comparisons ready", "complete")
+            return
+        if task.get("action") == "chapter_director":
+            from artifact_editor.chapter.director import direct_chapter
+
+            from query_trace import capture
+            with capture(chapter, job_id):
+                result = direct_chapter(chapter, progress=lambda percent, message: report_progress(
+                    client, job_id, percent, message))
+            count = sum(issue.get('application_status') == 'applied'
+                        for review in result['passes'] for issue in review['issues'])
+            report_progress(client, job_id, 100,
+                            f"Director review complete; {count} corrections at >=80% confidence. No images or video generated.", "complete")
             return
         if task.get("action") == "chapter_missing_metadata":
             from artifact_editor.images.images import generate_missing_metadata
@@ -708,6 +758,9 @@ def run_video_job(client, task):
             "chapter_import": "Import phrases",
             "chapter_split_phrases": "Split into phrases",
             "chapter_missing_metadata": "Metadata generation",
+            "chapter_director": "Director review",
+        "chapter_director_changes": "Director comparisons",
+            "chapter_director_rebuild": "Director media rebuild",
             "chapter_missing_images": "Image generation",
             "chapter_missing_animations": "Animation generation",
             "chapter_missing_characters": "Character extraction",
@@ -2462,16 +2515,16 @@ def styler_websocket(ws):
                         service = {
                             "comfyui": "comfy",
                             "comfy": "comfy",
-                            "llama": "llama",
+                            "llama": "llama", "llama_context": "llama_context",
                             "training": "training", "python": "python",
                         }.get(target_provider)
                         if service is None:
                             response = dict(
                                 state="gpu_service_switch_failed",
-                                message="Choose ComfyUI, Llama, Training, or Python",
+                                message="Choose ComfyUI, Llama, Llama Context, Training, or Python",
                             )
                         else:
-                            target_provider = {"comfy": "comfyui", "llama": "llama", "training": "training", "python": "python"}[service]
+                            target_provider = {"comfy": "comfyui", "llama": "llama", "llama_context": "llama_context", "training": "training", "python": "python"}[service]
                             active_service = client.get("gpu:active-service")
                             if isinstance(active_service, bytes):
                                 active_service = active_service.decode()
@@ -2489,7 +2542,7 @@ def styler_websocket(ws):
                                         "job_id": uuid.uuid4().hex,
                                         "action": "gpu_service_switch",
                                         "job_type": "GPU service switch",
-                                        "service_to": {"comfy": "ComfyUI", "llama": "Llama", "training": "Training · Clear VRAM", "python": "Python"}[service],
+                                        "service_to": {"comfy": "ComfyUI", "llama": "Llama", "llama_context": "Llama Context", "training": "Training · Clear VRAM", "python": "Python"}[service],
                                         "target_provider": target_provider,
                                         "provider": target_provider,
                                         "priority": True,
@@ -2873,8 +2926,12 @@ def styler_queue_entry(task, priority=False):
         "gpu_service_switch": "GPU service switch",
         "worker_reset": "Worker reset",
         "stockpile_image_metadata": "Stockpile tags",
-        "chapter_import": "Chapter import",
+        "chapter_import": "Import phrases",
+        "chapter_split_phrases": "Split into phrases",
         "chapter_missing_metadata": "Metadata generation",
+        "chapter_director": "Director review",
+        "chapter_director_changes": "Director comparisons",
+        "chapter_director_rebuild": "Director media rebuild",
         "chapter_missing_images": "Image generation",
         "chapter_missing_animations": "Animation generation",
         "chapter_missing_characters": "Character extraction",
@@ -2888,6 +2945,7 @@ def styler_queue_entry(task, priority=False):
         "timeline_metadata": "Image metadata",
         "timeline_animation_description": "Animation description",
         "timeline_image": "Image generation",
+        "timeline_redraw_extensions": "Extension redraw",
         "character_image": "Character image",
         "prop_image": "Prop image",
         "scene_description": "Scene description",
@@ -2898,6 +2956,12 @@ def styler_queue_entry(task, priority=False):
     )
     if action == "worker_rpc":
         job_type = task.get('job_type') or task.get("operation", "Worker task").replace("_", " ").title()
+    image_index = task.get('image_index')
+    if action == 'gpu_workflow' and image_index is None:
+        from gpu_task_labels import workflow_image_index
+        image_index = workflow_image_index((task.get('arguments') or {}).get('workflow'))
+    if action == 'gpu_workflow' and image_index is not None and f'Image {image_index}' not in job_type:
+        job_type += f' · Image {image_index}'
     item = {
         key: task[key]
         for key in (
@@ -2940,6 +3004,8 @@ def styler_queue_entry(task, priority=False):
         ),
         "state": "queued",
     }
+    if image_index is not None:
+        item['image_index'] = image_index
     subject = (
         str(item.get("style_tag") or item.get("filename") or "")
         .replace("_", " ")
@@ -3023,7 +3089,7 @@ def styler_queue_snapshot(client, priority_queue, tag_queue, capacity=10):
         active_service = active_service.decode()
     active_provider = {
         "comfy": "comfyui",
-        "llama": "llama",
+        "llama": "llama", "llama_context": "llama_context",
         "training": "training", "python": "python",
     }.get(active_service)
     transition_task = None
@@ -3041,7 +3107,7 @@ def styler_queue_snapshot(client, priority_queue, tag_queue, capacity=10):
     )
     if active_provider is None and switching_to is None and running:
         running_provider = running.get("provider")
-        if running_provider in ("comfyui", "llama"):
+        if running_provider in ("comfyui", "llama", "llama_context"):
             active_provider = running_provider
     reported_provider = active_provider
     from gpu_service import service_switching_enabled
@@ -3210,6 +3276,13 @@ def handle_websocket(ws):
     pubsub.subscribe(VIDEO_EVENTS)
     legacy_cursor = 0
     try:
+        from flask import request
+        watched_job = request.args.get('character_reference_job')
+        if watched_job:
+            snapshot = character_reference_snapshot(
+                client, watched_job, request.args.get('author'), request.args.get('title'))
+            if snapshot:
+                ws.send(progress_html(snapshot))
         while True:
             incoming = ws.receive(timeout=0.1)
             if incoming:
@@ -3235,7 +3308,10 @@ def handle_websocket(ws):
                         "chapter_missing_props",
                         "chapter_add_all",
                         "chapter_missing_metadata",
+                        "chapter_director",
+                        "chapter_director_rebuild",
                         "chapter_import",
+                        "chapter_split_phrases",
                         "textoviva_one_shot",
                         "textoviva_rerender",
                         "textoviva_time_align",
@@ -3277,8 +3353,8 @@ def handle_websocket(ws):
                                 "description": description,
                             }
                         sections = task.get("sections")
-                        if task["action"] in ("chapter_import", "textoviva_one_shot"):
-                            if task["action"] == "chapter_import" or sections is not None:
+                        if task["action"] in ("chapter_split_phrases", "textoviva_one_shot"):
+                            if task["action"] == "chapter_split_phrases" or sections is not None:
                                 if not isinstance(sections, str) or not isinstance(
                                     json.loads(sections), list
                                 ):
@@ -3307,12 +3383,14 @@ def handle_websocket(ws):
                         task.update(thumbnail_fields)
                         task["job_id"] = uuid.UUID(task["job_id"]).hex
                         task["chapter_number"] = int(task["chapter_number"])
-                        if task["action"] == "chapter_import":
+                        if task["action"] == "chapter_split_phrases":
                             task["sections"] = sections
                         elif task["action"] == "textoviva_one_shot" and sections is not None:
                             task["sections"] = sections
                         label = (
-                            "Queued for chapter import"
+                            "Queued for phrase splitting"
+                            if task["action"] == "chapter_split_phrases"
+                            else "Queued for phrase import"
                             if task["action"] == "chapter_import"
                             else "Queued for Time Align"
                             if task["action"] == "textoviva_time_align"
@@ -3330,6 +3408,10 @@ def handle_websocket(ws):
                             )
                         elif task["action"] == "chapter_missing_metadata":
                             label = "Queued for missing metadata"
+                        elif task["action"] == "chapter_director_rebuild":
+                            label = "Queued for rebuilding director changes"
+                        elif task["action"] == "chapter_director":
+                            label = "Queued for director review (no images or video)"
                         elif task["action"] == "chapter_missing_audio":
                             label = "Queued for missing audio"
                         elif task["action"] == "chapter_place_image_slots":

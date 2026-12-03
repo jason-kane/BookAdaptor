@@ -1310,6 +1310,188 @@ def chapter_workflow_status():
     return {"prerequisites": prerequisites}, 200, {"Cache-Control": "no-store"}
 
 
+@bp.get('/query-sandbox')
+def query_sandbox():
+    from query_trace import records
+    return render_template('query_sandbox.html', chapter=g.chapter, author=g.author, title=g.chapter.title,
+                           queries=records(g.chapter),
+                           model=os.environ.get('LLAMA_CONTEXT_MODEL_NAME', 'Qwen3.5-9B'))
+
+
+@bp.get('/query-sandbox/<query_id>')
+def query_sandbox_card(query_id):
+    from query_trace import read, save
+    try:
+        record = read(g.chapter, query_id)
+    except (ValueError, FileNotFoundError):
+        flask.abort(404)
+    if record['status'] in {'queued', 'running'} and record.get('job_id'):
+        from bookadaptor_control import get_job_status
+        status = get_job_status(record['job_id'])
+        if status.get('state') in {'failed', 'cancelled'}:
+            record.update(status='failed', error=status.get('message') or 'Query job stopped')
+            save(g.chapter, record)
+    return render_template('query_sandbox_card.html', query=record), 200, {'Cache-Control': 'no-store'}
+
+
+def _enqueue_sandbox_query(record):
+    from query_trace import save
+    from worker_startup import ensure_worker_services
+    from cpu_queue import connection
+    record['job_id'] = record['id']
+    save(g.chapter, record)
+    task = {'action': 'chapter_query_rerun', 'job_id': record['id'], 'query_id': record['id'],
+            'author': g.chapter.author.name, 'title': g.chapter.title,
+            'chapter_number': g.chapter.number, 'language': g.chapter.language,
+            'job_type': 'Query sandbox'}
+    try:
+        with connection() as client:
+            enqueue_task(client, VIDEO_QUEUE, task, submission_nonce=record['id'])
+        ensure_worker_services()
+    except Exception as error:
+        record.update(status='failed', error=str(error))
+        save(g.chapter, record)
+    return render_template('query_sandbox_card.html', query=record)
+
+
+@bp.post('/query-sandbox/<query_id>/rerun')
+def query_sandbox_rerun(query_id):
+    from query_trace import prepare_rerun
+    try:
+        record = prepare_rerun(g.chapter, query_id, request.form.get('prompt'))
+    except FileNotFoundError:
+        flask.abort(404)
+    except ValueError as error:
+        return str(error), 400
+    return _enqueue_sandbox_query(record)
+
+
+@bp.post('/query-sandbox')
+def query_sandbox_new():
+    from query_trace import begin, capture, save
+    import uuid
+    prompt = request.form.get('prompt', '')
+    if not prompt.strip():
+        return 'Enter a query to run.', 400
+    with capture(g.chapter, uuid.uuid4().hex):
+        record = begin(prompt, label='Sandbox query')
+        record['status'] = 'queued'
+        save(g.chapter, record)
+    return _enqueue_sandbox_query(record)
+
+
+@bp.route('/director', methods=['GET', 'POST'])
+@bp.route('/director-review', methods=['GET', 'POST'])
+def director_review():
+    path = Path(const.LIBRARY_DIR) / g.chapter.chapterdir / g.chapter.language / 'director-review.json'
+    from .plot_outline import load_plot_analysis, load_director_guidance, save_director_guidance
+    from .plot_guardian import presentation
+    from .director_changes import prepared_review
+    from .director_progress import summary, reset
+    if request.method == 'POST':
+        if request.form.get('operation') == 'reset_progress':
+            from filelock import Timeout
+            try:
+                reset(g.chapter)
+            except Timeout:
+                return 'Director is running. Wait for it to finish before resetting saved progress.', 409
+            return redirect(url_for('.director_review'))
+        try:
+            save_director_guidance(g.chapter, request.form.get('guidance', ''))
+        except ValueError as error:
+            return str(error), 400
+        return redirect(url_for('.director_review', guidance_saved='1'))
+    analysis = load_plot_analysis(g.chapter)
+    outline = analysis.get('beats', [])
+    from .director_media import pending_summary
+    report = json.loads(path.read_text()) if path.is_file() else {'status': 'outlined' if outline else 'not prepared', 'passes': []}
+    report['plot_outline'] = outline
+    saved_progress = summary(g.chapter)
+    try:
+        pending = pending_summary(g.chapter)
+    except ValueError as error:
+        pending = None
+        import traceback
+        report['media_error'] = str(error)
+        report['media_traceback'] = traceback.format_exc()
+    return render_template('chapter_director_review.html', report=report,
+                           director_pending=pending, analysis=analysis,
+                           plot_graph=presentation(outline), guidance=load_director_guidance(g.chapter),
+                           guidance_saved=request.args.get('guidance_saved') == '1',
+                           saved_progress=saved_progress,
+                           chapter=g.chapter, can_process_changes=prepared_review(g.chapter) is not None,
+                           prepare_button=htmx.missing_asset_button(
+                               g.chapter, 'chapter_director',
+                               'Resume Prepare and Review' if saved_progress and saved_progress['current']
+                               and not saved_progress['complete'] else 'Prepare and Review'))
+
+
+@bp.get('/director/progress')
+def director_progress():
+    from .director_progress import read, summary
+    # Until the first checkpoint exists, preserve the initial page's read-only
+    # legacy preview. Polling must not rebuild that full plan every few seconds.
+    if not read(g.chapter):
+        return '', 204, {'Cache-Control': 'no-store'}
+    return render_template('chapter_director_progress.html', chapter=g.chapter,
+                           saved_progress=summary(g.chapter)), 200, {'Cache-Control': 'no-store'}
+
+
+@bp.post('/director/changes')
+def director_changes_start():
+    from .director_changes import submit
+    try:
+        record = submit(g.chapter, fresh=request.form.get('fresh') == '1')
+    except ValueError as error:
+        return str(error), 409
+    return redirect(url_for('.director_changes_wizard', changes_id=record['id']))
+
+
+@bp.get('/director/changes/<changes_id>')
+def director_changes_wizard(changes_id):
+    from .director_changes import read, _save
+    try:
+        record = read(g.chapter, changes_id)
+    except (ValueError, FileNotFoundError):
+        flask.abort(404)
+    if record['status'] in {'queued', 'running'}:
+        from bookadaptor_control import get_job_status
+        job = get_job_status(record['job_id'])
+        if job.get('state') in {'failed', 'cancelled'}:
+            record.update(status='failed', error=job.get('message') or 'Comparison generation stopped.')
+            _save(g.chapter, record)
+    pending = [index for index, proposal in enumerate(record['proposals']) if proposal['status'] == 'pending']
+    try:
+        step = int(request.args.get('step', pending[0] if pending else -1))
+    except ValueError:
+        flask.abort(400)
+    proposal = record['proposals'][step] if 0 <= step < len(record['proposals']) else None
+    return render_template('chapter_director_changes.html', chapter=g.chapter, record=record,
+                           proposal=proposal, step=step, edit=request.args.get('edit') == '1',
+                           error=request.args.get('error', ''), rebuild_button=htmx.missing_asset_button(
+                               g.chapter, 'chapter_director_rebuild', 'Rebuild Approved Changes')), 200, {'Cache-Control': 'no-store'}
+
+
+@bp.post('/director/changes/<changes_id>/<proposal_id>')
+def director_changes_decision(changes_id, proposal_id):
+    from .director_changes import decide, read
+    try:
+        record = read(g.chapter, changes_id)
+        proposal = next(p for p in record['proposals'] if p['id'] == proposal_id)
+        changes = {key: request.form.get('field_' + key, '') for key in proposal['issue']['changes']}
+        decide(g.chapter, changes_id, proposal_id, request.form.get('decision'),
+               int(request.form.get('revision', '-1')), changes=changes,
+               note=request.form.get('note', ''), expected_result=request.form.get('expected_result'))
+    except (FileNotFoundError, StopIteration):
+        flask.abort(404)
+    except ValueError as error:
+        return redirect(url_for('.director_changes_wizard', changes_id=changes_id,
+                                step=request.form.get('step', '-1'), edit='1', error=str(error)))
+    if request.form.get('decision') == 'modify':
+        return redirect(url_for('.director_changes_wizard', changes_id=changes_id, step=request.form.get('step')))
+    return redirect(url_for('.director_changes_wizard', changes_id=changes_id))
+
+
 @bp.route("")
 @bp.route("/")
 def chapter_base():
@@ -1343,6 +1525,7 @@ def chapter_base():
             g.chapter
         ),
         generate_missing_images_button=htmx.generate_missing_images_button(g.chapter),
+        director_review_button=htmx.director_review_button(g.chapter),
         generate_missing_characters_button=htmx.generate_missing_characters_button(g.chapter),
         generate_missing_props_button=htmx.generate_missing_props_button(g.chapter),
         add_all_button=htmx.add_all_button(g.chapter),
