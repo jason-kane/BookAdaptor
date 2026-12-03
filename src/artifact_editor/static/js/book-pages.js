@@ -16,18 +16,23 @@ for (const template of document.querySelectorAll('.book-page-template')) {
     });
     editor.setContents(JSON.parse(template.querySelector('.page-delta').textContent));
     const status = template.querySelector('.page-save-status');
+    const disabled = template.querySelector('.disable-chapter-page');
+    disabled?.addEventListener('change', () => { status.textContent = 'Unsaved changes'; });
     editor.on('text-change', () => { status.textContent = 'Unsaved changes'; });
     template.querySelector('.save-page-template').addEventListener('click', async event => {
         const button = event.currentTarget;
         button.loading = true;
         const contents = editor.getContents();
+        const pageDisabled = disabled?.checked;
         try {
             const response = await fetch(template.dataset.saveUrl, {
-                method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(contents)
+                method: 'PUT', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(disabled ? {...contents, disabled: pageDisabled} : contents)
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Could not save page');
-            status.textContent = JSON.stringify(editor.getContents()) === JSON.stringify(contents) ? 'Saved' : 'Unsaved changes';
+            status.textContent = JSON.stringify(editor.getContents()) === JSON.stringify(contents)
+                && disabled?.checked === pageDisabled ? 'Saved' : 'Unsaved changes';
         } catch (error) {
             status.textContent = error.message;
         } finally { button.loading = false; }

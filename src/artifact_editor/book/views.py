@@ -38,6 +38,128 @@ bp = Blueprint(
 )
 
 
+@bp.route('/source', methods=['GET', 'POST'])
+def source_panel(author, title):
+    from . import source, librivox
+    book = Book(Author(author), title)
+    message, error = '', False
+    if request.method == 'POST':
+        try:
+            if request.form.get('action') == 'source_exclusions':
+                source.save_excluded_characters(book, request.form.get('voice', ''),
+                                                request.form.get('excluded_characters', ''))
+                message = 'Excluded characters saved.'
+            elif request.form.get('kind') == 'audio' and request.form.get('librivox_url', '').strip():
+                if any(file.filename for file in request.files.getlist('files')):
+                    raise ValueError('Choose either local files or a LibriVox URL.')
+                if request.form.get('chapter', '').strip():
+                    raise ValueError('Leave Chapter number empty to import a LibriVox edition.')
+                librivox.enqueue_import(book, request.form['librivox_url'], request.form.get('voice', ''))
+                message = 'LibriVox import queued. Recordings will appear here when complete.'
+            else:
+                count = source.upload(book, request.files.getlist('files'), request.form.get('kind'),
+                                  request.form.get('voice', ''), request.form.get('chapter', ''))
+                message = f'Uploaded {count} source file(s).'
+        except (ValueError, OSError) as exc:
+            message, error = str(exc), True
+    from cpu_queue import connection
+    client = connection()
+    try:
+        librivox_job = librivox.import_status(book, client)
+    finally:
+        client.close()
+    images, voices = source.inventory(book)
+    return render_template('book_source.html', librivox_job=librivox_job, book=book, author=book.author, title=title,
+                           images=images, voices=voices, message=message, error=error,
+                           citation_fields=source.citation_fields,
+                           timing_panel_id=source.timing_panel_id,
+                           source_exclusions={voice: source.excluded_characters(source.root(book) / 'audio' / voice)
+                                              for voice in voices},
+                           citations={name: source.citation(book, name) for name in images +
+                                      [item['path'] for files in voices.values() for item in files]})
+
+
+@bp.route('/source/citation', methods=['POST'])
+def source_citation(author, title):
+    from . import source
+    book = Book(Author(author), title)
+    name = request.form.get('file', '')
+    try:
+        values = source.save_citation(book, name, request.form)
+    except (ValueError, OSError) as exc:
+        # Keep the form and entered values available for correction/retry.
+        values = {key: request.form.get(key, '') for key, _ in source.citation_fields(name)}
+        values['show_citation'] = request.form.get('show_citation') == 'true'
+        values['cast_text'] = request.form.get('cast', '')
+        message, error = str(exc), True
+    else:
+        message, error = 'Citation saved.', False
+    return render_template('book_source_citation.html', author=book.author, title=title,
+                           citation_file=name, citation_values=values,
+                           citation_fields=source.citation_fields,
+                           citation_message=message, citation_error=error)
+
+
+@bp.route('/source/file')
+def source_file(author, title):
+    from .source import media_path
+    from flask import send_file
+    try:
+        path = media_path(Book(Author(author), title), request.args.get('file', ''))
+    except ValueError as error:
+        return str(error), 404
+    response = send_file(path, conditional=True)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+@bp.route('/source/text/<int:number>')
+def source_chapter_text(author, title, number):
+    from flask import jsonify
+    if number < 1:
+        return 'Invalid chapter.', 404
+    chapter = Chapter(Author(author), title, number, language='english')
+    return jsonify(phrases=[dict(id=p.get('id'), index=p.get('index'),
+                                speaker=p.get('speaker', 'Narrator'), type=p.get('type'),
+                                text=p.get_text(' ')) for p in chapter.get_xml().find_all('phrase')])
+
+
+@bp.route('/source/timings', methods=['GET', 'POST'])
+def source_timings(author, title):
+    from . import source
+    from cpu_queue import connection
+    if request.method == 'GET':
+        return 'Timing status is streamed over WebSocket.', 405
+    book = Book(Author(author), title)
+    selected_voice = request.form.get('voice', '')
+    client = connection()
+    message = ''
+    try:
+        try:
+            chapter = request.form.get('chapter', '')
+            source.enqueue(client, book, selected_voice, int(chapter) if chapter else None,
+                           retry_only=request.form.get('mode') == 'retry_gaps')
+        except ValueError as error:
+            message = str(error)
+        entries = source.timing_status(client, book, selected_voice=selected_voice)
+        ready = bool(client.exists('source_audio:worker'))
+        return render_template('book_source_timings.html', author=book.author, title=title,
+                               entries=entries, timing_message=message,
+                               selected_voice=selected_voice,
+                               selected_voice_id=source.timing_panel_id(selected_voice),
+                               timings_id=source.timing_panel_id(selected_voice),
+                               worker_ready=ready,
+                               include_chapter_timings=False,
+                               timings_url=url_for('library.book.source_timings', author=book.author.name,
+                                                   title=title),
+                               source_file_url=lambda file: url_for('library.book.source_file',
+                                                                    author=book.author.name,
+                                                                    title=title, file=file),
+                               timing_panel_id=source.timing_panel_id)
+    finally:
+        client.close()
+
+
 @bp.route('/pages/<kind>', methods=['PUT'])
 def save_page_template(author, title, kind):
     from flask import jsonify
@@ -46,11 +168,16 @@ def save_page_template(author, title, kind):
     if kind not in keys:
         return jsonify(error='Unknown page template.'), 404
     try:
-        delta = validate_delta(request.get_json(silent=True))
+        payload = request.get_json(silent=True)
+        delta = validate_delta(payload)
+        if kind == 'chapter_page' and 'disabled' in payload and type(payload['disabled']) is not bool:
+            raise ValueError('Chapter page disabled must be a boolean.')
     except ValueError as error:
         return jsonify(error=str(error)), 400
     book = Book(Author(author), title)
-    book.config[keys[kind]] = delta
+    book.config[keys[kind]] = {'ops': delta['ops']}
+    if kind == 'chapter_page' and 'disabled' in payload:
+        book.config['disable_chapter_page'] = payload['disabled']
     book.save_config()
     return jsonify(saved=True)
 

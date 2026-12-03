@@ -1110,16 +1110,30 @@ def reflow_paragraphs():
         # character to its original operation and formatting attributes.
         original_text = [out_ops[index]["insert"] for index in text_ops]
         combined_text = "".join(original_text)
+        protected, offset = set(), 0
+        for op_index, value in zip(text_ops, original_text):
+            if out_ops[op_index].get('attributes', {}).get('dinkus'):
+                start, end = offset, offset + len(value)
+                while start and combined_text[start - 1] == '\n':
+                    start -= 1
+                while end < len(combined_text) and combined_text[end] == '\n':
+                    end += 1
+                protected.update(range(start, end))
+            offset += len(value)
         transformed = []
         index = 0
         while index < len(combined_text):
+            if index in protected:
+                transformed.append((index, combined_text[index]))
+                index += 1
+                continue
             if combined_text[index] != "\n":
                 transformed.append((index, combined_text[index]))
                 index += 1
                 continue
 
             end = index + 1
-            while end < len(combined_text) and combined_text[end] == "\n":
+            while end < len(combined_text) and combined_text[end] == "\n" and end not in protected:
                 end += 1
             run_length = end - index
             if run_length == 1:
@@ -1158,6 +1172,10 @@ def reflow_paragraphs():
         ):
             return "Invalid chapter sections", 400
         for section in sections:
+            # Page layout is explicitly authored in the WYSIWYG editor;
+            # paragraph reflow applies only to the chapter's body text.
+            if section.get("section_type", "chapter_text") != "chapter_text":
+                continue
             section["ops"] = reflow_operations(section["ops"])
         with open(sections_fn, "w", encoding="utf-8") as section_file:
             json.dump(sections, section_file, indent=2)

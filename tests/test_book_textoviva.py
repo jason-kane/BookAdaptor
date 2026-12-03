@@ -248,7 +248,17 @@ def test_queued_assembly_rejects_changed_assets_before_encoding(book, monkeypatc
         textoviva.execute({'arguments': dict(author=book.author.name, title=book.title, fingerprint='old')})
 
 
-def test_import_keeps_roles_at_phrase_boundaries_without_internal_quill_attributes(book, monkeypatch):
+@pytest.mark.parametrize('title_ops, expected_title_phrases', [
+    ([{'insert': 'A Book'}], ['A Book']),
+    ([{'insert': 'The Marvelous Land of Oz\n', 'attributes': {'bold': True}},
+      {'insert': 'by\n'}, {'insert': 'The Author\n\n', 'attributes': {'italic': True}}],
+     ['The Marvelous Land of Oz', 'by The Author']),
+    ([{'insert': 'Oz\nby Author\n'}], ['Oz', 'by Author']),
+    ([{'insert': 'By Night: "A Story." ' + 'A very long title ' * 20 + '\nby The Author\n'}],
+     ['By Night: "A Story." ' + 'A very long title ' * 20, 'by The Author']),
+])
+def test_import_keeps_roles_at_phrase_boundaries_without_internal_quill_attributes(
+        book, monkeypatch, title_ops, expected_title_phrases):
     import ast
     import html
     import logging
@@ -256,10 +266,14 @@ def test_import_keeps_roles_at_phrase_boundaries_without_internal_quill_attribut
     import re
     from typing import Any
     import const
+    from artifact_editor.images import import_sequences
+    monkeypatch.setattr(import_sequences, 'plan_import_sequences', Mock())
+    from artifact_editor.chapter import phrase_boundaries
+    monkeypatch.setattr(phrase_boundaries, 'refresh_source_mapping', Mock())
     import artifact_editor.chapter.workflow as workflow
     monkeypatch.setattr(workflow, 'begin_step', Mock())
     path = Path(__file__).parents[1] / 'src/artifact_editor/chapter/views.py'
-    names = {'compress_ops', 'apply_paragraph_alignment', 'import_chapter_content'}
+    names = {'compress_ops', 'apply_paragraph_alignment', 'import_chapter_content', 'finish_chapter_import'}
     nodes = [node for node in ast.parse(path.read_text()).body
              if isinstance(node, ast.FunctionDef) and node.name in names]
     scope = dict(__package__='artifact_editor.chapter', Any=Any, json=json, html=html,
@@ -279,11 +293,16 @@ def test_import_keeps_roles_at_phrase_boundaries_without_internal_quill_attribut
     chapter.save_timeline = Mock()
     sections = [dict(section_type=role, typesetting_method='plain', ops=[{'insert': text}]) for role, text in
                 [('book_page', 'A Book'), ('chapter_page', 'Chapter One'), ('chapter_text', 'The story begins.')]]
+    sections[0]['ops'] = title_ops
     scope['import_chapter_content'](chapter, json.dumps(sections))
     phrases = chapter.soup.find_all('phrase')
-    assert [p['section_type'] for p in phrases] == ['book_page', 'chapter_page', 'chapter_text']
-    assert [p['section_index'] for p in phrases] == ['0', '1', '2']
-    assert ''.join(p.get_text() for p in phrases).replace('\n', '') == 'A BookChapter OneThe story begins.'
+    title_count = len(expected_title_phrases)
+    assert [p['section_type'] for p in phrases] == ['book_page'] * title_count + ['chapter_page', 'chapter_text']
+    assert [p['section_index'] for p in phrases] == ['0'] * title_count + ['1', '2']
+    assert [' '.join(p.get_text().split()) for p in phrases[:title_count]] == [
+        ' '.join(text.split()) for text in expected_title_phrases]
+    assert ''.join(p.get_text() for p in phrases if p['section_type'] == 'book_page').strip() == ''.join(
+        op['insert'] for op in title_ops).strip()
     for phrase in phrases:
         assert phrase.find_parent('paragraph')['section_type'] == phrase['section_type']
         assert not any(key.startswith('_section') for op in json.loads(phrase['delta']) for key in op.get('attributes', {}))

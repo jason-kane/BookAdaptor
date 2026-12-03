@@ -1,11 +1,122 @@
 """Frame an opening book illustration above its printed body text."""
 import json
+import re
+from urllib.parse import unquote, urlsplit
 
 import numpy as np
+from bs4 import BeautifulSoup
 from PIL import Image, ImageOps
 
 SETTING = 'auto_chapter_title_pan'
 VERSION = 1
+
+
+def chapter_title_source(chapter):
+    """Resolve artwork adjacent to this chapter's exact source HTML heading.
+
+    A chapter-opening scan can precede its heading in Gutenberg HTML. Stop at
+    body text or another heading, and resolve enlargement links to their scan
+    rather than selecting the small enlargement-button image.
+    """
+    title = getattr(chapter, 'chapter_title', '')
+    if not title or not getattr(chapter, 'bookdir', None):
+        return None
+    from .source import source_directory, source_image_path
+
+    root = source_directory(chapter)
+    def normalized(value):
+        value = re.sub(r'^\s*chapter\s+(?:\d+|[ivxlcdm]+)\b[\s.:—–-]*', '', value, flags=re.I)
+        return ' '.join(re.findall(r'\w+', value.casefold()))
+
+    expected_title = normalized(title)
+    if not expected_title:
+        return None
+
+    def filename(document, image):
+        link = image.find_parent('a', href=True)
+        raw = link['href'] if link is not None else image.get('src', '')
+        url = urlsplit(raw)
+        if url.scheme or url.netloc or not url.path:
+            return None
+        try:
+            name = (document.parent / unquote(url.path)).resolve().relative_to(root.resolve()).as_posix()
+            source_image_path(chapter, name)
+            return name
+        except (ValueError, FileNotFoundError):
+            return None
+
+    candidates = set()
+    for document in root.rglob('*'):
+        if document.suffix.lower() not in {'.htm', '.html'} or not document.is_file():
+            continue
+        html = BeautifulSoup(document.read_text(encoding='utf-8', errors='replace'), 'html.parser')
+        for heading in html.find_all(['h1', 'h2', 'h3', 'h4']):
+            if normalized(heading.get_text(' ', strip=True)) != expected_title:
+                continue
+            for image in heading.find_all('img'):
+                if name := filename(document, image):
+                    candidates.add(name)
+            for direction in (heading.find_all_previous, heading.find_all_next):
+                for tag in direction(['img', 'p', 'h1', 'h2', 'h3', 'h4'], limit=20):
+                    if tag.name == 'img':
+                        if name := filename(document, tag):
+                            candidates.add(name)
+                            break
+                    elif tag.name != 'p' or tag.get_text(strip=True):
+                        break
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+def prepare_chapter_title_source(chapter):
+    """Restore a missing title slot from the source, before generated fallbacks.
+
+    Existing title selections belong to the editor. Story images and speech
+    are untouched, including when an unchanged import repairs a missing slot.
+    """
+    soup = chapter.get_xml()
+    phrase = next((p for p in soup.find_all('phrase')
+                   if p.get('section_type') == 'chapter_page'), None)
+    if phrase is None:
+        return False
+    previous = phrase.find_previous(['image', 'phrase', 'scene'])
+    if previous is not None and previous.name == 'image':
+        from .source_motion import active_motion
+        if (not previous.get('auto_chapter_title_source')
+                or previous.get('auto_chapter_title_pan') or active_motion(previous)
+                or previous.get('auto_source_layout')):
+            return False
+        image = previous
+        filename = image['source_image']
+    else:
+        image = None
+        filename = chapter_title_source(chapter)
+    if filename is None:
+        return False
+    from .source import choose_source_image, source_image_path
+    from .source_motion import output_size
+    from artifact_editor.chapter.timeline import update_image_frames
+
+    if image is None:
+        index = max((int(i['index']) for i in soup.find_all('image')), default=-1) + 1
+        image = soup.new_tag('image', attrs={'index': str(index), 'source_image': filename,
+                                           'auto_chapter_title_source': filename})
+        phrase.insert_before(image)
+    update_image_frames(soup)
+    chapter.save_timeline()
+    with Image.open(source_image_path(chapter, filename)) as original:
+        try:
+            motion, box = title_motion(original, output_size(chapter, image))
+        except ValueError:
+            motion, box = None, None
+    if motion is None:
+        from .source_layout import apply_source_layout
+        apply_source_layout(chapter, image, filename, origin='import')
+    else:
+        choose_source_image(chapter, image, filename, motion=motion)
+        image['auto_chapter_title_pan'] = json.dumps({'version': VERSION, 'box': box})
+    image['do_not_animate'] = '1'
+    chapter.save_image(image)
+    return True
 
 
 def illustration_box(original):
@@ -97,7 +208,9 @@ def prepare_chapter_title(chapter):
     from .source import choose_source_image, source_image_path
     from .source_motion import active_motion, output_size
 
-    image = next((image for image in chapter.get_xml().find_all('image') if image.get('source_image')), None)
+    sources = [image for image in chapter.get_xml().find_all('image') if image.get('source_image')]
+    image = next((image for image in sources if image.get('auto_chapter_title_source')),
+                 sources[0] if sources else None)
     if image is None:
         return False
     try:

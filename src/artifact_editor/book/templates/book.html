@@ -125,6 +125,10 @@
         <p>{% if kind == 'book_page' %}Copied into the Book Page section when a chapter is imported.{% else %}Use &lt;CHAPTER TITLE&gt; and &lt;CHAPTER NUMBER&gt;. These expand for each chapter before import.{% endif %}</p>
         <p>Template changes apply on the next chapter import. Editing a copied section in Text makes that section independent of the template.</p>
         <div class="book-page-template" data-save-url="{{ url_for('library.book.save_page_template', author=author.name, title=title, kind=kind) }}">
+            {% if kind == 'chapter_page' %}
+            <wa-checkbox class="disable-chapter-page" {% if book.config.get('disable_chapter_page', false) %}checked{% endif %}>Disable chapter page</wa-checkbox>
+            <p>Save to apply. Disabled chapter pages are omitted from Text and future chapter imports.</p>
+            {% endif %}
             <script type="application/json" class="page-delta">{{ page_templates[kind]|tojson }}</script>
             <div class="book-page-editor"></div>
             <wa-button class="save-page-template" variant="brand">Save {{ label }}</wa-button>

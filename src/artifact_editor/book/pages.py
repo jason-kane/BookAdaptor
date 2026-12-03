@@ -83,6 +83,14 @@ def template_section(kind, book, chapter):
     return dict(section_type=kind, template=kind, typesetting_method='plain', ops=delta['ops'])
 
 
+def enabled_pages(book, chapter):
+    """Respect the book's page switch and intentionally blank templates."""
+    return [kind for kind in ('book_page', 'chapter_page')
+            if not (kind == 'chapter_page' and book.config.get('disable_chapter_page', False))
+            and any(op['insert'].strip()
+                    for op in template_section(kind, book, chapter)['ops'])]
+
+
 def slice_ops(ops, start, end):
     result, offset = [], 0
     for op in ops:
@@ -90,6 +98,31 @@ def slice_ops(ops, start, end):
         if stop > start and offset < end:
             result.append(dict(deepcopy(op), insert=op['insert'][max(0, start-offset):end-offset]))
         offset = stop
+    return result
+
+
+def _translator_credit(text):
+    """An explicit, short one- or two-line translator attribution."""
+    match = re.fullmatch(r'translated[ \t]+by[ \t]*(?:\r?\n[ \t]*)?([^\n]+)', text.strip(), re.I)
+    return bool(match and len(match[1]) <= 200
+                and not re.match(r'(?:chapter|book|letter)\s+(?:\d+|[IVXLCDM]+)\b', match[1], re.I))
+
+
+def recover_translator_credits(sections):
+    """Repair explicit credits between a book page and chapter page only."""
+    chapter_page = next((i for i, s in enumerate(sections) if s.get('section_type') == 'chapter_page'), None)
+    if chapter_page is None:
+        return sections
+    result = deepcopy(sections)
+    book_page_seen = False
+    for section in result[:chapter_page]:
+        if section.get('section_type') == 'book_page':
+            book_page_seen = True
+        elif (book_page_seen and section.get('section_type') == 'chapter_text'
+              and _translator_credit(''.join(op['insert'] for op in section['ops']))):
+            section['section_type'] = 'book_page'
+        else:
+            book_page_seen = False
     return result
 
 
@@ -106,11 +139,23 @@ def classify(ops, chapter, method='verse'):
                    chapter.author.name.casefold(), author_name.casefold(),
                    ('by ' + chapter.author.name).casefold(), ('by ' + author_name).casefold()}
     spans, offset, body = [], 0, False
-    for line in text.splitlines(keepends=True):
+    lines = text.splitlines(keepends=True)
+    credit_lines = set()
+    for position, line in enumerate(lines):
+        if _translator_credit(line):
+            credit_lines.add(position)
+        elif (line.strip().casefold() == 'translated by' and position + 1 < len(lines)
+              and _translator_credit(line + lines[position + 1])):
+            credit_lines.update((position, position + 1))
+    for position, line in enumerate(lines):
         clean = line.strip().strip('_*').strip()
         role = 'chapter_text'
         if not body:
-            if clean.casefold() in title_lines:
+            standalone_by = (clean.casefold() == 'by' and spans and spans[-1][2] == 'book_page'
+                             and position + 1 < len(lines)
+                             and lines[position+1].strip().casefold() in
+                             {chapter.author.name.casefold(), author_name.casefold()})
+            if clean.casefold() in title_lines or standalone_by or position in credit_lines:
                 role = 'book_page'
             elif (re.fullmatch(r'(?:chapter|letter|book)\s+(?:\d+|[IVXLCDM]+)(?:[.:\s—–-].*)?', clean, re.I)
                   or (book.config.get('HAS_NUMBERED_CHAPTERS') and re.fullmatch(r'\d+\.?', clean))
@@ -162,6 +207,12 @@ def apply_body_typography(ops, book_config):
 def prepare_sections(chapter, sections=None, delta=None):
     """Initialize legacy text once; refresh only copies explicitly tied to templates."""
     book = book_for(chapter)
+    page_kinds = enabled_pages(book, chapter)
+    if sections is not None and book.config.get('disable_chapter_page', False):
+        sections = [s for s in sections if s.get('section_type') != 'chapter_page']
+    if sections is not None:
+        sections = recover_translator_credits(sections)
+        sections = recover_embedded_pages(sections, book, chapter)
     initialize_templates = sections is None or any(key in book.config for key in ('title_page_delta', 'chapter_page_delta'))
     if sections is None:
         sections = classify((delta or {'ops': []})['ops'], chapter)
@@ -193,13 +244,66 @@ def prepare_sections(chapter, sections=None, delta=None):
                     prepared.append(part)
         sections = merge_section_fragments(prepared)
     if initialize_templates:
-        for kind in reversed(('book_page', 'chapter_page')):
+        for kind in reversed(page_kinds):
             if not any(s.get('section_type') == kind for s in sections):
                 sections.insert(0, template_section(kind, book, chapter))
-    result = [dict(s, ops=template_section(s['template'], book, chapter)['ops'])
-              if s.get('template') else s for s in sections]
+    from artifact_editor.images.illustration_markers import restore_illustration_markers
+    result = []
+    for section in sections:
+        if section.get('template'):
+            if section['template'] not in page_kinds:
+                continue
+            refreshed = dict(section, ops=template_section(section['template'], book, chapter)['ops'])
+            text = ''.join(op['insert'] for op in section['ops'])
+            section = restore_illustration_markers(text, [refreshed])[0]
+        result.append(section)
     return [dict(s, ops=apply_body_typography(s['ops'], book.config))
             if s.get('section_type') == 'chapter_text' else s for s in result]
+
+
+def recover_embedded_pages(sections, book, chapter):
+    """Repair legacy body sections containing the exact configured page pair.
+
+    Require BOTH full headings at the start of the story. An isolated title or
+    a custom heading remains editable story text, even when it resembles a page.
+    This also repairs sections saved after templates had already been prepended.
+    """
+    if len(enabled_pages(book, chapter)) != 2:
+        return sections
+    first = next((i for i, section in enumerate(sections)
+                  if section.get('section_type') == 'chapter_text'), None)
+    if first is None:
+        return sections
+    expected = [template_section(kind, book, chapter) for kind in ('book_page', 'chapter_page')]
+    normalize = lambda ops: ''.join(''.join(op['insert'].split()) for op in ops).casefold()
+    for section in sections[:first]:
+        matching = next((page for page in expected if page['section_type'] == section.get('section_type')), None)
+        if matching is None or normalize(section['ops']) != normalize(matching['ops']):
+            return sections
+    source = sections[first]
+    text = ''.join(op['insert'] for op in source['ops'])
+    offset = 0
+    for page in expected:
+        canonical = ''.join(op['insert'] for op in page['ops'])
+        pattern = r'\s*' + r'\s*'.join(re.escape(c) for c in canonical if not c.isspace())
+        match = re.match(pattern, text[offset:], re.I)
+        if match is None:
+            return sections
+        offset += match.end()
+    # The known heading pair must end at a word boundary, not mid-story word.
+    if offset < len(text):
+        separator = re.match(r'[ \t]*\r?\n(?:[ \t]*\r?\n)*', text[offset:])
+        if separator is None:
+            return sections
+        offset += separator.end()
+    result = deepcopy(sections[:first])
+    for page in expected:
+        if not any(s.get('section_type') == page['section_type'] for s in result):
+            result.append(page)
+    if text[offset:].strip():
+        result.append(dict(deepcopy(source), ops=slice_ops(source['ops'], offset, len(text))))
+    result.extend(deepcopy(sections[first+1:]))
+    return result
 
 
 def sections_path(chapter):
