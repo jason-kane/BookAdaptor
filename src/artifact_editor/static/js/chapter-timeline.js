@@ -109,6 +109,7 @@ function initializeTimelineCompletionFilter(list) {
 function initializeChapterTimeline() {
     const list = document.getElementById('chapter-phrase-list');
     if (!list) return;
+    updateTimelineSegmentOwnership(list);
     initializeTimelineCompletionFilter(list);
     initializeTimelineImageNavigation(list);
     initializeTimelineImageBackgrounds(list);
@@ -124,7 +125,7 @@ function initializeChapterTimeline() {
         if (!panel || panel.parentElement !== list) return;
         const timeLabel = event.target.closest('.chapter-timeline-time');
         // Focusing the label must not select it before its click toggles it.
-        if (timeLabel && event.type === 'focusin') return;
+        if (event.type === 'focusin' && (timeLabel || event.target.closest('.chapter-silence-summary'))) return;
         if (event.type === 'click' && panel.dataset.timelineType === 'phrase') {
             const word = event.target.closest('[data-word-cut]');
             const control = event.target.closest('wa-button, wa-select, wa-slider, wa-textarea, button, a, input, audio, details, .chapter-extend-controls');
@@ -135,13 +136,15 @@ function initializeChapterTimeline() {
                 if (panel.dataset.editorLoading) return;
                 const collapse = !word && panel.classList.contains('selected');
                 panel.dataset.editorLoading = 'true';
+                list.querySelectorAll(':scope > .selected').forEach(item => item.classList.remove('selected'));
+                panel.classList.toggle('selected', !collapse);
                 htmx.ajax('GET', panel.dataset.editorUrl, {
                     source: panel,
                     target: panel,
                     swap: 'none',
                     values: {
                         previous_phrase_index: window.previous_phrase_index ?? -1,
-                        ...(collapsed ? {} : {collapse: '1'}),
+                        ...(collapse ? {collapse: '1'} : {}),
                     },
                 }).then(() => {
                     window.previous_phrase_index = collapse ? -1 : panel.dataset.timelineIndex;
@@ -159,49 +162,115 @@ function initializeChapterTimeline() {
         if (panel.dataset.timelineType !== 'image') panel.classList.toggle('selected', !deselect);
         // Image labels live inside summary, whose default click toggles open.
     };
+    list.addEventListener('change', async event => {
+        const form = event.target.closest('[data-dinkus-style-form]');
+        if (!form || !event.target.matches('wa-select')) return;
+        const select = event.target;
+        select.disabled = true;
+        try {
+            if (form.dataset.sourcePosition !== '') {
+                await window.setChapterDinkusStyle(form.dataset.sourceSection, form.dataset.sourcePosition, select.value);
+            }
+            const response = await fetch(form.action, {
+                method: 'POST', body: new URLSearchParams({style: select.value})
+            });
+            if (!response.ok) throw new Error(await response.text());
+            const preview = form.closest('[data-timeline-type="dinkus"]').querySelector('.chapter-dinkus-preview');
+            preview.src = `/static/images/dinkus_${select.value}.svg`;
+            preview.alt = `${select.value} dinkus`;
+        } catch (error) {
+            if (status) { status.hidden = false; status.textContent = error.message; }
+        } finally { select.disabled = false; }
+    });
     list.addEventListener('click', selectPanel, true);
     list.addEventListener('focusin', selectPanel);
+    list.addEventListener('click', event => {
+        const button = event.target.closest('[data-show-phrase-source]');
+        if (!button) return;
+        try { window.showPhraseSource(JSON.parse(button.dataset.sourceSpans), button.dataset.sourceText); }
+        catch (error) { if (status) status.textContent = error.message; }
+    });
     list.addEventListener('keydown', event => {
+        const word = event.target.closest('[data-word-cut]');
+        if (word && ['Enter', ' '].includes(event.key)) {
+            event.preventDefault(); word.click(); return;
+        }
         const label = event.target.closest('.chapter-timeline-time');
         if (!label || !['Enter', ' '].includes(event.key)) return;
         event.preventDefault();
         label.click();
     });
+    list.addEventListener('input', event => {
+        const silenceControl = event.target.closest('wa-slider.silence, input[name="duration"]');
+        const silencePanel = silenceControl?.closest('[data-timeline-type="silence"]');
+        if (silencePanel && (!silenceControl.checkValidity || silenceControl.checkValidity())) {
+            const duration = Number(silenceControl.value);
+            if (Number.isFinite(duration) && duration >= 0 && duration <= 5) {
+                silencePanel.querySelector('.chapter-silence-summary').textContent =
+                    `${duration.toFixed(3)} Seconds of Silence`;
+            }
+        }
+        const slider = event.target.closest('[data-boundary-slider]');
+        const form = slider?.closest('[data-phrase-boundary-form]');
+        if (!form) return;
+        const words = JSON.parse(form.dataset.boundaryWords);
+        const cut = Number(slider.value);
+        form.querySelector('[name="cut"]').value = String(cut);
+        form.querySelector('[data-boundary-left]').textContent = words.slice(0, cut).join(' ');
+        form.querySelector('[data-boundary-right]').textContent = words.slice(cut).join(' ');
+    });
     list.addEventListener('toggle', event => {
         const expanded = event.target;
-        if (!expanded.matches('details.chapter-timeline-image') || !expanded.open) return;
+        if (!expanded.matches('details.chapter-timeline-image')) return;
+        if (!expanded.open) {
+            const player = window.videojs?.getPlayer(`timeline-animation-player-${expanded.dataset.timelineIndex}`);
+            if (player) player.pause();
+            else expanded.querySelector('video')?.pause();
+            return;
+        }
         list.querySelectorAll('details.chapter-timeline-image[open]').forEach(item => {
             if (item !== expanded) item.open = false;
         });
     }, true);
     list.addEventListener('htmx:responseError', () => {
+        status.hidden = false;
         status.textContent = 'Timeline action failed. Please try again.';
     });
     let dragged = null;
     let saving = false;
-    const clear = () => list.querySelectorAll('.drop-before, .drop-after')
-        .forEach(item => item.classList.remove('drop-before', 'drop-after'));
+    const clear = () => list.querySelectorAll('.drop-before, .drop-after, .drop-inside')
+        .forEach(item => item.classList.remove('drop-before', 'drop-after', 'drop-inside'));
     const destination = event => {
         const item = event.target.closest('[data-timeline-type]');
         return item && item.parentElement === list ? item : null;
     };
     list.addEventListener('dragstart', event => {
         const item = destination(event);
-        if (saving || !item || !['image', 'scene', 'silence'].includes(item.dataset.timelineType)) {
+        if (saving || !item || !['image', 'scene', 'silence', 'sound', 'phrase'].includes(item.dataset.timelineType)
+                || (item.dataset.timelineType === 'phrase' && !event.target.closest('[data-phrase-drag-handle]'))) {
             event.preventDefault();
             return;
         }
         dragged = item;
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/plain', item.dataset.timelineIndex);
+        if (item.dataset.timelineType === 'phrase') {
+            status.hidden = false;
+            status.textContent = 'Drop onto an adjacent image or extension. Spoken order stays unchanged.';
+        }
     });
     list.addEventListener('dragover', event => {
         if (!dragged || saving) return;
         const target = destination(event);
         clear();
         if (!target || target === dragged) return;
+        if (dragged.dataset.timelineType === 'phrase' && target.dataset.timelineType !== 'image') return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'move';
+        if (dragged.dataset.timelineType === 'phrase') {
+            target.classList.add('drop-inside');
+            return;
+        }
         const rect = target.getBoundingClientRect();
         target.classList.add(event.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
     });
@@ -212,15 +281,21 @@ function initializeChapterTimeline() {
         const target = destination(event);
         if (!target || target === dragged) { clear(); return; }
         const item = dragged;
+        if (item.dataset.timelineType === 'phrase' && target.dataset.timelineType !== 'image') { clear(); return; }
         const rect = target.getBoundingClientRect();
         const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
         clear();
         saving = true;
-        status.textContent = 'Saving panel position…';
+        const assigningPhrase = item.dataset.timelineType === 'phrase';
+        status.hidden = false;
+        status.textContent = assigningPhrase ? 'Saving phrase range…' : 'Saving panel position…';
         try {
-            const response = await fetch(list.dataset.moveUrl, {
+            const response = await fetch(assigningPhrase ? list.dataset.assignPhraseUrl : list.dataset.moveUrl, {
                 method: 'POST',
-                body: new URLSearchParams({
+                body: new URLSearchParams(assigningPhrase ? {
+                    phrase_index: item.dataset.timelineIndex,
+                    image_index: target.dataset.timelineIndex,
+                } : {
                     image_index: item.dataset.timelineIndex,
                     item_type: item.dataset.timelineType,
                     target_type: target.dataset.timelineType,
@@ -229,12 +304,23 @@ function initializeChapterTimeline() {
                 }),
             });
             if (!response.ok) throw new Error(await response.text());
-            if (position === 'before') target.before(item);
-            else target.after(item);
-            htmx.swap(list, await response.text(), { swapStyle: 'none' });
-            status.textContent = 'Panel position saved.';
+            if (assigningPhrase) {
+                const viewport = document.getElementById('chapter-timeline-scroll');
+                const top = viewport?.scrollTop;
+                window.previous_phrase_index = -1;
+                htmx.swap(list, await response.text(), { swapStyle: 'innerHTML' });
+                if (viewport && top !== undefined) viewport.scrollTop = top;
+                scrollToTimelineImage(Number(target.dataset.timelineIndex));
+                status.textContent = 'Phrase range saved. Spoken order is unchanged; re-render the affected animations.';
+            } else {
+                if (position === 'before') target.before(item);
+                else target.after(item);
+                updateTimelineSegmentOwnership(list);
+                htmx.swap(list, await response.text(), { swapStyle: 'none' });
+                status.textContent = 'Panel position saved.';
+            }
         } catch (error) {
-            status.textContent = 'Could not move panel. ' + error.message;
+            status.textContent = (assigningPhrase ? 'Could not assign phrase. ' : 'Could not move panel. ') + error.message;
         } finally {
             saving = false;
             dragged = null;
@@ -242,6 +328,19 @@ function initializeChapterTimeline() {
     });
 }
 document.addEventListener('DOMContentLoaded', initializeChapterTimeline);
+document.addEventListener('htmx:confirm', event => {
+    if (!event.detail.elt?.closest('[data-phrase-word-tools]') || !window.saveChapterSectionsNow) return;
+    event.preventDefault();
+    window.saveChapterSectionsNow().then(() => event.detail.issueRequest(true)).catch(error => {
+        const status = document.getElementById('chapter-timeline-status');
+        if (status) status.textContent = `Could not save Text sections: ${error.message}`;
+    });
+});
+document.addEventListener('htmx:responseError', event => {
+    if (!event.detail.elt?.closest('[data-phrase-word-tools]')) return;
+    const status = document.getElementById('chapter-timeline-status');
+    if (status) status.textContent = event.detail.xhr.responseText || 'Could not save phrase boundary.';
+});
 document.addEventListener('htmx:afterSettle', initializeChapterTimeline);
 function openChangedTimelineImage(event) {
     const index = String(event.detail.index);
@@ -337,15 +436,23 @@ function initializeTimelineImageHash() {
 document.addEventListener('DOMContentLoaded', initializeTimelineImageHash);
 document.addEventListener('htmx:afterSettle', initializeTimelineImageHash);
 
+function refreshExtensionRedrawControls(imageIndex) {
+    const panel = document.getElementById(`timeline-image-${imageIndex}`);
+    const controls = document.getElementById(`timeline-extension-redraw-${imageIndex}`);
+    if (!controls?.dataset.refreshUrl) return;
+    htmx.ajax('GET', controls.dataset.refreshUrl, {target: controls, swap: 'outerHTML'})
+        .catch(error => console.error(error));
+}
+
 document.addEventListener('chapter-image-selected', event => {
     const detail = event.detail || {};
     const panel = document.getElementById(`timeline-image-${detail.image_index}`);
     if (!panel) return;
-    const preview = panel.querySelector('.chapter-mini-image-preview');
-    if (preview && detail.preview_url) {
-        preview.src = detail.preview_url;
+    refreshExtensionRedrawControls(detail.image_index);
+    panel.querySelectorAll('.chapter-mini-image-preview').forEach(preview => {
+        if (detail.preview_url) preview.src = detail.preview_url;
         preview.alt = detail.alt || 'Chapter image';
-    }
+    });
     panel.querySelector('.chapter-image-viewer-open')?.removeAttribute('disabled');
     if (detail.full_image_url) {
         panel.dataset.timelineBackgroundUrl = detail.full_image_url;
@@ -375,6 +482,7 @@ document.addEventListener('chapter:image-event', ({detail: event}) => {
     const panel = document.getElementById(`timeline-image-${imageIndex}`);
     const marker = document.getElementById(`timeline-image-background-${imageIndex}`);
     if (!panel || !marker) return;
+    refreshExtensionRedrawControls(imageIndex);
 
     const previewUrl = new URL(event.image.url, window.location.href);
     const fullUrl = new URL(previewUrl.href);
@@ -401,8 +509,9 @@ document.addEventListener('chapter:image-event', ({detail: event}) => {
     // An already opened image editor contains the visible preview; update it
     // in place while preserving the current prompt and controls.
     const editor = document.getElementById(`timeline-image-editor-${imageIndex}`);
-    const preview = editor?.querySelector('.chapter-mini-image-preview');
-    if (preview) preview.src = previewUrl.href.replace(/\/640\//, '/360/');
+    panel.querySelectorAll('.chapter-mini-image-preview').forEach(preview => {
+        preview.src = previewUrl.href.replace(/\/640\//, '/360/');
+    });
     editor?.querySelector('.chapter-image-viewer-open')?.removeAttribute('disabled');
 });
 
@@ -474,6 +583,34 @@ function initializeTimelineImageBackgrounds(list) {
     }
     list._timelineBackgroundUpdate?.();
 }
+
+// Capture play before the summary's lazy-load click and native details toggle.
+async function playTimelineAnimation(button) {
+    const panel = button.closest('details.chapter-timeline-image');
+    const editor = panel.querySelector('.chapter-mini-image-editor');
+    panel.open = true;
+    if (!panel.querySelector('.chapter-animation-video')) {
+        await htmx.ajax('GET', button.dataset.editorUrl, {target: editor, swap: 'innerHTML'});
+    }
+    const tabs = editor.querySelector('.chapter-image-editor-tabs');
+    if (tabs) tabs.active = 'animation';
+    initializeChapterAnimationPlayers();
+    const video = panel.querySelector('video');
+    const player = window.videojs?.getPlayer(`timeline-animation-player-${panel.dataset.timelineIndex}`);
+    if (!player && !video) return;
+    await (player ? player.play() : video.play());
+}
+document.addEventListener('click', event => {
+    const button = event.target.closest('[data-timeline-play]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    playTimelineAnimation(button).catch(error => {
+        console.error(error);
+        const status = document.getElementById('chapter-timeline-status');
+        if (status) status.textContent = 'Could not play the animation. Use the video controls to try again.';
+    });
+}, true);
 
 function initializeChapterAnimationPlayers() {
     if (!window.videojs) return;
@@ -642,7 +779,7 @@ function initializeTimelineImageNavigation(list) {
         const index = current.dataset.timelineIndex;
         let selected;
         nav.querySelectorAll('[data-jump-image]').forEach(button => {
-            if (button.dataset.jumpImage === index) {
+            if (button.dataset.jumpImage === index && button.dataset.jumpType === current.dataset.timelineType) {
                 button.setAttribute('aria-current', 'true');
                 selected = button;
             } else {
@@ -651,7 +788,7 @@ function initializeTimelineImageNavigation(list) {
         });
         // Highlight follows the timeline even while the user browses the strip.
         if (!selected || performance.now() < pausedUntil) return;
-        const first = nav.firstElementChild;
+        const first = nav.querySelector('[data-jump-image]');
         const padding = Math.max(4, (nav.clientHeight - first.getBoundingClientRect().height) / 2);
         nav.style.paddingBlock = `${padding}px`;
         const thumbnail = selected.getBoundingClientRect();
@@ -680,25 +817,39 @@ function initializeTimelineImageNavigation(list) {
     viewport.addEventListener('scroll', schedule, {...options, passive: true});
     window.addEventListener('resize', schedule, options);
     const rebuild = () => {
-        images = Array.from(list.querySelectorAll(':scope > [data-timeline-type="image"]')).filter(panel => !panel.hidden);
+        images = Array.from(list.querySelectorAll(':scope > [data-timeline-type="image"], :scope > [data-timeline-type="scene"]')).filter(panel => !panel.hidden);
         const items = images.map(panel => {
-            const url = new URL(panel.dataset.timelineThumbnailUrl, location.href);
+            const type = panel.dataset.timelineType;
+            const preview = panel.querySelector('summary > img');
+            const url = new URL(type === 'scene' ? preview.src : panel.dataset.timelineThumbnailUrl, location.href);
             const marker = panel.querySelector('[data-timeline-background-marker]');
             if (marker?.dataset.backgroundUrl) {
                 const version = new URL(marker.dataset.backgroundUrl, location.href).searchParams.get('v');
                 if (version) url.searchParams.set('v', version);
             }
-            return {index: panel.dataset.timelineIndex, url: url.href};
+            return {type, index: panel.dataset.timelineIndex, root: panel.dataset.sequenceRoot || panel.dataset.timelineIndex, url: url.href};
         });
         const nextSignature = JSON.stringify(items);
         if (nextSignature !== signature) {
             signature = nextSignature;
             const position = nav.scrollTop;
-            const buttons = items.map(({index, url}) => {
+            const groups = [];
+            let group;
+            for (const {type, index, root, url} of items) {
+                if (!group || group.dataset.sequenceRoot !== root || type === 'scene' || group.dataset.timelineType !== type) {
+                    group = document.createElement('div');
+                    group.className = 'chapter-timeline-image-group';
+                    group.dataset.sequenceRoot = root;
+                    group.dataset.timelineType = type;
+                    group.setAttribute('role', 'group');
+                    group.setAttribute('aria-label', type === 'scene' ? `Scene ${index}` : `Image ${root} and its injections`);
+                    groups.push(group);
+                }
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.dataset.jumpImage = index;
-                button.title = `Jump to image ${index}`;
+                button.dataset.jumpType = type;
+                button.title = `Jump to ${type} ${index}`;
                 button.setAttribute('aria-label', button.title);
                 const image = document.createElement('img');
                 image.src = url;
@@ -706,11 +857,11 @@ function initializeTimelineImageNavigation(list) {
                 image.loading = 'lazy';
                 image.decoding = 'async';
                 const label = document.createElement('span');
-                label.textContent = index;
+                label.textContent = type === 'scene' ? `Scene ${index}` : index;
                 button.append(image, label);
-                return button;
-            });
-            nav.replaceChildren(...buttons);
+                group.append(button);
+            }
+            nav.replaceChildren(...groups);
             nav.scrollTop = position;
         }
         schedule();
@@ -718,7 +869,7 @@ function initializeTimelineImageNavigation(list) {
     nav.addEventListener('click', event => {
         const button = event.target.closest('[data-jump-image]');
         if (!button) return;
-        const panel = document.getElementById(`timeline-image-${button.dataset.jumpImage}`);
+        const panel = document.getElementById(`timeline-${button.dataset.jumpType}-${button.dataset.jumpImage}`);
         if (!panel || !list.contains(panel)) return;
         const bounds = viewport.getBoundingClientRect();
         const middle = Math.max(bounds.top, Math.min(bounds.bottom, window.innerHeight / 2));
@@ -728,7 +879,7 @@ function initializeTimelineImageNavigation(list) {
     }, options);
     const observer = new MutationObserver(rebuild);
     observer.observe(list, {childList: true, subtree: true, attributes: true,
-        attributeFilter: ['data-timeline-thumbnail-url', 'data-background-url', 'hidden']});
+        attributeFilter: ['data-timeline-thumbnail-url', 'data-background-url', 'data-sequence-root', 'src', 'hidden']});
     const sizes = new ResizeObserver(schedule);
     sizes.observe(viewport);
     sizes.observe(nav);
@@ -744,3 +895,25 @@ function initializeTimelineImageNavigation(list) {
     });
     rebuild();
 }
+
+// Preview only the saved source range, including after seeking with native controls.
+document.addEventListener('play', event => {
+    const audio = event.target;
+    if (!audio.matches?.('[data-sound-preview]')) return;
+    if (audio.currentTime < Number(audio.dataset.start) || audio.currentTime >= Number(audio.dataset.stop)) {
+        audio.currentTime = Number(audio.dataset.start);
+    }
+}, true);
+document.addEventListener('timeupdate', event => {
+    const audio = event.target;
+    if (!audio.matches?.('[data-sound-preview]')) return;
+    if (audio.currentTime >= Number(audio.dataset.stop)) audio.pause();
+}, true);
+
+document.addEventListener('htmx:responseError', event => {
+    const panel = event.detail.elt?.closest('[data-timeline-type="sound"]');
+    const error = panel?.querySelector('[data-sound-error]');
+    if (!error) return;
+    error.hidden = false;
+    error.textContent = event.detail.xhr.responseText || 'Could not save sound effect.';
+});

@@ -83,22 +83,24 @@ def scene_image_path(chapter, scene, library_dir):
     return Path(library_dir) / chapter.chapterdir / 'scenes' / f"scene_{int(scene['index'])}.png"
 
 
-def add_scene(chapter, image_index):
+def add_scene(chapter, image_index, target_type="image", position="below"):
     from bs4 import BeautifulSoup
     soup = chapter.get_xml()
-    image = soup.find('image', index=str(image_index))
+    if target_type not in ('image', 'phrase') or position not in ('above', 'below'):
+        raise ValueError('Invalid scene insertion position')
+    image = soup.find(target_type, index=str(image_index))
     if image is None:
         raise ValueError('Image no longer exists; reload the chapter')
     index = max((int(s['index']) for s in soup.find_all('scene')), default=-1) + 1
     document = soup if isinstance(soup, BeautifulSoup) else BeautifulSoup('', 'xml')
     scene = document.new_tag('scene', attrs={'index': str(index), 'description': '', 'tod': 'unknown'})
-    image.insert_after(scene)
+    (image.insert_before if position == "above" else image.insert_after)(scene)
     chapter.save_timeline()
     return scene
 
 
 def move_scene(chapter, scene_index, target_type, target_index, position):
-    if target_type not in ('scene', 'image', 'phrase', 'silence') or position not in ('before', 'after'):
+    if target_type not in ('scene', 'image', 'phrase', 'silence', 'sound') or position not in ('before', 'after'):
         raise ValueError('Invalid timeline destination')
     soup = chapter.get_xml()
     scene = soup.find('scene', index=str(scene_index))

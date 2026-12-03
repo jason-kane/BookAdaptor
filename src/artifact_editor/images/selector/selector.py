@@ -63,7 +63,7 @@ def apply_image_adjustments(
         os.path.dirname(source_image_fn),
         os.path.basename(source_image_fn).replace(".png", f"_adj{snippie}.png"),
     )
-    log.info('Transforming %s into %s', source_image_fn, adjusted_image_pfn)
+    log.debug('Transforming %s into %s', source_image_fn, adjusted_image_pfn)
 
     # we already have the adjusted image ready to go.
     if os.path.exists(adjusted_image_pfn) and not force:
@@ -99,16 +99,16 @@ def apply_image_adjustments(
         # nothing we can do here, we've got no image.
         return
 
-    log.info("Applying image transformation: %s", modesplit)
+    log.debug("Applying image transformation: %s", modesplit)
 
     if "flip" in modesplit:
         if "horizontal" in modesplit:
-            log.info("Flipping image horizontally")
+            log.debug("Flipping image horizontally")
             imaginative_image = imaginative_image.transpose(
                 Image.Transpose.FLIP_LEFT_RIGHT
             )
         elif "vertical" in modesplit:
-            log.info("Flipping image vertically")
+            log.debug("Flipping image vertically")
             imaginative_image = imaginative_image.transpose(
                 Image.Transpose.FLIP_TOP_BOTTOM
             )
@@ -136,7 +136,7 @@ def apply_image_adjustments(
             target_aspect_ratio, 2
         ):
             # we already have the right aspect ratio, just scale it to fit.
-            log.info("Image already has the correct aspect ratio, scaling to fit.")
+            log.debug("Image already has the correct aspect ratio, scaling to fit.")
         else:
             # we need to add height or width to achieve the desired aspect ratio.
             # we will augment the image by outpainting with a diffusion model.
@@ -223,7 +223,7 @@ def apply_image_adjustments(
                 os.unlink(outpainted_image_fn)
 
             if not os.path.exists(outpainted_image_fn):
-                log.info(
+                log.debug(
                     "Requesting outpainting for image %s with target aspect ratio %s",
                     source_image_fn,
                     target_aspect_ratio,
@@ -273,11 +273,11 @@ def apply_image_adjustments(
                 target_size = const.GEOMETRY[aspect]["SIZE"]
 
                 if imaginative_image.size != target_size:
-                    log.info("Resizing image to fullscreen %s", target_size)
+                    log.debug("Resizing image to fullscreen %s", target_size)
                     imaginative_image = imaginative_image.resize(
                         target_size, Image.Resampling.LANCZOS, reducing_gap=3.0
                     )
-                    log.info("Saving adjusted image to %s", adjusted_image_pfn)
+                    log.debug("Saving adjusted image to %s", adjusted_image_pfn)
                     imaginative_image.save(adjusted_image_pfn)
                     ii_pfn = adjusted_image_pfn
 
@@ -285,7 +285,7 @@ def apply_image_adjustments(
                 const.IMG_TARGET_WIDTH,
                 const.IMG_TARGET_HEIGHT,
             ):
-                log.info(
+                log.debug(
                     "Resizing image from %sx%s to %sx%s",
                     imaginative_image.size[0],
                     imaginative_image.size[1],
@@ -323,7 +323,7 @@ def apply_image_adjustments(
                 round(target_aspect_ratio, 3),
             )
 
-    log.info(f"Image adjustment complete.  Returning {imaginative_image=}, {ii_pfn=}")
+    log.debug(f"Image adjustment complete.  Returning {imaginative_image=}, {ii_pfn=}")
 
     return imaginative_image, ii_pfn
 

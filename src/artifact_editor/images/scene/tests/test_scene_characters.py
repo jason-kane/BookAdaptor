@@ -1,5 +1,6 @@
 """Scene character updates must preserve the activity tabs for remaining characters."""
 import ast
+import html
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,6 +48,8 @@ class SceneCharacterTests(unittest.TestCase):
         image = soup.image
         catalog = {name: {'name': name, 'tag': name} for name in ('Alice', 'Bob')}
         namespace = {
+            'html': html,
+            'url_for': lambda *args, **kwargs: '/focus',
             'characters': SimpleNamespace(
                 get_all_characters=lambda chapter: catalog,
                 resolve_character_tag=lambda records, name: (
@@ -57,10 +60,11 @@ class SceneCharacterTests(unittest.TestCase):
                 f'<wa-tab>{name}</wa-tab>' for name in image['scene_characters'].split(',') if name
             ),
         }
-        ui = load_functions('htmx.py', {'scene_characters', 'characters_section'}, namespace)
-        chapter = SimpleNamespace(get_image=lambda index: image, save_image=Mock())
-        views = load_functions('views.py', {'save_scene_characters', 'generate_scene_characters'}, {
+        ui = load_functions('htmx.py', {'scene_characters', 'characters_section', 'focus_character'}, namespace)
+        chapter = SimpleNamespace(get_image=lambda index: image, save_image=Mock(), kwargs={})
+        views = load_functions('views.py', {'save_scene_characters', 'generate_scene_characters', '_update_scene_characters'}, {
             'g': g, 'request': request, 'log': logging.getLogger(__name__), 'htmx': ui,
+            'characters': namespace['characters'],
             'scene': SimpleNamespace(generate_scene_characters=lambda chapter, image: ['Bob']),
         })
         app = Flask(__name__)
@@ -72,7 +76,7 @@ class SceneCharacterTests(unittest.TestCase):
                 self.assertIsNotNone(rendered.select_one('#characters_section'))
                 self.assertEqual([tab.text for tab in rendered.select('wa-tab')], selected)
                 self.assertEqual([option['value'] for option in rendered.select('wa-option[selected]')], selected)
-                for control in rendered.select('[hx-target]'):
+                for control in rendered.select('#characters_section [hx-target]'):
                     self.assertEqual(control['hx-target'], 'closest #characters_section')
         self.assertEqual(chapter.save_image.call_count, 2)
         with app.test_request_context('/', method='POST'):

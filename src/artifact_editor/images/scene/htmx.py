@@ -255,7 +255,7 @@ def camera_direction(chapter, image_xml):
     return out
 
 
-def focus_character(chapter, image_xml):
+def focus_character(chapter, image_xml, *, oob=False):
     scene_character_names = [
         name.strip()
         for name in image_xml.attrs.get("scene_characters", "").split(",")
@@ -263,10 +263,12 @@ def focus_character(chapter, image_xml):
     ]
     all_characters = characters.get_all_characters(chapter)
     character_options = ""
+    option_tags = set()
     for character_name in scene_character_names:
         character_tag = characters.resolve_character_tag(all_characters, character_name)
         character = all_characters.get(character_tag) if character_tag else None
         character_tag = character_tag or character_name
+        option_tags.add(character_tag)
         character_label = character.get("name", character_name) if character else character_name
         character_options += (
             f'<wa-option value="{html.escape(character_tag, quote=True)}">'
@@ -277,6 +279,9 @@ def focus_character(chapter, image_xml):
     focus_tag = characters.resolve_character_tag(all_characters, focus_character)
     if focus_tag:
         focus_character = focus_tag
+    if focus_character not in option_tags:
+        focus_character = ''
+    swap = ' hx-swap-oob="outerHTML"' if oob else ''
 
     set_focus_url = url_for(
         "library.book.chapter.images.scene.set_focus_character",
@@ -290,7 +295,7 @@ def focus_character(chapter, image_xml):
     )
 
     if character_options:
-        return f"""<div id="focus-character" class="wa-cluster">
+        return f"""<div id="focus-character" class="wa-cluster"{swap}>
             <wa-select
                 hx-post="{set_focus_url}"
                 hx-target="#focus-character"
@@ -313,7 +318,9 @@ def focus_character(chapter, image_xml):
             >Generate</wa-button>
         </div>"""
     else:
-        return ""
+        # Keep the HTMX target available when the last character is removed,
+        # so adding a character can bring the focus selector back immediately.
+        return f'<div id="focus-character" hidden{swap}></div>'
 
 
 def characters_section(chapter, image_xml):
@@ -336,6 +343,9 @@ def characters_section(chapter, image_xml):
 def scene_characters(chapter, image_xml):
     character_options = ""
     all_characters = characters.get_all_characters(chapter)
+    from artifact_editor.characters.narrator import narrator_is_character
+    if not narrator_is_character(chapter):
+        all_characters = {tag: record for tag, record in all_characters.items() if tag != 'Narrator'}
 
     selected_names = [
         name.strip()

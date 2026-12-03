@@ -133,6 +133,10 @@ def generate_scene_characters(chapter, image_xml: Tag):
     )
     
     all_characters = characters.get_all_characters(chapter)
+    from artifact_editor.characters.narrator import narrator_is_character
+    narrator_character = narrator_is_character(chapter)
+    if not narrator_character:
+        all_characters = {tag: record for tag, record in all_characters.items() if tag != 'Narrator'}
 
     prompt = (
         f"I want to determine which characters are present in a portion of a story.  "
@@ -143,6 +147,10 @@ def generate_scene_characters(chapter, image_xml: Tag):
         "Single JSON format list of characters only.  Do not explain."
     )
     
+    if narrator_character:
+        prompt += (' The Narrator is a story character and may be physically present. '
+                   'Include that character only when the excerpt establishes physical presence; '
+                   'narrating a scene alone does not establish presence in it.')
     response = llm.json_prompt(prompt)
     if isinstance(response, dict):
         response = response.get("characters", response.get("scene_characters", [response]))
@@ -169,11 +177,6 @@ def generate_scene_characters(chapter, image_xml: Tag):
         canonical_name = all_characters[tag].get("name", tag)
         if canonical_name not in scene_characters:
             scene_characters.append(canonical_name)
-
-    if 'Narrator' in scene_characters:
-        # we don't allow the narrator to be _in_ the scene.  If you want that, you need
-        # to make a "real" character for the narrator.
-        scene_characters.remove('Narrator')
 
      # TODO: validate scene_characters response 
      

@@ -116,9 +116,10 @@ def apply_source_layout(chapter, image, filename, *, origin='manual'):
 
 def prepare_chapter_sources(chapter):
     """Prepare opening artwork first, then normalize other imported sources."""
-    from .chapter_title import prepare_chapter_title
+    from .chapter_title import prepare_chapter_title, prepare_chapter_title_source
     from .source import SOURCE_WORKFLOW
 
+    prepare_chapter_title_source(chapter)
     prepare_chapter_title(chapter)
     if not getattr(chapter, 'bookdir', None):
         return

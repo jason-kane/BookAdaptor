@@ -1,0 +1,13 @@
+<div id="timeline-extension-redraw-{{ image['index'] }}" data-extension-redraw-controls
+    data-refresh-url="{{ url_for('library.book.chapter.timeline_image_editor', image_index=image['index'], fragment='extension_redraw', **chapter.kwargs) }}">
+{% if redraw_extensions_required|default(false) %}
+    <div class="wa-stack wa-gap-xs">
+        <wa-button type="button" variant="brand" data-redraw-extensions-button
+            hx-post="{{ url_for('library.book.chapter.redraw_timeline_extensions', image_index=image['index'], **chapter.kwargs) }}"
+            hx-target="#timeline-extension-redraw-status-{{ image['index'] }}" hx-swap="innerHTML" hx-disabled-elt="this">
+            Redraw Extensions
+        </wa-button>
+        <small>Redraw this extension and the extensions that use its frames. Other source branches keep their images and animations.</small>
+    </div>
+{% endif %}
+</div>

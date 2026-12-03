@@ -200,6 +200,24 @@ def generate_lighting(image_index=0):
     ), 200
 
 # Scene Characters
+def _update_scene_characters(chapter, image_xml, selected):
+    """Keep focus on a character that is still present in the image."""
+    records = characters.get_all_characters(chapter)
+
+    def identity(name):
+        return characters.resolve_character_tag(records, name) or name.strip()
+
+    selected_tags = {identity(name) for name in selected if name.strip()}
+    focus = image_xml.get('focus_character', '')
+    focus_tag = identity(focus) if focus else ''
+    image_xml['scene_characters'] = ','.join(selected)
+    if focus:
+        if focus_tag in selected_tags:
+            image_xml['focus_character'] = focus_tag
+        else:
+            image_xml.attrs.pop('focus_character', None)
+
+
 @bp.route("characters", methods=["PUT"])
 def save_scene_characters(image_index=0):
     """
@@ -214,11 +232,12 @@ def save_scene_characters(image_index=0):
     scene_characters = request.form.getlist("scene_characters")
     
     log.info(f"Processing scene_characters={scene_characters}")
-    image_xml.attrs["scene_characters"] = ",".join(scene_characters)
+    _update_scene_characters(g.chapter, image_xml, scene_characters)
 
     g.chapter.save_image(image_xml)
 
-    return htmx.characters_section(g.chapter, image_xml)
+    return (htmx.characters_section(g.chapter, image_xml)
+            + htmx.focus_character(g.chapter, image_xml, oob=True))
 
 
 @bp.route("characters", methods=["POST"])
@@ -228,11 +247,12 @@ def generate_scene_characters(image_index=0):
     scene_characters = scene.generate_scene_characters(g.chapter, image_xml)
     log.info(f"Scene characters: {scene_characters}")
 
-    if scene_characters:
-        image_xml.attrs["scene_characters"] = ",".join(scene_characters)
+    if scene_characters is not None:
+        _update_scene_characters(g.chapter, image_xml, scene_characters)
         g.chapter.save_image(image_xml)
 
-    return htmx.characters_section(g.chapter, image_xml)
+    return (htmx.characters_section(g.chapter, image_xml)
+            + htmx.focus_character(g.chapter, image_xml, oob=True))
 
 #
 # Character Description Actions
@@ -397,7 +417,7 @@ def set_character_location(image_index):
 @bp.route("regenerate_description", methods=["POST"])
 def regenerate_description(image_index):
     image_xml = g.chapter.get_image(int(image_index))
-    images.generate_image_description(image_xml, force=True)
+    images.generate_image_description(image_xml, force=True, chapter=g.chapter)
     g.chapter.save_image(image_xml)
     return htmx.description(g.chapter, image_xml), 200
 

@@ -13,6 +13,12 @@ def generate_timeline_image(chapter, image_index, force=True):
     image = chapter.get_image(int(image_index))
     if image is None:
         raise ValueError(f"Image {image_index} no longer exists")
+    from artifact_editor.chapter.plot_outline import ensure_plot_outline
+    ensure_plot_outline(chapter)
+    if image.has_attr('sequence_parent') and not image.get('extension_prompt', '').strip():
+        from artifact_editor.images.extensions import use_source_frame
+        use_source_frame(chapter, image)
+        return
     template = image.get('workflow_image_template') or default_image_workflow(chapter, const.DEFAULT_IMAGE_TEMPLATE)
     from artifact_editor.images.source import SOURCE_WORKFLOW
 
@@ -36,6 +42,13 @@ def generate_timeline_image(chapter, image_index, force=True):
                 f'{chapter.nice}_img_{int(image_index)}_{template}_{output_token}'
             ),
         }
+    if image.has_attr('sequence_parent'):
+        from artifact_editor.images.extensions import EXTENSION_WORKFLOW, workflow_inputs, source_signature
+        template = EXTENSION_WORKFLOW
+        image['workflow_image_template'] = template
+        template_environment.update(workflow_inputs(chapter, image))
+        image['seed'] = str(template_environment['SEED'])
+        extension_signature = source_signature(chapter, image)
     workflow = chapter.get_workflow(
         image, workflow_name=template, video_index=None,
         template_environment=template_environment,
@@ -59,6 +72,12 @@ def generate_timeline_image(chapter, image_index, force=True):
         candidates = fresh_candidates
     image['src'] = os.path.basename(candidates[0])
     image['image_generation_id'] = uuid.uuid4().hex
+    if image.has_attr('sequence_parent') or image.has_attr('sequence_seed'):
+        import time
+        image['animation_invalidated_ns'] = str(time.time_ns())
+        image.attrs.pop('animated_src', None)
+    if image.has_attr('sequence_parent'):
+        image['extension_source_signature'] = extension_signature
     chapter.save_image(image)
     from artifact_editor.images.completions import publish_image_completion
     publish_image_completion(chapter, image)

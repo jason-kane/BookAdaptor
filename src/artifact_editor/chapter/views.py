@@ -286,6 +286,10 @@ def timeline_image_editor(image_index):
     image = g.chapter.get_image(image_index)
     if image is None:
         return "Image no longer exists; reload the chapter", 404
+    if request.method == "GET" and request.args.get("fragment") == "extension_redraw":
+        from artifact_editor.images.extensions import branch_segments
+        return render_template('chapter_timeline_extension_redraw.html', chapter=g.chapter,
+            image=image, redraw_extensions_required=len(branch_segments(g.chapter, image)) > 1)
     if request.method == "GET" and request.args.get("fragment") == "animation_description":
         return render_template(
             "chapter_timeline_animation_description.html",
@@ -297,12 +301,25 @@ def timeline_image_editor(image_index):
                 **g.chapter.kwargs,
             ),
         )
+    if request.method == "GET" and request.args.get("fragment") == "animation_timeline":
+        entry = next((entry for entry in g.chapter.timeline()
+                      if entry["type"] == "image"
+                      and str(entry["image"]["index"]) == str(image_index)), None)
+        if entry is None:
+            return "Image no longer exists; reload the chapter", 404
+        return render_template(
+            "chapter_timeline_animation_timeline.html",
+            chapter=g.chapter,
+            image=entry["image"],
+            entry=entry,
+            timing=entry["timing"],
+        )
     paragraph_dir = Path(const.LIBRARY_DIR) / g.chapter.get_paragraph_dir(
         image.find_parent("paragraph")["index"]
     )
     candidates = gather_candidate_images(image, g.chapter)
     current_path = paragraph_dir / image["src"] if image.get("src") else None
-    thumbnails = recent_image_candidates(candidates, current_path)
+    thumbnails = recent_image_candidates(candidates, current_path, limit=None)
     if request.method == "POST":
         action = request.form.get("action", "description")
         if action not in (
@@ -310,6 +327,7 @@ def timeline_image_editor(image_index):
             "metadata",
             "generate",
             "select",
+            "select_frame",
             "source",
             "animation_description",
             "regenerate_animation_description",
@@ -378,11 +396,24 @@ def timeline_image_editor(image_index):
             image["animation_prompt"] = request.form.get("animation_prompt", "")
             g.chapter.save_image(image)
             return "", 204
+        if action == "select_frame":
+            import subprocess
+            from artifact_editor.images.recent_frames import select_recent_frame
+            from artifact_editor.cache import cache
+            try:
+                select_recent_frame(g.chapter, image, request.form.get('source_image'), request.form.get('frame'))
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                return html.escape(str(error)), 400
+            cache.clear()
         if action == "select":
             filename = request.form.get("filename", "")
             if filename not in {item["filename"] for item in thumbnails}:
                 return "Image is not an available version for this slot", 400
             image["src"] = filename
+            if image.has_attr('sequence_parent') or image.has_attr('sequence_seed'):
+                import time
+                image['animation_invalidated_ns'] = str(time.time_ns())
+                image.attrs.pop('animated_src', None)
             g.chapter.save_image(image)
             from artifact_editor.cache import cache
 
@@ -452,6 +483,7 @@ def timeline_image_editor(image_index):
     thumbnails = recent_image_candidates(
         gather_candidate_images(image, g.chapter),
         paragraph_dir / image["src"] if image.get("src") else None,
+        limit=None,
     )
     from artifact_editor.images.panel import panel_controls
     from text_to_image.comfyui.workflow.ui import (
@@ -521,10 +553,17 @@ def timeline_image_editor(image_index):
             "estimate": format_wall_time(estimate_wall_seconds(animation_duration, quality)),
         })
 
+    from artifact_editor.images.extensions import sequence_outline, is_stale, source_choices, branch_segments
+    from artifact_editor.images.recent_frames import recent_frame_choices
+
     return render_template(
         "chapter_timeline_image_editor.html",
         chapter=g.chapter,
         image=image,
+        sequence_segments=sequence_outline(g.chapter, image),
+        injection_source_choices=(source_choices(g.chapter, image) if image.has_attr('sequence_parent') else []),
+        extension_stale=is_stale(g.chapter, image),
+        redraw_extensions_required=len(branch_segments(g.chapter, image)) > 1,
         timing=image_timing,
         animation_fps=const.FPS,
         prompt_controls=prompt_controls,
@@ -537,6 +576,7 @@ def timeline_image_editor(image_index):
         preview_version=time.time_ns(),
         default_image_template=default_image_workflow(g.chapter, const.DEFAULT_IMAGE_TEMPLATE),
         thumbnails=thumbnails,
+        recent_frame_choices=recent_frame_choices(g.chapter, image),
         active_editor_tab=(
             request.form.get("editor_tab") or request.args.get("tab") or "image"
         ),
@@ -625,6 +665,222 @@ def add_timeline_image_below(phrase_index):
     return render_template(
         "chapter_timeline_image.html", chapter=g.chapter, image=image, timing=timing
     ) + chapter_timing_updates(g.chapter)
+
+
+@bp.post('/timeline/extend/<int:phrase_index>')
+def extend_timeline_image(phrase_index):
+    from artifact_editor.images.extensions import add_extension
+
+    try:
+        image = add_extension(g.chapter, phrase_index, request.form.get('extension_prompt', ''))
+    except ValueError as error:
+        response = flask.make_response(f'<span role="alert">{html.escape(str(error))}</span>')
+        response.headers['HX-Retarget'] = f'#extend-status-{phrase_index}'
+        response.headers['HX-Reswap'] = 'innerHTML'
+        return response
+    response = flask.make_response(render_template(
+        'chapter_phrase_list.html', chapter=g.chapter, speakers=g.chapter.speakers(),
+    ))
+    response.headers['HX-Trigger-After-Settle'] = json.dumps({'chapter:extension-added': {'index': image['index']}})
+    return response
+
+
+@bp.post('/timeline/image/<int:image_index>/detach-extension')
+def detach_timeline_extension(image_index):
+    from artifact_editor.images.extensions import detach_extension
+    from artifact_editor.cache import cache
+    from artifact_editor.textoviva.workflow import default_image_workflow
+
+    g.chapter.load_xml(force=True)
+    try:
+        image = detach_extension(g.chapter, image_index,
+                                 default_image_workflow(g.chapter, const.DEFAULT_IMAGE_TEMPLATE))
+    except ValueError as error:
+        return html.escape(str(error)), 400
+    cache.clear()
+    response = flask.make_response(render_template(
+        'chapter_phrase_list.html', chapter=g.chapter, speakers=g.chapter.speakers()))
+    response.headers['HX-Trigger-After-Settle'] = json.dumps({'chapter:image-detached': {'index': image['index']}})
+    return response
+
+
+@bp.post('/timeline/image/<int:image_index>/extension')
+def update_timeline_extension(image_index):
+    from artifact_editor.images.extensions import source_asset, source_mode, previous_segment, selected_segment
+    from markupsafe import escape
+
+    image = g.chapter.get_image(image_index)
+    if image is None or not image.has_attr('sequence_parent'):
+        return 'Extension no longer exists; reload the chapter.', 404
+    try:
+        previous_segment(image)
+        prompt = request.form.get('extension_prompt', '').strip()
+        seed = int(request.form.get('extension_seed', image.get('extension_seed', '0')))
+        if not 0 <= seed < 2**32:
+            raise ValueError('Seed must be between 0 and 4294967295.')
+        action = request.form.get('action', 'save')
+        if action not in ('save', 'generate'):
+            raise ValueError('Invalid extension action.')
+        mode = source_mode(image, request.form.get('extension_source_frame', image.get('extension_source_frame', 'displayed_end')))
+        source = selected_segment(g.chapter, image, request.form.get('extension_source_image', image.get('extension_source_image')))
+        if action == 'generate':
+            source_asset(g.chapter, image, mode, source['index'])
+        image['extension_prompt'] = prompt
+        image['description'] = prompt
+        image['extension_seed'] = str(seed)
+        image['extension_source_frame'] = mode
+        image['extension_source_image'] = str(source['index'])
+        g.chapter.save_image(image)
+        if action == 'save':
+            return '<span role="status">Extension saved.</span>'
+        if not prompt:
+            from artifact_editor.images.extensions import use_source_frame
+            use_source_frame(g.chapter, image)
+            response = flask.make_response(timeline_image_editor(image_index))
+            response.headers['HX-Retarget'] = f'#timeline-image-editor-{image_index}'
+            response.headers['HX-Reswap'] = 'innerHTML'
+            return response
+        from worker_startup import ensure_worker_services
+        ensure_worker_services()
+    except (ValueError, RuntimeError, OSError) as error:
+        return f'<span role="alert">{escape(error)}</span>'
+    import uuid
+    import redis
+
+    job_id = uuid.uuid4().hex
+    task = {
+        'action': 'timeline_image', 'provider': 'comfyui', 'priority': True,
+        'job_id': job_id, 'author': g.chapter.author.name, 'title': g.chapter.title,
+        'chapter_number': g.chapter.number, 'language': g.chapter.language,
+        'image_index': image_index,
+    }
+    client = redis.Redis(host=os.environ.get('REDIS_HOST', 'redis'), decode_responses=True)
+    enqueue_task(client, PRIORITY_QUEUE, task)
+    return f'<div id="video-progress-{job_id}" role="status" aria-live="polite">Extension image queued.</div>'
+
+
+@bp.post('/timeline/image/<int:image_index>/redraw-extensions')
+def redraw_timeline_extensions(image_index):
+    from artifact_editor.images.extensions import branch_segments
+    from worker_startup import ensure_worker_services
+    from markupsafe import escape
+    import uuid
+    import redis
+
+    g.chapter.load_xml(force=True)
+    image = g.chapter.get_image(image_index)
+    if image is None:
+        return '<span role="alert">Choose an image in an existing extension sequence.</span>', 400
+    if len(branch_segments(g.chapter, image)) < 2:
+        return '<span role="alert">This image has no dependent extensions to redraw.</span>', 400
+    root = g.chapter.get_image(int(image.get('sequence_parent', image['index'])))
+    filename = g.chapter.get_image_filename(root) if root is not None else None
+    if not filename or not os.path.isfile(filename):
+        return '<span role="alert">Generate the base image before redrawing extensions.</span>', 400
+    try:
+        ensure_worker_services()
+    except RuntimeError as error:
+        return f'<span role="alert">{escape(error)}</span>', 503
+    job_id = uuid.uuid4().hex
+    client = redis.Redis(host=os.environ.get('REDIS_HOST', 'redis'), decode_responses=True)
+    enqueue_task(client, VIDEO_QUEUE, {
+        'action': 'timeline_redraw_extensions', 'job_id': job_id,
+        'author': g.chapter.author.name, 'title': g.chapter.title,
+        'chapter_number': g.chapter.number, 'language': g.chapter.language,
+        'image_index': image_index,
+    }, status_key=f'video_job:{job_id}', status={'image_index': image_index})
+    return (f'<div id="video-progress-{job_id}" data-video-job="{job_id}" '
+            'data-video-state="queued" role="status" aria-live="polite">'
+            '<wa-progress-bar indeterminate></wa-progress-bar>'
+            'Extension images and animations queued.</div>')
+
+
+@bp.get('/timeline/image/<int:image_index>/recent-frame.png')
+def timeline_recent_frame(image_index):
+    import subprocess
+    from artifact_editor.images.recent_frames import recent_frame
+
+    image = g.chapter.get_image(image_index)
+    if image is None:
+        return 'Image no longer exists.', 404
+    try:
+        height = int(request.args.get('height', 128))
+        if not 1 <= height <= 512:
+            raise ValueError('Invalid thumbnail height.')
+        path = recent_frame(g.chapter, image, request.args.get('source_image'), request.args.get('frame'))
+        from PIL import Image
+        with Image.open(path) as source:
+            thumbnail = source.copy()
+        thumbnail.thumbnail((512, height))
+        output = BytesIO()
+        thumbnail.save(output, format='PNG')
+        output.seek(0)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        return str(error), 404
+    response = flask.send_file(output, mimetype='image/png')
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
+@bp.get('/timeline/image/<int:image_index>/injection-source.png')
+def timeline_injection_source(image_index):
+    from artifact_editor.images.extensions import source_frame
+
+    image = g.chapter.get_image(image_index)
+    if image is None or not image.has_attr('sequence_parent'):
+        return 'Injection no longer exists.', 404
+    try:
+        path = source_frame(g.chapter, image, request.args.get('frame'), request.args.get('source_image') or None)
+        height = int(request.args.get('height', 0))
+        if not 0 <= height <= 512:
+            raise ValueError('Invalid source thumbnail height.')
+    except (ValueError, OSError) as error:
+        return str(error), 404
+    if height:
+        from PIL import Image
+        with Image.open(path) as source:
+            thumbnail = source.copy()
+        thumbnail.thumbnail((512, height), Image.Resampling.LANCZOS)
+        output = BytesIO()
+        thumbnail.save(output, format='PNG')
+        output.seek(0)
+        response = flask.send_file(output, mimetype='image/png')
+    else:
+        response = send_from_directory(str(path.parent), path.name)
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
+
+@bp.post("/timeline/sound/<int:sound_index>")
+def update_timeline_sound(sound_index):
+    from .sound_effects import configure_sound, import_freesound
+    from .timeline import phrase_timings
+    from artifact_editor.phrases.sound.sound import list_sounds
+    from artifact_editor.phrases.htmx import chapter_timing_updates
+    sound = g.chapter.get_xml().find('sound', index=str(sound_index))
+    if sound is None:
+        return "Sound effect no longer exists", 404
+    try:
+        source_url = request.form.get('freesound_url', '').strip()
+        filename = (import_freesound(const.SOUND_DIR, source_url) if source_url
+                    else request.form.get('sound_file', ''))
+        changed = filename != sound.get('src')
+        configure_sound(g.chapter, sound, const.SOUND_DIR, filename,
+                        0 if changed else request.form.get('start', 0),
+                        '' if changed else request.form.get('stop', ''),
+                        request.form.get('blocking') == '1', const.FPS)
+    except (ValueError, OSError, subprocess.SubprocessError, requests.RequestException) as error:
+        return str(error), 400
+    return render_template('chapter_timeline_sound.html', chapter=g.chapter, sound=sound, sound_expanded=True,
+                           sound_choices=sorted(list_sounds()),
+                           timing=phrase_timings(g.chapter.get_xml(), item_type='sound').get(str(sound_index))) + chapter_timing_updates(g.chapter)
+
+
+@bp.get("/timeline/sound-credits")
+def timeline_sound_credits():
+    from .sound_effects import sound_credits
+    return flask.Response(sound_credits(g.chapter), mimetype='text/plain')
 
 
 @bp.post("/timeline/add-silence/<target_type>/<int:target_index>")
@@ -835,6 +1091,19 @@ def move_timeline_image():
     except (ValueError, KeyError) as error:
         return str(error), 400
     return chapter_timing_updates(g.chapter), 200
+
+
+@bp.post('/timeline/assign-phrase')
+def assign_timeline_phrase():
+    from artifact_editor.images.phrase_assignment import assign_phrase
+
+    try:
+        assign_phrase(g.chapter, int(request.form['phrase_index']),
+                      int(request.form['image_index']), library_dir=const.LIBRARY_DIR)
+    except (ValueError, KeyError) as error:
+        return str(error), 400
+    return render_template('chapter_phrase_list.html', chapter=g.chapter,
+                           speakers=g.chapter.speakers())
 
 
 @bp.post("/timeline/delete/<item_type>/<int:item_index>")

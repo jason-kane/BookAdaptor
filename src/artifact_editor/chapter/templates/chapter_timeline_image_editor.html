@@ -1,18 +1,54 @@
+{% with animation_available=animation_url, preview_oob=true %}{% include "chapter_timeline_image_preview.html" %}{% endwith %}
 {% set editor_url = url_for('library.book.chapter.timeline_image_editor', image_index=image['index'], **chapter.kwargs) %}
 <div class="wa-stack wa-gap-s" hx-sync="this:queue all" hx-ext="ws" ws-connect="{{ websocket_url() }}">
+    {% if sequence_segments|default([])|length > 1 %}
+    <nav class="wa-stack wa-gap-xs" aria-label="Image sequence segments">
+        <strong>Image {{ image.get('sequence_parent', image['index']) }} sequence</strong>
+        <div class="wa-cluster">
+        {% for segment in sequence_segments %}
+            <a href="#image=image+{{ segment.image['index'] }}"{% if segment.image['index'] == image['index'] %} aria-current="true"{% endif %}>
+                {{ 'Base image' if loop.first else 'Extension ' ~ loop.index0 }}{% if segment.phrases %} · Phrases {{ segment.phrases|first }}–{{ segment.phrases|last }}{% endif %}</a>
+        {% endfor %}
+        </div>
+    </nav>
+    {% endif %}
+    {% include 'chapter_timeline_extension_redraw.html' %}
+    <div id="timeline-extension-redraw-status-{{ image['index'] }}" data-image-editor-url="{{ editor_url }}"
+        data-image-editor-target="#timeline-image-editor-{{ image['index'] }}" role="status" aria-live="polite"></div>
     {% if image.get('src') %}
     <wa-tab-group class="chapter-image-editor-tabs" active="{{ active_editor_tab|default('image') }}" aria-label="Image and animation editor">
         <wa-tab panel="image">Image</wa-tab>
         <wa-tab panel="animation">Animation</wa-tab>
         <wa-tab-panel name="image">
     {% endif %}
-    <div class="chapter-image-gallery">
+    <div class="chapter-image-gallery{% if image.get('sequence_parent') is not none %} chapter-image-gallery--injection{% endif %}">
+    {% if image.get('sequence_parent') is not none %}
+    {% set selected_source_index = image.get('extension_source_image') or image.find_previous('image')['index'] %}
+    {% set source_url = url_for('library.book.chapter.timeline_injection_source', image_index=image['index'], source_image=selected_source_index, frame=image.get('extension_source_frame', 'displayed_end'), v=preview_version, **chapter.kwargs) %}
+    <div>
+        <wa-comparison class="chapter-injection-comparison" position="50" aria-label="Compare selected source frame and injection">
+            <img slot="before" id="injection-source-{{ image['index'] }}" class="chapter-injection-original-preview" draggable="false"
+                src="{{ source_url }}" onerror="this.src='{{ url_for('static', filename='images/x.png') }}'; this.onerror=null"
+                alt="Selected injection source frame">
+            <img slot="after" class="chapter-mini-image-preview" draggable="false"
+                src="{{ url_for('library.book.chapter.images.show_image_by_index', height=360, image_index=image['index'], v=preview_version, **chapter.kwargs) if image.get('src') else url_for('static', filename='images/x.png') }}"
+                alt="Injection modified image">
+        </wa-comparison>
+        <div class="chapter-injection-labels">
+            <a id="injection-source-link-{{ image['index'] }}" href="{{ source_url }}" target="_blank" rel="noopener"
+                aria-label="View source frame at full size">Image {{ selected_source_index }} · {{ 'Base frame' if image.get('extension_source_frame') == 'first' else 'Final displayed frame' }}</a>
+            <button type="button" class="chapter-image-viewer-open" data-view-image="{{ image['index'] }}"
+                aria-label="View injection image at full size"{% if not image.get('src') %} disabled{% endif %}>Injection{% if not image.get('src') %} · Not generated{% elif extension_stale|default(false) %} · Needs regeneration{% endif %}</button>
+        </div>
+    </div>
+    {% else %}
     <button type="button" class="chapter-image-viewer-open" data-view-image="{{ image['index'] }}"
         aria-label="View image {{ image['index'] }} at full size"{% if not image.get('src') %} disabled{% endif %}>
     <img class="chapter-mini-image-preview" draggable="false"
         src="{{ url_for('library.book.chapter.images.show_image_by_index', height=360, image_index=image['index'], v=preview_version, **chapter.kwargs) if image.get('src') else url_for('static', filename='images/x.png') }}"
         alt="{{ image.get('alt') or image.get('prompt') or 'Chapter image' }}">
     </button>
+    {% endif %}
     {% include "chapter_timeline_image_gallery.html" %}
     </div>
     {% with label_oob=true %}{% include "chapter_timeline_image_label.html" %}{% endwith %}
@@ -22,7 +58,11 @@
         data-image-alt="{{ image.get('alt') or image.get('prompt') or 'Chapter image' }}" hx-swap-oob="outerHTML"></span>
     <div class="wa-stack wa-gap-s"
          hx-headers='{{ {"X-Chapter-Image-Panel": image["index"]|string}|tojson }}'>
-        {{ prompt_controls|safe }}
+        {% if image.get('sequence_parent') is not none %}
+            {% include 'chapter_timeline_extension_editor.html' %}
+        {% else %}
+            {{ prompt_controls|safe }}
+        {% endif %}
         <div id="timeline-image-status-{{ image['index'] }}" data-image-editor-url="{{ editor_url }}"
              data-image-editor-target="#timeline-image-editor-{{ image['index'] }}" role="status" aria-live="polite"></div>
     </div>
@@ -42,13 +82,6 @@
                 {% endif %}
             </div>
             {% endif %}
-            <video id="timeline-animation-player-{{ image['index'] }}"
-                class="video-js chapter-animation-video vjs-big-play-centered"
-                controls preload="metadata" playsinline
-                poster="{{ url_for('library.book.chapter.images.show_image_by_index', height=360, image_index=image['index'], v=preview_version, **chapter.kwargs) }}"
-                aria-label="Animation for image {{ image['index'] }}">
-                {% if animation_url %}<source src="{{ animation_url }}" type="video/mp4">{% endif %}
-            </video>
             {% if not animation_url %}<p>No animation generated yet.</p>{% endif %}
             <wa-select id="timeline-animation-workflow-{{ image['index'] }}"
                 label="Choose i2v Workflow" name="workflow_i2v_template"
@@ -76,6 +109,12 @@
                 </wa-select>
                 <small>Estimated time for this animation. Turbo renders at the selected resolution, then upscales to match the still.</small>
             </div>
+            <button type="button" class="chapter-image-viewer-open chapter-animation-source-thumbnail"
+                data-view-image="{{ image['index'] }}" aria-label="View animation source image {{ image['index'] }} at full size">
+                <img draggable="false" loading="lazy"
+                    src="{{ url_for('library.book.chapter.images.show_image_by_index', height=240, image_index=image['index'], v=preview_version, **chapter.kwargs) }}"
+                    alt="Source image for animation {{ image['index'] }}">
+            </button>
             {% include 'chapter_timeline_animation_description.html' %}
             {% set animation_workflow_url = url_for('library.book.chapter.textoviva.open_animation_workflow', image_index=image['index'], **chapter.kwargs) %}
             <div class="wa-stack wa-gap-s">

@@ -1,6 +1,8 @@
 <details class="chapter-timeline-image" id="timeline-image-{{ image['index'] }}"
    data-timeline-thumbnail-url="{{ url_for('library.book.chapter.images.show_image_by_index', height=96, image_index=image['index'], v=image.get('src'), **chapter.kwargs) }}"
    data-timeline-type="image" data-timeline-index="{{ image['index'] }}"
+   data-animation-refresh-url="{{ url_for('library.book.chapter.timeline_image_editor', image_index=image['index'], fragment='animation_timeline', **chapter.kwargs) }}"
+   data-sequence-root="{{ image.get('sequence_parent', image['index']) }}"{% if image.get('sequence_parent') is not none %} data-sequence-extension{% endif %}
    {% if image.get('src') %}data-timeline-background-url="{{ url_for('library.book.chapter.images.show_image_by_index', height=0, image_index=image['index'], v=image.get('src'), **chapter.kwargs) }}"
    data-full-image-url="{{ url_for('library.book.chapter.images.show_image_by_index', height=0, image_index=image['index'], v=image.get('src'), **chapter.kwargs) }}"
    data-image-alt="{{ image.get('alt') or image.get('prompt') or 'Chapter image' }}"{% endif %}>
@@ -8,10 +10,15 @@
         hx-get="{{ url_for('library.book.chapter.timeline_image_editor', image_index=image['index'], **chapter.kwargs) }}"
         hx-target="#timeline-image-editor-{{ image['index'] }}" hx-swap="innerHTML"
         hx-trigger="click once">
+    <div class="chapter-image-heading">
+    <span class="chapter-image-drag-handle" draggable="true" title="Drag to move image" aria-label="Drag to move image">⠿</span>
     {% with timing=entry.timing if entry is defined else timing, timing_id='chapter-image-timing-' ~ image['index'], missing_image=entry.missing_image if entry is defined else not image.get('src'), animation_disabled=image.get('do_not_animate') == '1', animation_ready=entry.animation_ready if entry is defined else false %}
     {% include "chapter_phrase_timing.html" %}
     {% endwith %}
-    <span aria-hidden="true" title="Drag to move image">⠿</span>
+    </div>
+    {% with animation_available=entry.animation_available if entry is defined else false %}
+    {% include "chapter_timeline_image_preview.html" %}
+    {% endwith %}
     {% include "chapter_timeline_image_label.html" %}
     {% with item_type='image', item_index=image['index'] %}{% include "chapter_timeline_delete.html" %}{% endwith %}
     </summary>

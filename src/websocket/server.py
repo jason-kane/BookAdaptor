@@ -396,6 +396,14 @@ def run_video_job(client, task):
                 client, job_id, 100, "Image generation complete", "complete"
             )
             return
+        if task.get("action") == "timeline_redraw_extensions":
+            from artifact_editor.images.extensions import redraw_extensions
+
+            redraw_extensions(chapter, task['image_index'],
+                progress=lambda percent, detail: report_progress(client, job_id, percent, detail),
+                regenerate_start=True)
+            report_progress(client, job_id, 100, "Extensions and animations redrawn", "complete")
+            return
         if task.get("action") == "prop_image":
             from artifact_editor.props.props import draw_prop
 
@@ -677,6 +685,7 @@ def run_video_job(client, task):
             "timeline_metadata": "Image metadata generation",
             "timeline_animation_description": "Animation description generation",
             "timeline_image": "Image generation",
+            "timeline_redraw_extensions": "Extension redraw",
             "character_image": "Character image generation",
             "prop_image": "Prop image generation",
             "chapter_import": "Import phrases",
@@ -709,7 +718,7 @@ def _active_task_provider(client):
     service = client.get("gpu:active-service")
     if isinstance(service, bytes):
         service = service.decode()
-    return {"comfy": "comfyui", "llama": "llama", "training": "training", "python": "python"}.get(service)
+    return {"comfy": "comfyui", "llama": "llama", "llama_context": "llama_context", "training": "training", "python": "python"}.get(service)
 
 
 def _pop_priority_task_for_provider(client, *, allow_background=True):

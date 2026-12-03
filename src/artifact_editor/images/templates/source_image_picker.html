@@ -11,10 +11,14 @@
             <img src="{{ url_for('library.book.chapter.images.chapter_source_image', image_index=image['index'], filename=selected, height=800, **chapter.kwargs) }}"
                 data-source-preview alt="{{ selected }}" hidden style="display: none;">
             <canvas class="source-crop-canvas" data-source-editor tabindex="0"
-                aria-label="Source illustration. Drag to position the selected frame region; use arrow keys to adjust it."></canvas>
+                aria-label="Source illustration. Drag inside to move the selected frame or drag a corner to resize; use arrow keys to move and the zoom percent field to resize with the keyboard."></canvas>
             <figcaption data-source-caption style="overflow-wrap: anywhere;">{{ selected }}</figcaption>
         </figure>
-        <small>Drag a frame region to position it. Both regions keep the {{ target_size[0] }} × {{ target_size[1] }} output ratio. Use zoom to change how much of the illustration is visible.</small>
+        <wa-button type="button" appearance="outlined"
+            hx-get="{{ url_for('library.book.chapter.images.chapter_source_location', image_index=image['index'], **chapter.kwargs) }}"
+            hx-include="closest .source-image-picker" hx-target="previous [data-source-caption]"
+            hx-disabled-elt="this">Show file location</wa-button>
+        <small>Drag inside a frame to move it; drag its corners to resize. Select First or Last frame below to edit it. Both regions keep the {{ target_size[0] }} × {{ target_size[1] }} output ratio. Resize a frame to change how much of the illustration is visible.</small>
         <div class="source-crop-actions">
             <wa-button type="button" data-source-auto-pan
                 hx-post="{{ url_for('library.book.chapter.images.auto_pan_source_image', image_index=image['index'], **chapter.kwargs) }}"
@@ -47,8 +51,6 @@
                         aria-label="{{ label }} frame zoom percent" style="width: 6em;">
                     <span aria-hidden="true">%</span>
                 </div>
-                <input id="source-{{ frame }}-zoom" type="range" min="1" max="8" step="0.01"
-                    data-source-zoom="{{ frame }}" value="{{ motion[frame]['zoom'] }}" aria-label="{{ label }} frame zoom">
             </div>
             {% endfor %}
         </div>

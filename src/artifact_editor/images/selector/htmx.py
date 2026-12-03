@@ -29,7 +29,7 @@ def gather_candidate_images(image_xml: Tag, chapter: Chapter):
     paragraph = image_xml.find_parent("paragraph")
     paragraph_dir = chapter.get_paragraph_dir(paragraph.attrs["index"])
     
-    comfy_prefix = f"{chapter.nice}_img_{as_int(image_xml.attrs['index'])}"
+    comfy_prefix = f"{chapter.nice}_img_{as_int(image_xml.attrs['index'])}_"
     for fn in glob.glob(
         os.path.join(
             const.COMFY_DIRS["artifactserver"]["OUTPUT_DIR"], 
@@ -74,7 +74,7 @@ def gather_candidate_videos(image_xml: Tag, chapter: Chapter):
     paragraph = image_xml.find_parent("paragraph")
     paragraph_dir = chapter.get_paragraph_dir(paragraph.attrs["index"])
     
-    comfy_prefix = f"{chapter.nice}_img_{as_int(image_xml.attrs['index'])}"
+    comfy_prefix = f"{chapter.nice}_img_{as_int(image_xml.attrs['index'])}_"
     comfy_output_dir = const.COMFY_DIRS["artifactserver"]["OUTPUT_DIR"]
     comfy_globs = [
         os.path.join(comfy_output_dir, comfy_prefix + "*.mp4"),

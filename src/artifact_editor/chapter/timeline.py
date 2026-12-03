@@ -9,17 +9,46 @@ from bs4 import BeautifulSoup
 MAX_ANIMATION_DURATION_SECONDS = Decimal("8")
 
 
+def ensure_opening_image(soup):
+    """Give front matter and leading silence a visual before any audio starts."""
+    first = soup.find(['image', 'illustration', 'phrase', 'silence'])
+    if first is None or first.name in ('image', 'illustration'):
+        return None
+    document = soup if isinstance(soup, BeautifulSoup) else BeautifulSoup('', 'xml')
+    index = max((int(image['index']) for image in soup.find_all('image')), default=-1) + 1
+    image = document.new_tag('image', attrs={'index': str(index)})
+    first.insert_before(image)
+    return image
+
+
+def validate_opening_image(entries):
+    media = [tag for tag in entries if tag.name in ('image', 'phrase', 'silence')]
+    if media and media[0].name != 'image':
+        raise ValueError('The timeline must start with an image. Add another opening image before removing or moving this one.')
+
+
 def delete_timeline_item(chapter, item_type, item_index):
     """Remove a timeline entry while preserving other entries' asset indices."""
-    if item_type not in ("phrase", "image", "silence", "scene"):
+    if item_type not in ("phrase", "image", "silence", "scene", "sound"):
         raise ValueError("Invalid timeline item")
     soup = chapter.get_xml()
     item = soup.find(item_type, index=str(item_index))
     if item is None:
         raise ValueError("Timeline item no longer exists; reload the chapter")
+    if item_type == 'phrase' and item.get_text(strip=True):
+        raise ValueError('Merge phrases to remove a boundary. Edit chapter wording in Text.')
+    if item_type == 'image':
+        validate_opening_image([tag for tag in soup.find_all(['image', 'phrase', 'silence']) if tag is not item])
+        following = item.find_next('image')
+        children = soup.find_all('image', sequence_parent=str(item['index']))
+        if children or (following is not None and following.has_attr('sequence_parent')):
+            raise ValueError('Remove the following extensions before deleting their source image.')
     item.decompose()
     update_image_frames(soup)
     chapter.save_timeline()
+    if item_type == "sound":
+        from .sound_effects import invalidate_sound_outputs
+        invalidate_sound_outputs(chapter)
 
 
 def recent_image_candidates(paths, current_path=None, limit=18):
@@ -39,7 +68,7 @@ def phrase_timings(soup, item_type="phrase"):
     seconds = Decimal(0)
     frame = 0
     timings = {}
-    for phrase in soup.find_all(["phrase", "silence"]):
+    for phrase in soup.find_all(["phrase", "silence", "sound"]):
         duration = Decimal(str(phrase.get("duration", 0)))
         frames = int(phrase.get("frames", 0))
         if phrase.name == item_type and "duration" in phrase.attrs and "frames" in phrase.attrs:
@@ -115,6 +144,27 @@ def move_image(chapter, image_index, target_type, target_index, position, librar
         raise ValueError("Timeline item no longer exists; reload the chapter")
     if image is target:
         return
+    entries = [tag for tag in soup.find_all(['image', 'phrase', 'silence', 'scene', 'sound']) if tag is not image]
+    destination = next(i for i, tag in enumerate(entries) if tag is target)
+    entries.insert(destination + (position == 'after'), image)
+    validate_opening_image(entries)
+    following = image.find_next('image')
+    in_sequence = image.has_attr('sequence_parent') or (
+        following is not None and following.has_attr('sequence_parent'))
+    if in_sequence:
+        # A segment boundary may slide across phrases without breaking the
+        # reference chain. Crossing another image would reorder that chain.
+        entries = list(soup.find_all(['image', 'phrase', 'silence', 'scene', 'sound']))
+        original_order = [entry['index'] for entry in entries if entry.name == 'image']
+        entries = [entry for entry in entries if entry is not image]
+        destination = next(i for i, entry in enumerate(entries) if entry is target)
+        entries.insert(destination + (position == 'after'), image)
+        if [entry['index'] for entry in entries if entry.name == 'image'] != original_order:
+            raise ValueError('Moving a sequence segment across another image would break its extensions; move its phrase boundary instead.')
+    else:
+        next_image = target if target.name == 'image' and position == 'before' else target.find_next('image')
+        if next_image is not None and next_image.has_attr('sequence_parent'):
+            raise ValueError('An independent image cannot be inserted inside an image sequence.')
     old_parent = image.find_parent("paragraph")
     new_parent = target.find_parent("paragraph")
     if old_parent is None or new_parent is None:
@@ -158,7 +208,7 @@ def move_image(chapter, image_index, target_type, target_index, position, librar
 
 def move_silence(chapter, silence_index, target_type, target_index, position):
     """Move an added silence beside another timeline item."""
-    if target_type not in ("phrase", "image", "silence", "scene") or position not in ("before", "after"):
+    if target_type not in ("phrase", "image", "silence", "scene", "sound") or position not in ("before", "after"):
         raise ValueError("Invalid timeline destination")
     soup = chapter.get_xml()
     silence = soup.find("silence", attrs={"index": str(silence_index)})
@@ -179,7 +229,7 @@ def move_silence(chapter, silence_index, target_type, target_index, position):
 def update_image_frames(soup):
     last_image = None
     frames = 0
-    for tag in soup.find_all(["image", "phrase", "silence"]):
+    for tag in soup.find_all(["image", "phrase", "silence", "sound"]):
         if tag.name == "image":
             if last_image is not None:
                 last_image["frames"] = str(frames)
@@ -209,7 +259,7 @@ def save_silence(chapter, silence, value, fps):
 
 
 def add_silence(chapter, target_type, target_index, fps, position="below"):
-    if target_type not in ("phrase", "image", "silence", "scene"):
+    if target_type not in ("phrase", "image", "silence", "scene", "sound"):
         raise ValueError("Invalid timeline item")
     if position not in ("above", "below"):
         raise ValueError("Invalid timeline insertion position")

@@ -542,22 +542,41 @@ def generate_metadata_setting(image_xml, force=False):
     return image_xml.attrs.get("setting")
 
 
-def build_replacement_prompt(all_characters, bookdir, image_xml, build_clip=False, all_props=None):
+def build_replacement_prompt(all_characters: dict[str, Character], image_xml, build_clip=False, all_props=None):
+    import re
+
     # Merge canonical book records over chapter references while retaining
     # chapter-local aliases.
-    book_characters_fn = os.path.join(const.LIBRARY_DIR, bookdir, "characters.json")
-    if os.path.isfile(book_characters_fn):
-        try:
-            with open(book_characters_fn, "r") as handle:
-                book_characters = json.load(handle)
-            for tag, reference in list(all_characters.items()):
-                if isinstance(reference, dict) and reference.get("is_global") and tag in book_characters:
-                    canonical = dict(book_characters[tag])
-                    if reference.get("alias"):
-                        canonical["alias"] = reference["alias"]
-                    all_characters[tag] = canonical
-        except (OSError, json.JSONDecodeError):
-            log.exception("Could not load book character descriptions for prompt")
+    # all_characters = characters.get_all_characters(chapter)
+    # book_characters_fn = os.path.join(const.LIBRARY_DIR, bookdir, "characters.json")
+    # if os.path.isfile(book_characters_fn):
+    #     try:
+    #         with open(book_characters_fn, "r") as handle:
+    #             book_characters = json.load(handle)
+    #         for tag, reference in list(all_characters.items()):
+    #             if isinstance(reference, dict) and reference.get("is_global") and tag in book_characters:
+    #                 canonical = dict(book_characters[tag])
+    #                 if reference.get("alias"):
+    #                     canonical["alias"] = reference["alias"]
+    #                 all_characters[tag] = canonical
+    #     except (OSError, json.JSONDecodeError):
+    #         log.exception("Could not load book character descriptions for prompt")
+
+    def character_identity(reference: str) -> tuple[str, Character | None, str]:
+        """
+        returns the tag, the Character record if found, and the display label for the character.
+
+        Parameters:
+        reference (str): The reference string for the character.
+
+        Returns:
+        tuple[str, Character | None, str]: A tuple containing the tag, the Character record if found, and the display label.
+        """
+        reference = reference.strip()
+        tag = characters.resolve_character_tag(all_characters, reference) or characters.name_to_tag(reference)
+        record = all_characters.get(tag)
+        label = record.name if record else reference.replace('_', ' ')
+        return tag, record, label
 
     paragraph = image_xml.find_parent("paragraph")
     paragraph_dir = paragraph.get("dir", "") if paragraph else ""
@@ -584,9 +603,10 @@ def build_replacement_prompt(all_characters, bookdir, image_xml, build_clip=Fals
             prompt = prompt.replace(f"[{sub}]", image_xml.attrs.get(sub.lower(), ""))
 
     if "[FOCUS_CHARACTER]" in prompt and image_xml.attrs.get("focus_character", ""):
+        _, _, focus_name = character_identity(image_xml['focus_character'])
         prompt = prompt.replace(
             "[FOCUS_CHARACTER]",
-            "The focus is %s." % image_xml.attrs.get("focus_character", ""),
+            "The focus is %s." % focus_name,
         )
     elif "[FOCUS_CHARACTER]" in prompt:
         # strip that out focker, we don't want it.  strip it!
@@ -606,7 +626,8 @@ def build_replacement_prompt(all_characters, bookdir, image_xml, build_clip=Fals
             if not character_name.strip():
                 continue
 
-            character_tag = characters.name_to_tag(character_name)
+            character_name = character_name.strip()
+            character_tag, cd, display_name = character_identity(character_name)
             log.info("Adding character %s to prompt", character_name)
 
             pose = image_xml.attrs.get(f"{character_tag}_pose", "")
@@ -615,30 +636,17 @@ def build_replacement_prompt(all_characters, bookdir, image_xml, build_clip=Fals
             )
             action = image_xml.attrs.get(f"{character_tag}_action", "")
 
-            cd = all_characters.get(character_tag)
-
+            description = ''
             saved_description = image_xml.attrs.get(f"{character_tag}_description", "")
-            if cd and cd.get("is_global") and chapter_number:
-                current_state = characters.character_description_at(
-                    cd, chapter_number, phrase_index
-                )
-                legacy_default = f"{character_name} is {cd.get('description', '')}"
-                if saved_description == legacy_default:
-                    # Older prompt builds cached the book baseline as though it
-                    # were an explicit scene override. Let the timeline resolve it.
-                    saved_description = ""
+
             if saved_description:
                 # use the character description provided for this image
                 description = saved_description
             else:
                 # use the default character description
                 log.info(f"Using default description for {character_name}")
-                cd = all_characters.get(character_tag)
                 if cd:
-                    description_text = cd.get("description", "")
-                    if cd.get("is_global") and chapter_number:
-                        description_text = current_state
-                    description = f"{character_name} is {description_text}"
+                    description = f"{display_name} is {cd.description}"
 
             if description:
                 if pose:
@@ -654,10 +662,10 @@ def build_replacement_prompt(all_characters, bookdir, image_xml, build_clip=Fals
                     pose = " is " + pose
 
                 character_list.append(
-                    f"{character_name} a {cd.get('age', '')} {cd.get('gender', '')}{pose}{location}. {action}. {character_name}: {description}"
+                    f"{display_name} a {cd.age} {cd.gender}. {pose}{location}. {action}. {display_name}: {description}"
                 )
             else:
-                character_list.append(f"{character_name} is {pose} {location} {action}")
+                character_list.append(f"{display_name} is {pose} {location} {action}")
 
         prompt = prompt.replace("[CHARACTERS]", ", ".join(character_list))
 
@@ -670,6 +678,20 @@ def build_replacement_prompt(all_characters, bookdir, image_xml, build_clip=Fals
         prompt = prompt.replace("[PROPS]", prop_descriptions)
     elif prop_descriptions:
         prompt += " Props in the scene: " + prop_descriptions
+
+    # Cached descriptions/actions can contain tags too. Translate exact known
+    # identifiers only in the finished prose; metadata keys and values retain
+    # their stable identity, and longer identifiers are not partially replaced.
+    display_names = {}
+    for c in all_characters:
+        display_names[all_characters[c].name] = all_characters[c].tag
+
+    if display_names:
+        protected_names = set(display_names.values())
+        references = sorted(set(display_names) | protected_names, key=len, reverse=True)
+        pattern = r'(?<!\w)(?:' + '|'.join(re.escape(value) for value in references) + r')(?!\w)'
+        prompt = re.sub(pattern, lambda match: (match.group() if match.group() in protected_names
+                                                else display_names[match.group()]), prompt)
 
     image_xml.attrs["prompt"] = prompt
 

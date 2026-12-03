@@ -1,0 +1,12 @@
+<div class="source-file-location wa-stack wa-gap-xs">
+    <div>{{ filename }}</div>
+    <strong>File to replace</strong>
+    <code style="user-select: all; overflow-wrap: anywhere;">{{ location }}</code>
+    <div class="wa-cluster wa-gap-xs">
+        <wa-copy-button value="{{ location }}" copy-label="Copy file path"></wa-copy-button>
+        <span>Copy file path</span>
+        <wa-copy-button value="{{ folder }}" copy-label="Copy folder path"></wa-copy-button>
+        <span>Copy folder path</span>
+    </div>
+    <small>Paste the folder path into your file manager’s location bar (Ctrl+L). Replace the file above, then refresh images and choose the image again to apply it.</small>
+</div>

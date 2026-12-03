@@ -1000,38 +1000,8 @@ class Chapter:
         self.save_chapter_metadata()
 
     def get_image_style(self, image_xml: Tag) -> str:
-
-        try:
-            style = as_str(image_xml.attrs.get("style", ''))
-        except ValueError:
-            style = None
-
-        if not style:
-            # otherwise, use the chapter style if there is one.
-            try:
-                style = as_str(self.get_chapter_style())
-            except ValueError:
-                style = None
-
-            if not style:
-                # otherwise, use the book's default style if there is one.
-                try:
-                    book_config = config.get_config(self.bookdir)
-                    style = as_str(book_config.get("default_style"))
-                except ValueError:
-                    style = None
-
-                if not style:
-                    style = "none"
-                    log.info("No image, chapter, or book style found; using 'none'.")
-                else:
-                    log.info("Using book style: %s", style)
-            else:
-                log.info("Using chapter style: %s", style)
-        else:
-            log.info("Using image style: %s", style)
-
-        return style
+        from artifact_editor.images.style_selection import resolve_image_style
+        return resolve_image_style(self, image_xml)
 
     def get_prompt(self, image_xml: Tag) -> str:
         """
@@ -1807,6 +1777,19 @@ class Chapter:
                         image_xml.attrs.get("animation_prompt")
                         or image_xml.attrs.get(f"animation_prompt{video_tag}", ""),
                     )
+                    from artifact_editor.images.animation_prompt import (
+                        expand_character_references,
+                    )
+                    from artifact_editor.images.extensions import (
+                        segment_animation_prompt,
+                    )
+                    if not is_h3_reference:
+                        prompt = expand_character_references(self, image_xml, prompt)
+                        prompt = segment_animation_prompt(image_xml, prompt)
+                        from artifact_editor.chapter.plot_outline import (
+                            shot_plot_context,
+                        )
+                        prompt += shot_plot_context(self, image_xml, animation=True)
                     node["widgets_values"] = [prompt]
                     node["widgets_values_named"] = {"value": prompt}
 
@@ -1816,6 +1799,12 @@ class Chapter:
                         if "PROMPT" in template_environment
                         else self.get_prompt(image_xml)
                     )
+                    if ("PROMPT" not in template_environment and image_xml.name == "image"
+                            and image_xml.get("styler_sample") != "true"):
+                        from artifact_editor.chapter.plot_outline import (
+                            shot_plot_context,
+                        )
+                        prompt += shot_plot_context(self, image_xml)
                     node["widgets_values"] = [prompt]
                     node["widgets_values_named"] = {"value": prompt}
 

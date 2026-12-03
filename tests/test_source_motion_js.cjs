@@ -39,14 +39,12 @@ function picker() {
     };
     for (const frame of ['first', 'last']) {
         controls[`[data-source-frame="${frame}"]`] = canvas();
-        controls[`[data-source-zoom="${frame}"]`] = element({ dataset: {sourceZoom: frame}, value: 1 });
         controls[`[data-source-zoom-percent="${frame}"]`] = element({dataset: {sourceZoomPercent: frame}, value: 100});
         controls[`[data-source-edit="${frame}"]`] = element({ dataset: {sourceEdit: frame} });
     }
     const result = element({ controls, isConnected: true, dataset: {outputWidth: 160, outputHeight: 80, motionDuration: 4},
         querySelector(selector) { assert.ok(controls[selector], selector); return controls[selector]; },
         querySelectorAll(selector) {
-            if (selector === '[data-source-zoom]') return ['first','last'].map(f=>controls[`[data-source-zoom="${f}"]`]);
             if (selector === '[data-source-zoom-percent]') return ['first','last'].map(f=>controls[`[data-source-zoom-percent="${f}"]`]);
             if (selector === '[data-source-edit]') return ['first','last'].map(f=>controls[`[data-source-edit="${f}"]`]);
             if (selector === 'button[data-source-image]') return result.thumbnails;
@@ -65,7 +63,7 @@ function setup() {
     });
     vm.runInContext(fs.readFileSync('src/artifact_editor/static/js/source-images.js','utf8'),context);
     const state = p=>JSON.parse(p.controls['input[name="source_motion"]'].value);
-    const zoom = (p,frame,value)=>{const input=p.controls[`[data-source-zoom="${frame}"]`];input.value=value;input.events.input();};
+    const zoom = (p,frame,value)=>{const input=p.controls[`[data-source-zoom-percent="${frame}"]`];input.value=value*100;input.events.input();};
     return {first,second,handlers,ticks,state,zoom,context};
 }
 
@@ -124,5 +122,45 @@ test('crop geometry stays within the source at every supported output aspect',()
         assert.ok(box.x>=0 && box.y>=0);
         assert.ok(box.x+box.w<=width+1e-9 && box.y+box.h<=height+1e-9);
         assert.ok(Math.abs(box.w/box.h-aspect)<1e-9);
+    }
+});
+
+test('dragging a frame corner resizes around the opposite corner without changing the other frame',()=>{
+    const s=setup();
+    s.zoom(s.first,'first',2);
+    const editor=s.first.controls['[data-source-editor]'];
+    editor.events.pointerdown({button:0,clientX:100,clientY:50,pointerId:1,preventDefault(){}});
+    editor.events.pointermove({clientX:150,clientY:75});
+    editor.events.pointerup();
+    const first=s.state(s.first).first;
+    const box=vm.runInContext(`sourceCropBox(800,400,2,${JSON.stringify(first)})`,s.context);
+    assert.ok(Math.abs(box.x+box.w-600)<1e-9);
+    assert.ok(Math.abs(box.y+box.h-300)<1e-9);
+    assert.ok(Math.abs(box.w-300)<1e-9);
+    assert.equal(s.state(s.first).last.zoom,1);
+    assert.equal(s.state(s.second).first.zoom,1);
+    editor.events.pointermove({clientX:0,clientY:0});
+    assert.deepEqual(s.state(s.first).first,first,'pointerup ends the resize');
+});
+
+test('all frame corners preserve aspect and stay bounded at extreme pointer positions',()=>{
+    const s=setup();
+    for(const [width,height,aspect] of [[300,900,16/9],[900,300,9/16],[800,400,1]]) {
+        for(const corner of ['nw','ne','sw','se']) {
+            for(const point of [{x:-10000,y:-10000},{x:10000,y:10000},{x:width/2,y:height/2}]) {
+                s.context.values={width,height,aspect,corner,point};
+                const result=vm.runInContext(`(()=>{
+                    const {width,height,aspect,corner,point}=values;
+                    const initial=sourceCropBox(width,height,aspect,{x:.5,y:.5,zoom:2});
+                    const region=resizeSourceFrame(initial,corner,point,width,height,aspect);
+                    return {region,box:sourceCropBox(width,height,aspect,region)};
+                })()`,s.context);
+                const {region,box}=result;
+                assert.ok(region.zoom>=1 && region.zoom<=8);
+                assert.ok(box.x>=-1e-9 && box.y>=-1e-9);
+                assert.ok(box.x+box.w<=width+1e-9 && box.y+box.h<=height+1e-9);
+                assert.ok(Math.abs(box.w/box.h-aspect)<1e-9);
+            }
+        }
     }
 });

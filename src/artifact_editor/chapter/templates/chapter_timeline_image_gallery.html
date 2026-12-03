@@ -12,4 +12,24 @@
             alt="{{ thumbnail.filename }}">
     </button>
     {% endfor %}
+    {% if recent_frame_choices|default([]) %}
+    <small class="chapter-recent-frame-heading">Frames from previous images</small>
+    {% for choice in recent_frame_choices %}
+    {% if loop.first or loop.previtem.index != choice.index %}
+    <div class="chapter-recent-frame-pair" role="group" aria-label="Image {{ choice.index }} frames">
+    {% endif %}
+    <button type="button" class="chapter-image-thumbnail chapter-recent-frame-choice"
+        aria-label="Use image {{ choice.index }} {{ choice.label|lower }}"
+        title="Image {{ choice.index }} · {{ choice.label }}"
+        hx-post="{{ editor_url }}"
+        hx-vals='{{ {"action": "select_frame", "source_image": choice.index, "frame": choice.mode}|tojson }}'
+        hx-target="#timeline-image-editor-{{ image['index'] }}" hx-swap="innerHTML" hx-disabled-elt="this">
+        <img loading="lazy" draggable="false"
+            src="{{ url_for('library.book.chapter.timeline_recent_frame', image_index=image['index'], source_image=choice.index, frame=choice.mode, v=choice.version, **chapter.kwargs) }}"
+            alt="Image {{ choice.index }} {{ choice.label|lower }}">
+        <span>Image {{ choice.index }}<br>{{ choice.label }}</span>
+    </button>
+    {% if loop.last or loop.nextitem.index != choice.index %}</div>{% endif %}
+    {% endfor %}
+    {% endif %}
 </div>

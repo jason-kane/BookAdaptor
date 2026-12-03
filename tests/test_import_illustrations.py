@@ -12,7 +12,14 @@ ROOT = Path(__file__).parents[1] / 'src/artifact_editor/chapter'
 @pytest.fixture(autouse=True)
 def isolated_import_library(tmp_path, monkeypatch):
     import const
+    import sys
+    from artifact_editor.images import import_sequences
     monkeypatch.setattr(const, 'LIBRARY_DIR', str(tmp_path))
+    monkeypatch.setattr(import_sequences, 'plan_import_sequences', lambda *args, **kwargs: None)
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.workflow', SimpleNamespace(begin_step=lambda *args, **kwargs: None))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.import_state', load('import_state'))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.phrase_boundaries', SimpleNamespace(refresh_source_mapping=lambda *_: None))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.images.source_layout', SimpleNamespace(prepare_chapter_sources=lambda *_: None))
 
 
 def load(name):
@@ -98,7 +105,7 @@ def test_import_keeps_three_trailing_illustrations_without_empty_phrases(monkeyp
                  enqueue_typesetting=Mock(), generate_chapter_mood=Mock(), generate_chapter_theme=Mock(),
                  render_sections=lambda *args: '', font_preamble=lambda: '', video_page_geometry=lambda _: '')
     path = ROOT / 'views.py'
-    names = {'compress_ops', 'apply_paragraph_alignment', 'import_chapter_content'}
+    names = {'compress_ops', 'apply_paragraph_alignment', 'import_chapter_content', 'finish_chapter_import'}
     nodes = [node for node in ast.parse(path.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), scope)
     chapter = SimpleNamespace(soup=BeautifulSoup('<chapter/>', 'xml'), language='en', aspect='test', title='Oz', author=SimpleNamespace(name='Baum'),
@@ -214,7 +221,7 @@ def test_import_never_merges_narration_with_interrupted_dialogue(monkeypatch, tm
                  enqueue_typesetting=Mock(), generate_chapter_mood=Mock(), generate_chapter_theme=Mock(),
                  render_sections=lambda *args: '', font_preamble=lambda: '', video_page_geometry=lambda _: '')
     path = ROOT / 'views.py'
-    names = {'compress_ops', 'apply_paragraph_alignment', 'import_chapter_content'}
+    names = {'compress_ops', 'apply_paragraph_alignment', 'import_chapter_content', 'finish_chapter_import'}
     nodes = [node for node in ast.parse(path.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), scope)
     chapter = SimpleNamespace(soup=BeautifulSoup('<chapter/>', 'xml'), language='en', aspect='test', title='Oz', author=SimpleNamespace(name='Baum'),

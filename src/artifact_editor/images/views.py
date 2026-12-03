@@ -210,6 +210,24 @@ def chapter_source_image(image_index, filename):
     return send_file(output, mimetype="image/png", etag=fingerprint, max_age=3600)
 
 
+@bp.get("/<int:image_index>/source_location")
+def chapter_source_location(image_index):
+    if g.chapter.get_image(image_index) is None:
+        abort(404)
+    filename = request.args.get("image_source", "")
+    try:
+        path = source_image_path(g.chapter, filename)
+    except (ValueError, FileNotFoundError):
+        abort(404)
+    from .source_location import desktop_path
+
+    try:
+        location = desktop_path(path)
+    except (httpx.HTTPError, OSError, KeyError, ValueError):
+        return "Unable to find the desktop file location. Please try again.", 503
+    return render_template("source_file_location.html", filename=filename, location=str(location), folder=str(location.parent))
+
+
 @bp.get("/<int:image_index>/source_picker/refresh")
 def refresh_source_picker(image_index):
     image = g.chapter.get_image(image_index)
@@ -599,7 +617,7 @@ def rebuild_prompt(image_index=0):
     # update with all chapter-specific characters
     all_characters.update(characters.get_all_characters(g.chapter, is_global=False))
 
-    images.build_replacement_prompt(all_characters, g.chapter.bookdir, image_xml, all_props=get_all_props(g.chapter))
+    images.build_replacement_prompt(all_characters, image_xml, all_props=get_all_props(g.chapter))
 
     value = htmx.prompt_panel(g.chapter, image_xml)
     g.chapter.save_image(image_xml)
@@ -609,7 +627,9 @@ def rebuild_prompt(image_index=0):
 @bp.route("/<int:image_index>/actions/save_style", methods=["PUT"])
 def save_style(image_index=0):
     log.info("Saving style for image %s", image_index)
-    image = g.chapter.get_xml().findAll("image")[image_index]
+    image = g.chapter.get_image(int(image_index))
+    if image is None:
+        return "Image no longer exists; reload the chapter.", 404
 
     image.attrs["style"] = request.form["style"]
     g.chapter.save_image(image)
@@ -812,7 +832,7 @@ def _apply_zmi(chapter, image_xml: Tag) -> None:
     # update with all chapter-specific characters
     all_characters.update(characters.get_all_characters(chapter, is_global=False))
 
-    images.build_replacement_prompt(all_characters, chapter.bookdir, image_xml, all_props=get_all_props(chapter))
+    images.build_replacement_prompt(all_characters, image_xml, all_props=get_all_props(chapter))
 
     prompt = image_xml.attrs["prompt"]
     image_xml.attrs["raw_prompt"] = prompt
@@ -2637,7 +2657,6 @@ def apply_prompt_template(image_index: int):
         if template == "metadata_prompt":
             images.build_replacement_prompt(
                 all_characters,
-                get_bookdir(g.chapter.get_author(), g.chapter.get_title()),
                 image_xml,
                 all_props=get_all_props(g.chapter),
             )

@@ -1676,10 +1676,8 @@ def assign_phrase_speakers(chapter: 'Chapter', progress: Callable[[float, str], 
 
 
 def character_names(tag, character):
-    aliases = character.get('alias', [])
-    if isinstance(aliases, str):
-        aliases = [aliases]
-    return [tag, character.get('name', tag), *aliases]
+    aliases = character.aliases or []
+    return [tag, character.name if character.name else tag, *aliases]
 
 
 def resolve_character_tag(records, name):
@@ -1689,7 +1687,7 @@ def resolve_character_tag(records, name):
     if name in records:
         return name
     exact_tags = {tag for tag, character in records.items()
-                  if character.get('tag') == name}
+                  if character.tag == name}
     if len(exact_tags) == 1:
         return next(iter(exact_tags))
     key = name_to_tag(name.strip()).casefold()

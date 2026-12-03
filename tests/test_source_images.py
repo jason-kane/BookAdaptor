@@ -90,6 +90,7 @@ def test_broken_image_does_not_replace_current_selection(book):
 def picker_app():
     app = Flask(__name__, template_folder=str(Path(__file__).parents[1] / "src/artifact_editor/images/templates"))
     for endpoint, rule in (
+        ("chapter_source_location", "/images/<int:image_index>/source_location"),
         ("chapter_source_image", "/images/<int:image_index>/source_image/<path:filename>"),
         ("choose_chapter_source", "/images/<int:image_index>/source_choose"),
         ("refresh_source_picker", "/images/<int:image_index>/source_picker/refresh"),

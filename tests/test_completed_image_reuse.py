@@ -13,6 +13,13 @@ import uuid
 from bs4 import BeautifulSoup
 import pytest
 
+@pytest.fixture(autouse=True)
+def independent_of_plot_outline(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "artifact_editor.chapter.plot_outline",
+                        SimpleNamespace(ensure_plot_outline=lambda *args: [], shot_plot_context=lambda *args, **kwargs: ""))
+
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,7 +39,7 @@ def test_each_completed_batch_image_notifies_after_being_saved(monkeypatch, tmp_
     finished.touch()
     notifications = []
     chapter = SimpleNamespace(title='Book', images=lambda: [image], get_workflow=Mock(return_value='workflow'), load_xml=Mock())
-    chapter.get_image_filename = lambda _: None
+    chapter.get_image_filename = lambda item: str(finished) if item.get('src') else None
     chapter.config = {'default_image_template': book_default}
     chapter.save_image = Mock(side_effect=lambda image: notifications.append('saved'))
     chapter.save_images = Mock(side_effect=lambda: notifications.append('saved'))
@@ -60,10 +67,54 @@ def test_each_completed_batch_image_notifies_after_being_saved(monkeypatch, tmp_
 
 def load_function(relative, name, namespace):
     source = ROOT / relative
+    namespace.setdefault('BeautifulSoup', BeautifulSoup)
     function = next(node for node in ast.walk(ast.parse(source.read_text()))
                     if isinstance(node, ast.FunctionDef) and node.name == name)
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), 'exec'), namespace)
     return namespace[name]
+
+
+@pytest.mark.parametrize('complete_extensions', [True, False])
+def test_image_progress_finishes_only_after_base_and_injections(monkeypatch, tmp_path, complete_extensions):
+    import sys
+    image = BeautifulSoup('<image index="0" prompt="Prepared" workflow_image_template="base"/>', 'xml').image
+    extensions = [BeautifulSoup(f'<image index="{i}" sequence_parent="0"/>', 'xml').image for i in (1, 2)]
+    finished = tmp_path / 'finished.png'
+    finished.touch()
+    events, generated = [], []
+    chapter = SimpleNamespace(title='Book', images=lambda: [image, *extensions],
+        get_workflow=Mock(return_value='workflow'), get_image_filename=lambda item: str(finished) if item.get('src') else None,
+        save_image=Mock(), save_images=Mock(), load_xml=Mock())
+    def batch(requests, on_complete, **kwargs):
+        on_complete(0, None)
+        return [None]
+    def redraw(chapter, index, progress):
+        assert image.get('src') == finished.name
+        assert events[-1][0] < 100, 'Base images must not finish the whole image stage'
+        generated.append(index)
+        if complete_extensions:
+            for extension in extensions:
+                extension['src'] = finished.name
+        progress(100, 'Sequence complete')
+    monkeypatch.setitem(sys.modules, 'artifact_editor.textoviva.workflow', SimpleNamespace(default_image_workflow=lambda *_: 'base'))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.images.images', SimpleNamespace(reuse_existing_image=lambda *_: None))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.images.source', SimpleNamespace(SOURCE_WORKFLOW='source'))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.images.completions', SimpleNamespace(publish_image_completion=Mock()))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.images.extensions', SimpleNamespace(
+        is_stale=lambda *_: False, redraw_extensions=redraw, repair_automatic_sequence_roots=lambda _: []))
+    function = load_function('src/artifact_editor/textoviva/textoviva.py', 'generate_missing_images', dict(
+        const=SimpleNamespace(DEFAULT_IMAGE_TEMPLATE='base'), os=os, log=Mock(), uuid=uuid,
+        image_workflow_name=lambda value:value, comfy=SimpleNamespace(run_workflow_fn_batch=batch),
+        selector_htmx=SimpleNamespace(gather_candidate_images=lambda *_: [str(finished)])))
+    if not complete_extensions:
+        with pytest.raises(ValueError, match='did not prepare stills for Images 1, 2'):
+            function(SimpleNamespace(chapter=chapter), progress=lambda percent, message:events.append((percent,message)))
+        return
+    function(SimpleNamespace(chapter=chapter), progress=lambda percent, message:events.append((percent,message)))
+    assert generated == [0]  # One coordinator rebuilds both dependent shots and their animations.
+    assert events[-1][0] == 100
+    assert [p for p, _ in events] == sorted(p for p, _ in events)
+    assert 'Sequence 1 of 1' in events[-1][1]
 
 
 def image_reuser(monkeypatch, candidates):
@@ -124,7 +175,7 @@ def test_missing_stills_recovers_candidate_without_queueing_generation(monkeypat
     monkeypatch.setitem(__import__('sys').modules, 'artifact_editor.images.images',
                         SimpleNamespace(reuse_existing_image=reuse))
     image = BeautifulSoup('<image index="3"/>', 'xml').image
-    chapter = SimpleNamespace(images=lambda: [image], get_image_filename=lambda _: None,
+    chapter = SimpleNamespace(images=lambda: [image], get_image_filename=lambda item: str(completed) if item.get('src') else None,
                               get_workflow=Mock(), save_image=Mock(), save_images=Mock(), load_xml=Mock())
     comfy = SimpleNamespace(run_workflow_fn_batch=Mock())
     function = load_function('src/artifact_editor/textoviva/textoviva.py', 'generate_missing_images', dict(
@@ -174,6 +225,29 @@ def test_reserved_frames_are_not_image_outputs(tmp_path):
     discover = load_function('src/artifact_editor/images/images.py', 'all_images_by_image_index', dict(
         os=os, glob=glob, const=SimpleNamespace(LIBRARY_DIR=str(tmp_path)), log=Mock()))
     assert [Path(path) for path in discover('.', 10)] == [completed]
+
+
+@pytest.mark.parametrize('kind,suffix', [('images', '.png'), ('videos', '.mp4')])
+def test_candidate_discovery_does_not_take_another_image_index(tmp_path, kind, suffix):
+    import glob
+    import shutil
+    output = tmp_path / 'output'
+    output.mkdir()
+    own = output / ('book_img_1_generated' + suffix)
+    other = output / ('book_img_10_generated' + suffix)
+    own.write_bytes(b'own')
+    other.write_bytes(b'other')
+    soup = BeautifulSoup('<paragraph index="0"><image index="1"/></paragraph>', 'xml')
+    chapter = SimpleNamespace(nice='book', get_paragraph_dir=lambda _: 'paragraph', get_image_filename=lambda _: None)
+    discover = lambda directory, index: glob.glob(str(tmp_path / directory / f'img_{index}_*{suffix}'))
+    gather = load_function('src/artifact_editor/images/selector/htmx.py', f'gather_candidate_{kind}', dict(
+        Tag=object, Chapter=object, os=os, glob=glob, shutil=shutil, as_int=int, log=Mock(),
+        const=SimpleNamespace(LIBRARY_DIR=str(tmp_path), COMFY_DIRS={'artifactserver': {'OUTPUT_DIR': str(output)}}),
+        images=SimpleNamespace(all_images_by_image_index=discover, all_videos_by_image_index=discover)))
+    result = gather(soup.image, chapter)
+    assert [Path(path).name for path in result] == ['img_1_generated' + suffix]
+    assert other.read_bytes() == b'other'
+    assert not (tmp_path / 'paragraph' / ('img_10_generated' + suffix)).exists()
 
 
 def test_image_selection_rejects_reserved_frame():

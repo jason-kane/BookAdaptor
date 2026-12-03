@@ -1,0 +1,47 @@
+{% set extension_url = url_for('library.book.chapter.update_timeline_extension', image_index=image['index'], **chapter.kwargs) %}
+<form class="wa-stack wa-gap-s" onsubmit="return false" hx-sync="this:queue all">
+    <div class="wa-stack wa-gap-xs">
+        <wa-button type="button" appearance="outlined"
+            hx-post="{{ url_for('library.book.chapter.detach_timeline_extension', image_index=image['index'], **chapter.kwargs) }}"
+            hx-target="#chapter-phrase-list" hx-swap="innerHTML" hx-disabled-elt="this">Make independent</wa-button>
+        <small>Keep this image and animation, and remove its source-frame dependency. Extensions using this image stay attached to it.</small>
+    </div>
+    {% if extension_stale|default(false) %}<p role="status">This extension needs regeneration because its source, transformation or seed changed.</p>{% endif %}
+    <fieldset class="chapter-injection-sources">
+        <legend>Source frame</legend>
+        <input type="hidden" name="extension_source_image" value="{{ image.get('extension_source_image') or image.find_previous('image')['index'] }}">
+        <input type="hidden" name="extension_source_frame" value="{{ image.get('extension_source_frame', 'displayed_end') }}">
+        <div class="chapter-injection-source-grid">
+        {% for choice in injection_source_choices|default([]) %}
+            {% set preview_url = url_for('library.book.chapter.timeline_injection_source', image_index=image['index'], source_image=choice.index, frame=choice.mode, v=preview_version, **chapter.kwargs) %}
+            <button type="button" class="chapter-injection-source-choice" data-injection-source-choice
+                data-image-index="{{ image['index'] }}" data-source-image="{{ choice.index }}" data-source-frame="{{ choice.mode }}"
+                data-preview-url="{{ preview_url }}" data-source-label="Image {{ choice.index }} · {{ choice.label }}"
+                aria-label="Use image {{ choice.index }} {{ choice.label|lower }}" aria-pressed="{{ 'true' if choice.selected else 'false' }}"
+                {% if not choice.available %}disabled title="{{ choice.error }}"{% endif %}>
+                <img loading="lazy" draggable="false" src="{{ preview_url ~ '&height=128' if choice.available else url_for('static', filename='images/x.png') }}"
+                    alt="Image {{ choice.index }} {{ choice.label|lower }}">
+                <span class="chapter-injection-source-check" aria-hidden="true">✓</span>
+                <span class="chapter-injection-source-caption">
+                    <strong>Image {{ choice.index }}</strong>
+                    <span>{{ choice.label }}</span>
+                    {% if not choice.available %}<span>Unavailable</span>{% endif %}
+                </span>
+            </button>
+        {% endfor %}
+        </div>
+        <small>Choose a base image or the final frame at its timeline cut.</small>
+    </fieldset>
+    <wa-textarea label="Image transformation" name="extension_prompt" rows="3"
+        value="{{ image.get('extension_prompt', '') }}" hint="Leave empty to use the chosen source frame directly, without image-to-image generation."></wa-textarea>
+    <wa-input label="Seed" name="extension_seed" type="number" min="0" max="4294967295"
+        value="{{ image.get('extension_seed', '0') }}"></wa-input>
+    <div class="wa-cluster">
+        <wa-button type="button" hx-post="{{ extension_url }}" hx-include="closest form"
+            hx-vals='{"action":"save"}' hx-target="#timeline-image-status-{{ image['index'] }}"
+            hx-disabled-elt="this">Save</wa-button>
+        <wa-button type="button" variant="brand" hx-post="{{ extension_url }}" hx-include="closest form"
+            hx-vals='{"action":"generate"}' hx-target="#timeline-image-status-{{ image['index'] }}"
+            hx-disabled-elt="this">Generate extension image</wa-button>
+    </div>
+</form>

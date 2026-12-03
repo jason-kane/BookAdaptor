@@ -1,0 +1,16 @@
+{% set previous_image = phrase.phrase_xml.find_previous(['image', 'scene']) %}
+{% if previous_image and previous_image.name == 'image' %}
+<details class="chapter-extend-controls">
+    <summary>Inject Image Change</summary>
+    <form class="wa-stack wa-gap-s" onsubmit="return false">
+        <wa-textarea label="How should the image change?" name="extension_prompt" rows="2"
+            placeholder="Cut to the listener, keeping the same room, characters and lighting."
+            hint="Optional. Leave empty to continue from the selected source frame unchanged."></wa-textarea>
+        <wa-button type="button" size="small" variant="brand"
+            hx-post="{{ url_for('library.book.chapter.extend_timeline_image', phrase_index=phrase.index, **chapter.kwargs) }}"
+            hx-include="closest form" hx-target="#chapter-phrase-list" hx-swap="innerHTML"
+            hx-disabled-elt="this" data-preserve-timeline-position="phrase">Add extension after this phrase</wa-button>
+        <div id="extend-status-{{ phrase.index }}" role="status" aria-live="polite"></div>
+    </form>
+</details>
+{% endif %}

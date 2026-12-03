@@ -19,6 +19,26 @@ function newSourceCrop(width, height, aspect) {
     return { x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h };
 }
 
+function sourceFrameCorners(box) {
+    return { nw: [box.x, box.y], ne: [box.x + box.w, box.y],
+        sw: [box.x, box.y + box.h], se: [box.x + box.w, box.y + box.h] };
+}
+
+function resizeSourceFrame(box, corner, point, width, height, aspect) {
+    const west = corner.endsWith('w'), north = corner.startsWith('n');
+    const anchorX = west ? box.x + box.w : box.x;
+    const anchorY = north ? box.y + box.h : box.y;
+    const baseWidth = Math.min(width, height * aspect);
+    const maxWidth = Math.min(baseWidth, west ? anchorX : width - anchorX,
+        (north ? anchorY : height - anchorY) * aspect);
+    const requested = Math.max(west ? anchorX - point.x : point.x - anchorX,
+        (north ? anchorY - point.y : point.y - anchorY) * aspect);
+    const w = Math.min(maxWidth, Math.max(baseWidth / 8, requested));
+    const h = w / aspect;
+    return { x: (anchorX + (west ? -w / 2 : w / 2)) / width,
+        y: (anchorY + (north ? -h / 2 : h / 2)) / height, zoom: baseWidth / w };
+}
+
 function initializeSourcePicker(picker) {
     if (sourceImagePickers.has(picker) || !picker.querySelector('[data-source-editor]')) return;
     const image = picker.querySelector('[data-source-preview]');
@@ -86,12 +106,20 @@ function initializeSourcePicker(picker) {
             context.font = `${12 * scale}px sans-serif`;
             context.fillText(frame === 'first' ? 'First' : 'Last', box.x + 5 * scale, box.y + (frame === 'first' ? 16 : 32) * scale);
             drawCrop(picker.querySelector(`[data-source-frame="${frame}"]`), box);
-            picker.querySelector(`[data-source-zoom="${frame}"]`).value = state.motion[frame].zoom;
             const percent = picker.querySelector(`[data-source-zoom-percent="${frame}"]`);
             if (document.activeElement !== percent) percent.value = Math.round(state.motion[frame].zoom * 100);
             const edit = picker.querySelector(`[data-source-edit="${frame}"]`);
             edit.setAttribute('aria-pressed', String(frame === state.active));
             edit.setAttribute('appearance', frame === state.active ? 'accent' : 'outlined');
+        }
+        if (!state.cropMode) {
+            for (const [x, y] of Object.values(sourceFrameCorners(active))) {
+                context.fillStyle = '#111827';
+                context.fillRect(x - 5 * scale, y - 5 * scale, 10 * scale, 10 * scale);
+                context.strokeStyle = state.active === 'first' ? '#7dd3fc' : '#fbbf24';
+                context.lineWidth = 2 * scale;
+                context.strokeRect(x - 5 * scale, y - 5 * scale, 10 * scale, 10 * scale);
+            }
         }
         if (state.cropMode && state.crop) {
             const box = state.crop;
@@ -120,6 +148,14 @@ function initializeSourcePicker(picker) {
         const bounds = canvas.getBoundingClientRect();
         return { x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height };
     }
+    function frameHandle(point) {
+        const box = sourceCropBox(image.naturalWidth, image.naturalHeight, state.aspect, state.motion[state.active]);
+        const bounds = canvas.getBoundingClientRect();
+        const corner = Object.entries(sourceFrameCorners(box)).find(([, [x, y]]) =>
+            Math.abs(point.x - x / image.naturalWidth) <= 12 / bounds.width
+            && Math.abs(point.y - y / image.naturalHeight) <= 12 / bounds.height)?.[0];
+        return corner ? { corner, box } : null;
+    }
     canvas.addEventListener('pointerdown', event => {
         if (event.button !== 0 || !image.naturalWidth) return;
         state.stop();
@@ -144,6 +180,14 @@ function initializeSourcePicker(picker) {
             } else {
                 return;
             }
+            canvas.setPointerCapture(event.pointerId);
+            event.preventDefault();
+            return;
+        }
+        const handle = frameHandle(point);
+        if (handle) {
+            state.drag = { ...handle, frame: state.active };
+            canvas.focus({ preventScroll: true });
             canvas.setPointerCapture(event.pointerId);
             event.preventDefault();
             return;
@@ -199,8 +243,22 @@ function initializeSourcePicker(picker) {
             state.paint();
             return;
         }
-        if (!state.drag) return;
+        if (!state.drag) {
+            if (!state.cropMode && image.naturalWidth) {
+                const corner = frameHandle(position(event))?.corner;
+                canvas.style.cursor = corner ? (corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize') : 'move';
+            }
+            return;
+        }
         const point = position(event);
+        if (state.drag.corner) {
+            Object.assign(state.motion[state.drag.frame], resizeSourceFrame(
+                state.drag.box, state.drag.corner,
+                { x: point.x * image.naturalWidth, y: point.y * image.naturalHeight },
+                image.naturalWidth, image.naturalHeight, state.aspect));
+            state.paint();
+            return;
+        }
         const region = state.motion[state.active];
         region.x = state.drag.region.x + point.x - state.drag.point.x;
         region.y = state.drag.region.y + point.y - state.drag.point.y;
@@ -263,12 +321,6 @@ function initializeSourcePicker(picker) {
         }
         cropField.value = JSON.stringify(state.crop);
     });
-    picker.querySelectorAll('[data-source-zoom]').forEach(input => input.addEventListener('input', () => {
-        state.active = input.dataset.sourceZoom;
-        state.motion[state.active].zoom = Number(input.value);
-        state.stop();
-        state.paint();
-    }));
     picker.querySelectorAll('[data-source-zoom-percent]').forEach(input => {
         function updateZoom(commit) {
             const percent = Number(input.value);

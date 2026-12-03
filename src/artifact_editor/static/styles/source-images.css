@@ -42,3 +42,43 @@
 }
 .source-image-thumbnail::before,
 .source-image-thumbnail::after { content: none; display: none; }
+
+.source-file-location {
+    text-align: left;
+    margin-block: .75rem;
+    padding: 1rem;
+    border: 1px solid #8291a7;
+    border-radius: .5rem;
+    background: #202938;
+    color: #f8fafc;
+    font-style: normal;
+}
+.source-file-location strong,
+.source-file-location span,
+.source-file-location small {
+    color: #f8fafc;
+    opacity: 1;
+}
+.source-file-location code {
+    display: block;
+    padding: .75rem;
+    background: #0b1220;
+    color: #ffffff;
+    border: 1px solid #8291a7;
+    border-radius: .25rem;
+    font-style: normal;
+}
+.source-file-location wa-copy-button::part(button) {
+    background: #e2e8f0;
+    color: #0f172a;
+    border: 1px solid #94a3b8;
+    border-radius: .25rem;
+}
+.source-file-location wa-copy-button::part(button):hover {
+    background: #ffffff;
+    color: #0f172a;
+}
+.source-file-location wa-copy-button::part(button):focus-visible {
+    outline: 3px solid #7dd3fc;
+    outline-offset: 3px;
+}

@@ -25,6 +25,7 @@ import logger
 from artifact_editor.phrases.phrases import Phrase
 from artifact_editor.phrases.timeline import timeline
 from artifact_editor.images import images
+from artifact_editor.images.h3_reference import needs_prompt as needs_h3_prompt
 from artifact_editor.video import video
 from artifact_editor.images.selector import htmx as selector_htmx
 from .workflow import animation_workflow_name
@@ -342,7 +343,7 @@ class Textoviva:
             for point in image_xml.next_elements:
                 if point == next_image_xml:
                     break
-                if not isinstance(point, Tag) or point.name not in ("phrase", "silence"):
+                if not isinstance(point, Tag) or point.name not in ("phrase", "silence", "sound"):
                     continue
 
                 duration = float(point.attrs.get("duration", "0") or 0)
@@ -461,15 +462,31 @@ class Textoviva:
 
 
     def generate_missing_images(self, progress=None):
-        """Generate still images only; preserve existing images."""
+        """Generate missing bases, then build dependent image/animation sequences."""
         from artifact_editor.chapter_errors import RecordDeletedError
         from artifact_editor.textoviva.workflow import default_image_workflow
         from artifact_editor.images.images import reuse_existing_image
         from artifact_editor.images.source import SOURCE_WORKFLOW
 
         report = progress or (lambda percent, message: None)
+        from artifact_editor.chapter.plot_outline import ensure_plot_outline
+        report(0, 'Checking required plot outline')
+        ensure_plot_outline(self.chapter)
+        from artifact_editor.images.extensions import repair_automatic_sequence_roots
+        repaired = repair_automatic_sequence_roots(self.chapter)
+        if repaired:
+            report(0, 'Repaired sequence ownership for Images ' + ', '.join(repaired))
         pending = []
+        extensions = []
         for image_index, image_xml in enumerate(self.chapter.images()):
+            if image_xml.has_attr('sequence_parent'):
+                from artifact_editor.images.extensions import is_stale
+                image_fn = self.chapter.get_image_filename(image_xml)
+                if not image_fn or not os.path.isfile(image_fn) or is_stale(self.chapter, image_xml):
+                    root_index = int(image_xml['sequence_parent'])
+                    if root_index not in extensions:
+                        extensions.append(root_index)
+                continue
             # Keep the prompt tab's workflow selector populated, including for
             # images whose files already exist and therefore skip generation.
             if not image_xml.attrs.get("workflow_image_template"):
@@ -515,7 +532,6 @@ class Textoviva:
                 all_characters.update(characters.get_all_characters(self.chapter))
                 images.build_replacement_prompt(
                     all_characters,
-                    self.chapter.bookdir,
                     image_xml,
                     all_props=get_all_props(self.chapter),
                 )
@@ -558,8 +574,9 @@ class Textoviva:
         # bulk save would also submit stale records deleted in the live editor.
         self.chapter.save_images()
 
+        total_pending = len(pending)
+        total_work = max(1, total_pending + len(extensions))
         if pending:
-            total_pending = len(pending)
             completed_count = 0
             failed_count = 0
             report(0, f"Generated 0 of {total_pending} images")
@@ -571,7 +588,7 @@ class Textoviva:
                 if isinstance(result, Exception):
                     failed_count += 1
                     report(
-                        100 * completed_count / total_pending,
+                        100 * completed_count / total_work,
                         f"Generated {completed_count} of {total_pending} images · {failed_count} failed · Image {image_index} failed",
                     )
                     return
@@ -597,7 +614,7 @@ class Textoviva:
                 completed_count += 1
                 failure_detail = f" · {failed_count} failed" if failed_count else ""
                 report(
-                    100 * completed_count / total_pending,
+                    100 * completed_count / total_work,
                     f"Generated {completed_count} of {total_pending} images{failure_detail} · Image {image_index} complete",
                 )
 
@@ -618,17 +635,38 @@ class Textoviva:
                     f"Could not generate {len(failures)} of {len(pending)} missing shot images: {failures[0]}"
                 ) from failures[0]
 
+        # Endpoint-based injections depend on fresh animations. Rebuild each
+        # sequence in order after the independent bases, rather than generating
+        # all stills before any animations exist.
+        if extensions:
+            from artifact_editor.images.extensions import redraw_extensions
+        for position, root_index in enumerate(extensions):
+            redraw_extensions(self.chapter, root_index, progress=lambda percent, message:
+                report(100 * (total_pending + position + percent / 100) / total_work,
+                       f'Sequence {position + 1} of {len(extensions)} · {message}'))
+            report(100 * (total_pending + position + 1) / total_work,
+                   f'Sequence {position + 1} of {len(extensions)} · Images and animations complete')
+
         # Animation preparation must use current selections and timeline
         # structure, including edits made while these stills were generating.
         self.chapter.load_xml(force=True)
+
+        missing = [str(image['index']) for image in self.chapter.images()
+                   if not self.chapter.get_image_filename(image)
+                   or not os.path.isfile(self.chapter.get_image_filename(image))]
+        if missing:
+            raise ValueError('Image generation did not prepare stills for Images ' + ', '.join(missing))
 
 
     def generate_missing_animations(self, progress=None, force=False,
                                     regenerate_image_index=None, regenerate_image_indices=None,
                                     regenerate_insufficient=False, _allow_batch=True,
                                     prepare_prompts_only=False):
-        """Generate animations from existing stills without building a video."""
+        """Generate animations, first refreshing stale extension dependencies."""
         report = progress or (lambda percent, message: None)
+        from artifact_editor.chapter.plot_outline import ensure_plot_outline
+        report(0, 'Checking required plot outline')
+        ensure_plot_outline(self.chapter)
         animation_images = list(self.chapter.images())
         selected = None
         if regenerate_image_index is not None or regenerate_image_indices is not None:
@@ -645,7 +683,37 @@ class Textoviva:
                    if not self.chapter.get_image_filename(image)
                    or not os.path.isfile(self.chapter.get_image_filename(image))]
         if missing and not prepare_prompts_only:
-            raise ValueError("Generate missing images before generating animations")
+            raise ValueError("Generate missing images before generating animations: Images "
+                             + ', '.join(str(image['index']) for image in missing))
+
+        # A saved extension image is not safe to animate once its chosen source
+        # frame has changed. Repair each affected source branch in dependency
+        # order, without turning sibling branches into a timeline suffix.
+        # Explicit single-image re-renders and prompt-only preparation retain
+        # their narrower behavior.
+        if selected is None and not prepare_prompts_only:
+            from artifact_editor.images.extensions import is_stale, redraw_extensions
+            stale_starts = []
+            for image in self.chapter.images():
+                if image.has_attr('sequence_parent') and is_stale(self.chapter, image):
+                    stale_starts.append(int(image['index']))
+            for position, start_index in enumerate(stale_starts):
+                self.chapter.load_xml(force=True)
+                image = self.chapter.get_image(start_index)
+                if image is None or not is_stale(self.chapter, image):
+                    continue  # A preceding branch repair already handled it.
+                report(0, f'Rebuilding stale extension sequence from image {start_index} '
+                       f'({position + 1} of {len(stale_starts)})')
+                redraw_extensions(
+                    self.chapter, start_index,
+                    progress=lambda percent, message: report(
+                        int(percent * 0.35), f'Extension sequence {position + 1} of '
+                        f'{len(stale_starts)} · {message}'),
+                )
+            if stale_starts:
+                self.chapter.load_xml(force=True)
+                animation_images = [image for image in self.chapter.images()
+                                    if image.get('do_not_animate') != '1']
         from artifact_editor.chapter.timeline import image_timings
         from artifact_editor.images.animation_source import animation_frame_count, animation_filename
 
@@ -655,6 +723,13 @@ class Textoviva:
         force_all = force
         work_items = []
         for image_xml in animation_images:
+            # An explicit Re-render animates the still the user selected, even
+            # if its historical source has since changed. Only automatic bulk
+            # preparation requires the extension dependency chain to be fresh.
+            if selected is None and image_xml.has_attr('sequence_parent'):
+                from artifact_editor.images.extensions import is_stale
+                if is_stale(self.chapter, image_xml) and not prepare_prompts_only:
+                    raise ValueError(f'Extension image {image_xml["index"]} is stale after sequence repair.')
             image_index = int(image_xml["index"])
             image_force = force_all or (selected is not None and image_index in selected)
             paragraph = image_xml.find_parent("paragraph")
@@ -727,7 +802,7 @@ class Textoviva:
                     f"({position + 1}/{len(work_items)})"
                 )
                 report(start, image_label)
-                if not image_xml.attrs.get("animation_prompt"):
+                if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml):
                     image_xml.attrs["animation_prompt"] = images.generate_animation_prompt(
                         chapter=self.chapter,
                         image_xml=image_xml,
@@ -742,7 +817,7 @@ class Textoviva:
             image_label = f"Animating Image {image_xml.attrs['index']} ({animation_position + 1}/{len(work_items)})"
             report(chunk_start, image_label)
 
-            if not image_xml.attrs.get("animation_prompt"):
+            if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml):
                 report(chunk_start, f"{image_label} · Preparing prompt")
                 image_xml.attrs["animation_prompt"] = images.generate_animation_prompt(
                     chapter=self.chapter,
@@ -755,7 +830,7 @@ class Textoviva:
             # this CPU worker collects each result as it finishes.
             if _allow_batch and selected is not None and len(animation_images) > 1:
                 for batch_image, _ in work_items:
-                    if not batch_image.attrs.get("animation_prompt"):
+                    if not batch_image.attrs.get("animation_prompt") or needs_h3_prompt(batch_image):
                         batch_image.attrs["animation_prompt"] = images.generate_animation_prompt(
                             chapter=self.chapter,
                             image_xml=batch_image,
