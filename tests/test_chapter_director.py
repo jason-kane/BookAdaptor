@@ -21,11 +21,19 @@ def director(monkeypatch, tmp_path):
     progress_module = importlib.util.module_from_spec(progress_spec)
     progress_spec.loader.exec_module(progress_module)
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.director_progress', progress_module)
+    description_spec = importlib.util.spec_from_file_location(
+        'artifact_editor.chapter.director_character_descriptions', path.with_name('director_character_descriptions.py'))
+    descriptions = importlib.util.module_from_spec(description_spec)
+    description_spec.loader.exec_module(descriptions)
+    # Reference-description synthesis is a separate service boundary from plan review.
+    descriptions.character_inputs = Mock(return_value=[])
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.director_character_descriptions', descriptions)
     modules = {
         'artifact_editor.chapter.workflow': SimpleNamespace(complete_step=Mock()),
         'artifact_editor.chapter.director_media': SimpleNamespace(sync_saved_report=Mock(), sync_report=Mock()),
         'const': SimpleNamespace(LIBRARY_DIR=str(tmp_path)),
         'artifact_editor': SimpleNamespace(llm=SimpleNamespace()),
+        'artifact_editor.characters.narrator': SimpleNamespace(narrator_is_character=lambda chapter: False),
         'artifact_editor.characters.characters': SimpleNamespace(get_all_characters=lambda *a, **kw: {'Fox': {'name': 'Fox'}}),
         'artifact_editor.images.images': SimpleNamespace(generate_missing_metadata=Mock(), generate_animation_prompt=Mock(), build_replacement_prompt=Mock()),
         'artifact_editor.images.source': SimpleNamespace(SOURCE_WORKFLOW='source.chapter'),
@@ -1360,7 +1368,7 @@ def test_metadata_corrections_rebuild_and_recheck_the_actual_image_prompt(direct
     module, chapter, _ = director
     chapter.soup.image['t5_prompt'] = 'Stale cached prompt'
     builder = sys.modules['artifact_editor.images.images'].build_replacement_prompt
-    builder.side_effect = lambda catalog, bookdir, image, **kwargs: image.attrs.update(prompt=image['description'])
+    builder.side_effect = lambda catalog, image, **kwargs: image.attrs.update(prompt=image['description'])
     reviews = iter([correction(description='Fox reunited with her cub.'), {'summary': 'Accurate', 'issues': []}])
     def review(prompt):
         result = next(reviews)

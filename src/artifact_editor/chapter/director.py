@@ -1104,9 +1104,9 @@ def _direct_chapter(chapter, progress, *, reviewer, max_passes, continuity_revie
         review_catalog = {}
         for tag, record in local_catalog.items():
             review_catalog[tag] = {
-                'name': record.name,
-                'description': record.description,
-                'aliases': record.aliases,
+                'name': record.get('name', tag),
+                'description': record.get('description', ''),
+                'aliases': record.get('aliases', record.get('alias', [])),
             }
 
         props = get_all_props(chapter)
@@ -1120,7 +1120,7 @@ def _direct_chapter(chapter, progress, *, reviewer, max_passes, continuity_revie
                     continue
                 checkpoint.start(key, label, report)
                 if image.get('workflow_image_template') != SOURCE_WORKFLOW and not image.get('prompt'):
-                    build_replacement_prompt(catalog, draft.bookdir, image, all_props=props)
+                    build_replacement_prompt(catalog, image, all_props=props)
                 if image.get('do_not_animate') != '1' and not image.get('animation_prompt'):
                     generate_animation_prompt(draft, image)
                 checkpoint.finish(key, label, report, draft, original)

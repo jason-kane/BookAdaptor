@@ -66,7 +66,7 @@ def inputs(chapter, production=True):
     characters = {}
     all_characters = get_all_characters(chapter)
     for tag, c in all_characters.items():
-        characters[tag] = c.as_dict()
+        characters[tag] = dict(c)
 
     return dict(
         guidance=guidance,
@@ -288,17 +288,10 @@ class DirectorProgress:
             raise ValueError('Chapter script changed during director review; run the updated script again')
 
         for key in current:
-            if key == "characters":
-                for c in current[key]:
-                    if isinstance(current[key][c], Character):
-                        current[key][c] = current[key][c].as_dict()
-
-                    if isinstance(self.expected_inputs[key][c], Character):
-                        self.expected_inputs[key][c] = self.expected_inputs[key][c].as_dict()
-                continue
-
             if key not in allow_updates and current[key] != self.expected_inputs[key]:
-                raise ValueError(f'{key} not in {allow_updates}, data changed during preparation; run the review again')
+                raise ValueError('Director character/prop data changed during preparation; run the review again'
+                                 if key in ('characters', 'props') else
+                                 f'{key} data changed during preparation; run the review again')
 
         self.expected_inputs = current
         self.record.update(inputs=digest(current), live_identity=xml_identity(original),
