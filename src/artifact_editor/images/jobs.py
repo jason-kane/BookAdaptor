@@ -88,6 +88,7 @@ def generate_timeline_metadata(chapter, image_index, progress):
 
 def generate_timeline_animation_description(chapter, image_index, progress):
     from artifact_editor.images import images
+    from artifact_editor.images.h3_reference import selected as h3_reference_selected
     from llama_inference import chat_completion
 
     image = chapter.get_image(int(image_index))
@@ -102,7 +103,7 @@ def generate_timeline_animation_description(chapter, image_index, progress):
             None,
             prompt,
             system_prompt="You are a helpful assistant.",
-            max_tokens=2048,
+            max_tokens=4096 if h3_reference_selected(image) else 2048,
             thinking_budget_tokens=0,
             label=f"Animation description · Image {int(image_index) + 1}",
         ),

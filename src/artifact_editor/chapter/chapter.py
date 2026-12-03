@@ -1494,7 +1494,10 @@ class Chapter:
         template_environment = dict(template_environment or {})
         if image_xml.name == "image":
             if video_index not in (None, ""):
-                from artifact_editor.images.animation_quality import prepare_animation_source, dimensions_for_quality
+                from artifact_editor.images.animation_quality import (
+                    dimensions_for_quality,
+                    prepare_animation_source,
+                )
 
                 target_size = prepare_animation_source(self, image_xml)
                 if workflow_name.split("_", 1)[0] == "h3turbo":
@@ -1556,20 +1559,55 @@ class Chapter:
                 prior_frame = None
 
         if os.path.basename(workflow_filename).startswith("ui.ref2i."):
-            from artifact_editor.ref2i import reference_inputs, prepare_workflow
             from artifact_editor.chapter.scenes import active_scene, scene_image_path
+            from artifact_editor.ref2i import prepare_workflow, reference_inputs
             scene = active_scene(image_xml)
             reference_scene_image = (
                 (scene_image_path(self, scene, const.LIBRARY_DIR) if scene.get("src") else None)
                 if scene is not None else source_image
             )
-            references = reference_inputs(
-                reference_scene_image, os.path.join(const.LIBRARY_DIR, self.chapterdir), image_xml
-            )
+            if image_xml.has_attr('sequence_parent'):
+                from artifact_editor.images.extensions import (
+                    sequence_root,
+                    source_mode,
+                    workflow_inputs,
+                )
+                template_environment.update(workflow_inputs(self, image_xml))
+                references = [{'slot': 'IMAGE_1', 'image': '<image1>', 'kind': 'continuation',
+                               'name': ('Selected source base frame' if source_mode(image_xml) == 'first'
+                                        else 'Selected source final displayed frame'),
+                               'path': Path(template_environment['IMAGE_1'])}]
+                root = self.get_image(int(sequence_root(image_xml)))
+                group_image = self.get_image_filename(root) if root is not None else None
+                if group_image and os.path.isfile(group_image):
+                    references.append({'slot': 'IMAGE_2', 'image': '<image2>', 'kind': 'scene',
+                                       'name': 'Original sequence image', 'path': Path(group_image)})
+                    template_environment['PROMPT'] += (
+                        '\n<image2> is an identity and setting reference only. '
+                        'Do not copy its poses, gaze directions or framing when they conflict '
+                        'with the requested edit to <image1>.'
+                    )
+            else:
+                from artifact_editor.characters.narrator import narrator_is_character
+                references = reference_inputs(
+                    reference_scene_image, os.path.join(const.LIBRARY_DIR, self.chapterdir), image_xml,
+                    allow_narrator=narrator_is_character(self),
+                )
             prepare_workflow(
                 workflow, references,
                 const.COMFY_DIRS["artifactserver"]["INPUT_DIR"],
                 template_environment,
+            )
+
+        is_h3_reference = any(node.get('type') == 'MiniMaxH3ReferenceToVideo'
+                              for node in workflow.get('nodes', []))
+        if is_h3_reference:
+            from artifact_editor.images.h3_reference import prepare_workflow
+            video_tag = f"_{int(video_index):02d}" if video_index not in (None, '') else '_00'
+            prepare_workflow(
+                workflow, self, image_xml, const.COMFY_DIRS['artifactserver']['INPUT_DIR'],
+                template_environment.get('ANIMATION_PROMPT', image_xml.get('animation_prompt')
+                                         or image_xml.get(f'animation_prompt{video_tag}', '')),
             )
 
         # we've got a _lot_ of variables to fill in.
@@ -2771,11 +2809,17 @@ class Chapter:
     # syntax sugar
     @property
     def cover_url(self):
+        cover_path = os.path.join(const.LIBRARY_DIR, self.chapterdir, "cover.png")
+        try:
+            version = os.stat(cover_path).st_mtime_ns
+        except OSError:
+            version = "default"
         return url_for(
             "library.chapter_cover",
             author=self.author.name,
             title=self.title,
             chapter_number=self.number,
+            v=version,
         )
 
     @property

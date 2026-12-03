@@ -134,7 +134,11 @@ class ComfyWorkflowUI(TextToImageProviderUI):
         )
 
         templates_by_mode = {
-            mode: list(get_workflow_templates(interface="ui", mode=mode)) for mode in modes
+            mode: [
+                template for template in get_workflow_templates(interface="ui", mode=mode)
+                if "sampler" not in os.path.basename(template.path).lower()
+                and template.id != 'ref2i.extend'
+            ] for mode in modes
         }
         selected_workflow = selected_image_workflow(
             image_xml, [template for group in templates_by_mode.values() for template in group],
