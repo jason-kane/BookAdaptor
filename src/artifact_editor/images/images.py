@@ -1441,13 +1441,6 @@ def generate_metadata_from_text(chapter, image_xml: Tag, force_all=False, progre
             image_xml.attrs["focus_character"] = focus_character
             chapter.save_image(image_xml)
 
-    # new characters may have been created, reload them
-    # log.info("Reloading all characters for chapter %s", chapter)
-    all_characters = characters.get_all_characters(chapter)
-    for c in list(all_characters.keys()):
-        # index by both name and tag
-        all_characters[all_characters[c].name] = c
-
     # remove any empty character names from scene_characters
     if "scene_characters" in image_xml.attrs:
         clean_scene_characters = set()
@@ -1468,17 +1461,17 @@ def generate_metadata_from_text(chapter, image_xml: Tag, force_all=False, progre
             if character_obj:
                 log.info(f"Found character {character_name} in {chapter}")
                 # choose an appropriate pose, location, and action
-                if f"{character_obj.tag}_pose" not in image_xml.attrs or force_all:
+                if f"{character_obj.get('tag', character_name)}_pose" not in image_xml.attrs or force_all:
                     log.warning('Missing pose for character %s in image %s, generating...', character_name, image_xml.attrs['index'])
                     progress(76, f"Choosing pose for {character_name}")
                     generate_metadata_character_pose(character_obj, image_xml, chapter, force=force_all)
 
-                if f"{character_obj.tag}_location" not in image_xml.attrs or force_all:
+                if f"{character_obj.get('tag', character_name)}_location" not in image_xml.attrs or force_all:
                     log.warning('Missing location for character %s in image %s, generating...', character_name, image_xml.attrs['index'])
                     progress(82, f"Choosing location for {character_name}")
                     generate_metadata_character_location(character_obj, image_xml, chapter, force=force_all)
 
-                if f"{character_obj.tag}_action" not in image_xml.attrs or force_all:
+                if f"{character_obj.get('tag', character_name)}_action" not in image_xml.attrs or force_all:
                     log.warning('Missing action for character %s in image %s, generating...', character_name, image_xml.attrs['index'])
                     progress(88, f"Choosing action for {character_name}")
                     generate_metadata_character_action(character_obj, image_xml, force=force_all)
