@@ -703,7 +703,7 @@ class Chapter:
             all_characters.items(),
             key=lambda item: (
                 -appearance_counts.get(item[0], 0),
-                item[1].name.casefold(),
+                item[1].get('name', item[0]).casefold(),
                 item[0]
             ),
         )
