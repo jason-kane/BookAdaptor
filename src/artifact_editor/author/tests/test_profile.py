@@ -68,6 +68,36 @@ def test_bibliography_create_edit_order_and_preserve_config(client, tmp_path):
     assert client.get('/library/An Author/').status_code == 200
 
 
+@pytest.mark.parametrize('route, title, expected_title, status', [
+    ('bibliography', 'New Book', 'New Book', 303),
+    ('add', 'New, Book;', 'New Book', 200),
+])
+def test_create_book_with_storage_guard(client, tmp_path, monkeypatch, route, title, expected_title, status):
+    from artifact_editor.library import storage
+    stored = tmp_path / 'storage'
+    stored.mkdir()
+    monkeypatch.setattr(storage, 'roots', lambda: (tmp_path, stored))
+    monkeypatch.setattr(const, 'SHELF_DIR', str(tmp_path / 'shelf'))
+    storage.register_guards(client.application)
+    response = client.post(f'/library/An Author/{route}', data={'book_name': title, 'create': '1'})
+    assert response.status_code == status
+    assert (tmp_path / 'An Author' / expected_title / 'config.json').is_file()
+    assert client.post(f'/library/An Author/{route}', data={'book_name': title, 'create': '1'}).status_code == 409
+
+    # Editing a missing entry still fails, and creation cannot bypass a move.
+    assert client.patch('/library/An Author/bibliography', json={'book_name': 'Missing'}).status_code == 409
+    with storage.book_lock('An Author', 'Moving Book', exclusive=True):
+        response = client.post(f'/library/An Author/{route}', data={'book_name': 'Moving Book'})
+    assert response.status_code == 409
+    assert not (tmp_path / 'An Author/Moving Book').exists()
+
+    (stored / 'An Author/Stored Book').mkdir(parents=True)
+    response = client.post(f'/library/An Author/{route}', data={'book_name': 'Stored Book'})
+    assert response.status_code == 409
+    assert b'read-only' in response.data
+    assert not (stored / 'An Author/Stored Book/config.json').exists()
+
+
 @pytest.mark.parametrize('data', [
     {'birth_year': 'word'}, {'birth_year': '2000', 'death_year': '1900'},
     {'portrait_url': 'javascript:alert(1)'},

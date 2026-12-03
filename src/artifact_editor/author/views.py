@@ -1,30 +1,57 @@
+"""Author pages and HTTP endpoints for profiles, books, portraits, and contributors.
+
+Author route arguments are library directory names, not display names. Request bodies
+are validated at each endpoint before persistence; validation errors retain the
+form or JSON response format expected by the caller.
+"""
+
+import json
 import os
+from collections.abc import Callable
 from functools import wraps
+from pathlib import Path
+from typing import Concatenate, ParamSpec, TypeVar
 from uuid import uuid4
 
 from flask import (
     Blueprint,
+    abort,
+    jsonify,
+    redirect,
     render_template,
     request,
     send_from_directory,
-    abort, redirect, url_for, jsonify,
+    url_for,
 )
+from werkzeug.wrappers import Response
 
 import const
 import logger
 
-
 from .author import Author
-from pathlib import Path
-import json
-from .research import research_author, research_bibliography, ResearchError
 from .catalog import merge_discoveries
-from .rename import rename_author, RenameError
-from .contributors import profile_lock, validate_person, merge_people, FIELDS as PERSON_FIELDS
+from .contributors import FIELDS as PERSON_FIELDS
+from .contributors import merge_people, profile_lock, validate_person
 from .portraits import cached_portrait, download_portrait
-from .profile import BIO_FIELDS, safe_name, year, web_url, read_json, write_json, bibliography, profile_data, full_date, bibliography_groups
+from .profile import (
+    BIO_FIELDS,
+    bibliography,
+    bibliography_groups,
+    full_date,
+    profile_data,
+    read_json,
+    safe_name,
+    web_url,
+    write_json,
+    year,
+)
+from .rename import RenameError, rename_author
+from .research import ResearchError, research_author, research_bibliography
 
 log = logger.log(__name__)
+
+P = ParamSpec('P')
+R = TypeVar('R')
 
 bp = Blueprint(
     'author',
@@ -35,15 +62,16 @@ bp = Blueprint(
     ),
 )
 
+
 @bp.route("/")
-def author_base(author):
+def author_base(author: str) -> str | Response:
+    """Render the synchronized author catalog, or serve the legacy favicon URL."""
     from artifact_editor.library.storage import sync_shelf_catalog
     sync_shelf_catalog(author)
-    author = Author(author)
+    author_record = Author(author)
 
-    # some special cases to accomidate our
-    # position at the top of the URL tree
-    if author.name == "favicon.ico":
+    # This blueprint also receives the historical author-shaped favicon URL.
+    if author_record.name == "favicon.ico":
         log.warning('favicon')
 
         return send_from_directory(
@@ -53,11 +81,11 @@ def author_base(author):
             "favicon.ico"
         )
     
-    directory = author_directory(author.name)
+    directory = author_directory(author_record.name)
     profile = profile_data(directory)
     books = bibliography(directory)
     return render_template(
-        "author.html", author=author,
+        "author.html", author=author_record,
         profile=profile,
         portrait=cached_portrait(directory, profile.get('portrait_url', '')),
         books=books, book_groups=bibliography_groups(books),
@@ -65,7 +93,12 @@ def author_base(author):
     )
 
 
-def author_directory(name):
+def author_directory(name: str) -> Path:
+    """Resolve an existing local author directory; abort with 404 for unsafe paths.
+
+    Author symlinks are rejected even when their targets exist. Book-level Shelf
+    links are handled separately by the bibliography endpoints.
+    """
     try:
         safe_name(name)
     except ValueError:
@@ -76,9 +109,11 @@ def author_directory(name):
     return directory
 
 
-def profile_writer(function):
+def profile_writer(function: Callable[Concatenate[str, P], R]) -> Callable[Concatenate[str, P], R]:
+    """Serialize profile read/modify/write operations without changing a view's signature."""
     @wraps(function)
-    def wrapped(author, *args, **kwargs):
+    def wrapped(author: str, *args: P.args, **kwargs: P.kwargs) -> R:
+        """Hold this author's profile lock through validation and persistence."""
         with profile_lock(author_directory(author)):
             return function(author, *args, **kwargs)
     return wrapped
@@ -86,7 +121,12 @@ def profile_writer(function):
 
 @bp.route('/profile', methods=['POST'])
 @profile_writer
-def save_profile(author):
+def save_profile(author: str) -> Response | tuple[str, int]:
+    """Validate a biography form, save it, and redirect with 303; return 400 on invalid data.
+
+    Legacy full-name and year fields remain accepted for forms opened before an
+    app reload. A supplied portrait is downloaded before the profile is saved.
+    """
     directory = author_directory(author)
     try:
         values = {key: request.form.get(key, '').strip() for key in BIO_FIELDS}
@@ -137,7 +177,12 @@ def save_profile(author):
 
 @bp.route('/profile', methods=['PATCH'])
 @profile_writer
-def autosave_profile(author):
+def autosave_profile(author: str) -> Response | tuple[Response, int]:
+    """Apply a nonempty JSON field patch and return JSON success or a 400 error.
+
+    Unspecified fields are preserved. Portrait URLs are saved as metadata here;
+    downloading a portrait is a separate operation.
+    """
     directory = author_directory(author)
     changes = request.get_json(silent=True)
     if not isinstance(changes, dict) or not changes:
@@ -176,7 +221,14 @@ def autosave_profile(author):
 
 
 @bp.route('/bibliography', methods=['POST', 'PATCH'])
-def save_bibliography(author):
+def save_bibliography(author: str) -> Response | tuple[Response, int] | tuple[str, int]:
+    """Create/update a book from a form or patch an existing book's JSON metadata.
+
+    POST redirects with 303 after saving; PATCH returns the current series and
+    publication fields as JSON. Validation and duplicate-create failures return
+    400 and 409 respectively; missing PATCH targets abort with 404.
+    """
+    log.info("Initiating save_bibliography for author: %s", author)
     from artifact_editor.library.storage import is_shelf_link
     directory = author_directory(author)
     if request.method == 'PATCH':
@@ -186,6 +238,7 @@ def save_bibliography(author):
         try:
             title = safe_name(changes.get('book_name'))
             bookdir = directory / title
+            # Only managed Shelf links may redirect book metadata outside Active.
             if not bookdir.is_dir() or (bookdir.is_symlink() and not is_shelf_link(bookdir, author, title)):
                 abort(404)
             config = read_json(bookdir / 'config.json')
@@ -207,6 +260,7 @@ def save_bibliography(author):
                 config['copyright_source'] = web_url(changes['copyright_source'])
             if 'publication_year' in changes:
                 config['publication_year'] = year(changes['publication_year'])
+                # A year-only edit cannot leave a contradictory full date behind.
                 if config.get('publication_date') and config['publication_date'][:4] != config['publication_year']:
                     config['publication_date'] = ''
             if 'source_url' in changes:
@@ -216,6 +270,7 @@ def save_bibliography(author):
         write_json(bookdir / 'config.json', config)
         return jsonify(saved=True, book={key: config.get(key, '') for key in ('series', 'publication_year', 'publication_date')})
     try:
+        log.info("Adding book for author: %s", author)
         title = safe_name(request.form.get('book_name'))
         published = year(request.form.get('publication_year'))
         published_date = full_date(request.form.get('publication_date'))
@@ -232,6 +287,8 @@ def save_bibliography(author):
             raise ValueError('Copyright status must be at most 2000 characters.')
     except ValueError as error:
         return str(error), 400
+
+    log.info("Creating book directory for author: %s, title: %s", author, title)
     bookdir = directory / title
     if bookdir.is_symlink() and not is_shelf_link(bookdir, author, title):
         abort(400)
@@ -248,14 +305,15 @@ def save_bibliography(author):
     return redirect(url_for('.author_base', author=author, saved='bibliography'), code=303)
 
 
-def title_to_directory(book_title):
+def title_to_directory(book_title: str) -> str:
+    """Remove legacy title punctuation; callers must still validate with safe_name."""
     book_title = book_title.replace(';', '')
     book_title = book_title.replace(',', '')
     return book_title
 
-# http://localhost:8080/library/Mary%20Wollstonecraft%20Shelley/add
 @bp.route("/add", methods=['POST'])
-def add_book(author):
+def add_book(author: str) -> tuple[str, int]:
+    """Create an empty book entry from a form title; return 200, 400, or 409 text."""
     directory = author_directory(author)
     try:
         title = safe_name(title_to_directory(request.form.get('book_name') or ''))
@@ -270,7 +328,13 @@ def add_book(author):
 
 
 @bp.route('/research', methods=['POST'])
-def research(author):
+def research(author: str) -> Response | tuple[Response, int]:
+    """Return researched biography suggestions, merging discovered contributors.
+
+    Biography suggestions are not saved here. Contributor discovery does persist
+    merged people and returns replacement HTML alongside the suggestions.
+    Invalid requests return 400; upstream research failures return 502.
+    """
     directory = author_directory(author)
     payload = request.get_json(silent=True) or {}
     if not isinstance(payload, dict):
@@ -291,7 +355,8 @@ def research(author):
 
 
 @bp.route('/portrait', methods=['POST'])
-def fetch_portrait(author):
+def fetch_portrait(author: str) -> Response | tuple[Response, int]:
+    """Cache the JSON-supplied portrait URL and return image URLs, or a 400 error."""
     directory = author_directory(author)
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or not isinstance(payload.get('url'), str):
@@ -305,7 +370,8 @@ def fetch_portrait(author):
 
 
 @bp.route('/portrait/<record>/<kind>.jpg')
-def portrait_image(author, record, kind):
+def portrait_image(author: str, record: str, kind: str) -> Response:
+    """Serve a cached image/thumb JPEG by hex digest; abort with 404 for invalid keys."""
     directory = author_directory(author)
     if len(record) != 64 or any(c not in '0123456789abcdef' for c in record) or kind not in ('image', 'thumb'):
         abort(404)
@@ -314,7 +380,12 @@ def portrait_image(author, record, kind):
 
 
 @bp.route('/bibliography/research', methods=['POST'])
-def discover_bibliography(author):
+def discover_bibliography(author: str) -> Response | tuple[Response, int]:
+    """Research and merge book discoveries, returning counts and refreshed HTML.
+
+    Existing catalog metadata is reconciled by merge_discoveries. Upstream
+    research failures return JSON with status 502.
+    """
     directory = author_directory(author)
     try:
         discoveries = research_bibliography(author.replace('_', ' '))
@@ -327,7 +398,12 @@ def discover_bibliography(author):
 
 
 @bp.route('/rename', methods=['POST'])
-def change_pen_name(author):
+def change_pen_name(author: str) -> Response | tuple[Response, int]:
+    """Rename the author from a JSON pen_name and return the new author-page URL.
+
+    Validation/conflict statuses come from RenameError. Unexpected failures are
+    logged and return a generic 500 response rather than internal error details.
+    """
     author_directory(author)
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or not isinstance(payload.get('pen_name'), str):
@@ -344,7 +420,12 @@ def change_pen_name(author):
 
 @bp.route('/contributors', methods=['POST'])
 @profile_writer
-def add_contributor(author):
+def add_contributor(author: str) -> Response | tuple[Response, int]:
+    """Add a validated JSON contributor and mark the profile as a collective.
+
+    Return its generated ID and refreshed contributor HTML, or JSON status 400.
+    The profile_writer decorator protects the complete read/modify/write cycle.
+    """
     directory = author_directory(author)
     try:
         person = validate_person(request.get_json(silent=True))
@@ -360,7 +441,8 @@ def add_contributor(author):
 
 @bp.route('/contributors/<person_id>', methods=['PATCH'])
 @profile_writer
-def save_contributor(author, person_id):
+def save_contributor(author: str, person_id: str) -> Response | tuple[Response, int]:
+    """Patch a contributor by ID; return JSON success, 400 validation, or abort 404."""
     directory = author_directory(author)
     profile = profile_data(directory)
     person = next((item for item in profile['contributors'] if item['id'] == person_id), None)
@@ -376,7 +458,13 @@ def save_contributor(author, person_id):
 
 
 @bp.route('/contributors/<person_id>/research', methods=['POST'])
-def research_contributor(author, person_id):
+def research_contributor(author: str, person_id: str) -> Response | tuple[Response, int]:
+    """Fill an individual's missing fields from research and return refreshed HTML.
+
+    Reject collective or mismatched identities with 502. Merge sources without
+    duplicates and preserve existing nonempty fields, including concurrent edits.
+    Missing contributors abort with 404, including deletions during research.
+    """
     directory = author_directory(author)
     profile = profile_data(directory)
     person = next((item for item in profile['contributors'] if item['id'] == person_id), None)
@@ -392,6 +480,8 @@ def research_contributor(author, person_id):
     changes = {key: value for key, value in fields.items() if key in PERSON_FIELDS}
     changes.update(name=person['name'], name_pronunciation=fields.get('pen_name_pronunciation', ''),
                    research_sources=result.get('sources', []), wikidata_id=result.get('identity', ''))
+    # Research performs network I/O outside the lock. Re-read under the lock so
+    # edits or deletions made while it was running remain authoritative.
     with profile_lock(directory):
         profile = profile_data(directory)
         person = next((item for item in profile['contributors'] if item['id'] == person_id), None)
