@@ -12,6 +12,16 @@ from styler.jobs import sample_task
 
 
 class ImageTagTests(unittest.TestCase):
+    def setUp(self):
+        for boundary, value in [('styler.image_tags._current_style_description', 'Historical style'),
+                                ('styler.topic_taxonomy.cached_tree', {'topics': []}),
+                                ('styler.styles.Style', MagicMock(name='Artist', style={}, tags=[])),
+                                ('styler.tag_consensus.prompt_version', image_tags.hashlib.sha256(b'{prompt}').hexdigest()),
+                                ('styler.tag_consensus.reconcile', {'tags': [], 'added': [], 'removed': [], 'counts': []})]:
+            patcher = patch(boundary, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_analysis_matches_tags_before_saving_and_consensus(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp) / 'style_exploration'
@@ -21,13 +31,18 @@ class ImageTagTests(unittest.TestCase):
             task = sample_task(dict(style_tag='artist', engine='qwen'))
             task['sha256'] = image_tags.fingerprint(path)
             client = MagicMock()
+            client.sismember.return_value = False
+            client.exists.return_value = False
+            client.eval.return_value = None
+            client.scard.return_value = 0
             client.get.return_value = None
             client.smembers.side_effect = lambda key: {'oil painting'} if key == 'tags' else set()
             raw = ['oil on canvas', 'warm palette', 'brushwork', 'soft edges']
             canonical = ['oil painting', 'warm palette', 'brushwork', 'soft edges']
             with patch.dict(sys.modules, {'const': SimpleNamespace(LIBRARY_DIR=tmp)}), \
-                    patch.object(image_tags, 'analyze', return_value=raw), \
-                    patch('tag_matching.run_llm', return_value=json.dumps({'tags': canonical})):
+                    patch.object(image_tags, '_analyze_with_retry', return_value=raw), \
+                    patch('tag_matching.vocabulary', return_value={'tags': canonical, 'preferred_tags': canonical, 'image_counts': {}}), \
+                    patch('tag_matching.run_llm', return_value=json.dumps({'matches': dict(zip(raw, canonical)), 'new_tags': []})):
                 image_tags.run_job(client, task)
             result = json.loads(path.with_suffix('.json').read_text())
             self.assertEqual(result['raw_tags'], raw)
@@ -76,17 +91,18 @@ class ImageTagTests(unittest.TestCase):
                 image_tags.parse_tags(text)
 
     def test_unchanged_samples_reuse_tags_and_new_samples_queue_once(self):
-        with TemporaryDirectory() as tmp:
+        import fakeredis
+        with TemporaryDirectory() as tmp, fakeredis.FakeRedis(decode_responses=True) as client:
             path = Path(tmp) / 'image.png'; path.write_bytes(b'image')
             task = sample_task(dict(style_tag='artist', engine='qwen'))
-            client = MagicMock(); client.get.return_value = None
-            client.set.side_effect = [True, False]
-            image_tags.schedule(client, task, path)
-            image_tags.schedule(client, task, path)
-            client.rpush.assert_called_once()
-            client.get.return_value = json.dumps(dict(sha256=image_tags.fingerprint(path), tags=['a','b','c','d'], analysis_version=image_tags.ANALYSIS_VERSION, prompt_sha256=image_tags.hashlib.sha256(b'{prompt}').hexdigest()))
-            self.assertEqual(image_tags.schedule(client, task, path), ['a','b','c','d'])
-            client.rpush.assert_called_once()
+            for _ in range(2): image_tags.schedule(client, task, path)
+            self.assertEqual(client.llen(image_tags.QUEUE), 1)
+            client.set('styler:image-tags:' + task['job_id'], json.dumps(dict(
+                sha256=image_tags.fingerprint(path), tags=['ink'],
+                analysis_version=image_tags.ANALYSIS_VERSION,
+                prompt_sha256=image_tags.hashlib.sha256(b'{prompt}').hexdigest())))
+            self.assertEqual(image_tags.schedule(client, task, path), ['ink'])
+            self.assertEqual(client.llen(image_tags.QUEUE), 1)
 
     def test_analysis_persists_image_specific_tags_and_publishes(self):
         with TemporaryDirectory() as tmp:
@@ -94,8 +110,12 @@ class ImageTagTests(unittest.TestCase):
             path = folder / 'artist_qwen.png'; path.write_bytes(b'image')
             task = sample_task(dict(style_tag='artist', engine='qwen'))
             task['sha256'] = image_tags.fingerprint(path)
-            client = MagicMock(); client.get.return_value = None
-            with patch.dict(sys.modules, {'const':SimpleNamespace(LIBRARY_DIR=tmp)}), patch.object(image_tags, 'analyze', return_value=['oil painting','warm palette','brushwork','soft edges']):
+            client = MagicMock()
+            client.sismember.return_value = False
+            client.exists.return_value = False
+            client.eval.return_value = None
+            client.scard.return_value = 0; client.get.return_value = None
+            with patch.dict(sys.modules, {'const':SimpleNamespace(LIBRARY_DIR=tmp)}), patch.object(image_tags, '_analyze_with_retry', return_value=['oil painting','warm palette','brushwork','soft edges']):
                 image_tags.run_job(client, task)
             record = json.loads(path.with_suffix('.tags.json').read_text())
             self.assertEqual(record['engine'], 'qwen')
@@ -107,21 +127,18 @@ class ImageTagTests(unittest.TestCase):
             client.pipeline.return_value.__enter__.return_value.sadd.assert_any_call('styler:image-tag-names', *record['tags'])
 
     def test_manual_retag_bypasses_cached_tags_but_deduplicates_pending_jobs(self):
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'image.png'
-            path.write_bytes(b'image')
+        import fakeredis
+        with TemporaryDirectory() as tmp, fakeredis.FakeRedis(decode_responses=True) as client:
+            path = Path(tmp) / 'image.png'; path.write_bytes(b'image')
             task = sample_task(dict(style_tag='artist', engine='qwen'))
-            client = MagicMock()
-            client.get.return_value = json.dumps(dict(
-                sha256=image_tags.fingerprint(path), tags=['a', 'b', 'c', 'd'],
+            client.set('styler:image-tags:' + task['job_id'], json.dumps(dict(
+                sha256=image_tags.fingerprint(path), tags=['ink'],
                 analysis_version=image_tags.ANALYSIS_VERSION,
-                prompt_sha256=image_tags.hashlib.sha256(b'{prompt}').hexdigest()))
-            client.set.side_effect = [True, False]
-            image_tags.schedule(client, task, path, force=True)
-            image_tags.schedule(client, task, path, force=True)
-            client.rpush.assert_called_once()
-            self.assertEqual(json.loads(client.rpush.call_args.args[1])['job_id'], task['job_id'])
-            client.delete.assert_not_called()
+                prompt_sha256=image_tags.hashlib.sha256(b'{prompt}').hexdigest())))
+            for _ in range(2): image_tags.schedule(client, task, path, force=True)
+            self.assertEqual(client.llen(image_tags.QUEUE), 1)
+            group = json.loads(client.lindex(image_tags.QUEUE, 0))
+            self.assertEqual([item['job_id'] for item in group['items']], [task['job_id']])
 
     def test_replaced_image_is_requeued_without_old_tags(self):
         with TemporaryDirectory() as tmp:
@@ -130,11 +147,16 @@ class ImageTagTests(unittest.TestCase):
             task = sample_task(dict(style_tag='artist', engine='zit'))
             task['sha256'] = image_tags.fingerprint(path)
             client = MagicMock()
-            def analyze(_):
+            client.sismember.return_value = False
+            client.exists.return_value = False
+            client.eval.return_value = None
+            client.scard.return_value = 0
+            def analyze(client, path, *args):
                 path.write_bytes(b'replacement')
                 return ['a','b','c']
-            with patch.dict(sys.modules, {'const':SimpleNamespace(LIBRARY_DIR=tmp)}), patch.object(image_tags, 'analyze', side_effect=analyze), patch.object(image_tags, 'schedule') as schedule:
+            with patch.dict(sys.modules, {'const':SimpleNamespace(LIBRARY_DIR=tmp)}), patch.object(image_tags, '_analyze_with_retry', side_effect=analyze), patch.object(image_tags, 'schedule') as schedule:
                 image_tags.run_job(client, task)
                 schedule.assert_called_once()
-            client.publish.assert_not_called()
+            self.assertTrue(any(json.loads(call.args[1]).get('state') == 'tag_failed'
+                                for call in client.publish.call_args_list))
             client.pipeline.assert_not_called()

@@ -40,7 +40,8 @@ class MemoryRedis:
 class StockpileTests(unittest.TestCase):
     def setUp(self):
         self.matcher = patch('tag_matching.run_llm', side_effect=lambda prompt:
-                             json.dumps({'tags': json.loads(prompt.split('\n', 1)[1])['item_tags']}))
+                             json.dumps({'matches': {tag: None for tag in json.loads(prompt.split('\n', 1)[1])['source_tags']},
+                                         'new_tags': json.loads(prompt.split('\n', 1)[1])['source_tags']}))
         self.llm = self.matcher.start()
         self.addCleanup(self.matcher.stop)
 

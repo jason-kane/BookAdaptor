@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from styler import image_tags
 from styler.jobs import sample_task
+from styler.tag_consensus import prompt_version
 
 
 class ImageTagContractTests(unittest.TestCase):
@@ -47,7 +48,8 @@ class ImageTagContractTests(unittest.TestCase):
             }))
             stack.enter_context(patch.object(image_tags, "_current_style_description",
                                              return_value="historical style"))
-            stack.enter_context(patch.object(image_tags, "analyze", return_value=analysis))
+            stack.enter_context(patch.object(image_tags, "_analyze_with_retry", return_value=analysis))
+            stack.enter_context(patch("styler.topic_taxonomy.cached_tree", return_value={"topics": []}))
             publish = stack.enter_context(patch.object(image_tags, "publish_queue_event"))
             stack.enter_context(patch.object(consensus, "style_key", return_value="artist-key"))
             stack.enter_context(patch.object(consensus, "prompt_version", return_value="prompt-v1"))
@@ -79,7 +81,7 @@ class ImageTagContractTests(unittest.TestCase):
         client = MagicMock()
         client.eval.return_value = json.dumps({"style_tag": "artist"})
         self.assertEqual(image_tags.pop_tag_job(client, "jobs", "artist"), {"style_tag": "artist"})
-        self.assertEqual(client.eval.call_args.args[-1], "artist")
+        self.assertEqual(client.eval.call_args.args[3], "artist")
         client.eval.return_value = None
         self.assertIsNone(image_tags.pop_tag_job(client, "jobs"))
 
@@ -121,88 +123,56 @@ class ImageTagContractTests(unittest.TestCase):
                 self.assertEqual(image_tags.schedule(client, task, path), [])
                 client.sismember.return_value = False
                 client.get.return_value = json.dumps({
-                    "sha256": image_tags.fingerprint(path), "tags": ["oil painting"],
+                    "sha256": image_tags.fingerprint(path), "tags": ["oil painting"], "prompt_sha256": prompt_version(client, task["style_tag"]),
                     "analysis_version": image_tags.ANALYSIS_VERSION,
                 })
                 self.assertEqual(image_tags.schedule(client, task, path), ["oil painting"])
             client.set.assert_not_called()
 
     def test_schedule_enqueues_and_priority_promotes_without_duplicate_submission(self):
+        import fakeredis
         with TemporaryDirectory() as folder:
-            path = Path(folder) / "sample.png"
-            path.write_bytes(b"sample")
-            task = self.make_task(base_style_prompt="kid_friendly")
-            client = MagicMock()
-            client.sismember.return_value = False
-            client.get.return_value = None
-            client.set.return_value = True
-            with patch("styler.style_duplicates.style_merge_locked", return_value=False), \
-                    patch("styler.tag_consensus.prompt_version", return_value="prompt-v1"):
+            path = Path(folder) / 'sample.png'; path.write_bytes(b'sample')
+            task = self.make_task(base_style_prompt='kid_friendly')
+            with fakeredis.FakeRedis(decode_responses=True) as client:
                 image_tags.schedule(client, task, path)
-                queued = json.loads(client.rpush.call_args.args[1])
-                self.assertEqual(queued["base_style_prompt"], "kid_friendly")
-                self.assertEqual(queued["analysis_version"], image_tags.ANALYSIS_VERSION)
-                client.eval.return_value = 1
+                group = json.loads(client.lindex(image_tags.QUEUE, 0))
+                self.assertEqual(group['base_style_prompt'], 'kid_friendly')
+                self.assertEqual(group['items'][0]['analysis_version'], image_tags.ANALYSIS_VERSION)
                 image_tags.schedule(client, task, path, force=True, priority=True)
-            self.assertEqual(client.publish.call_count, 2)
-            self.assertTrue(json.loads(client.publish.call_args_list[-1].args[1])["priority"])
+                self.assertEqual(client.llen(image_tags.QUEUE), 0)
+                self.assertEqual(client.llen(image_tags.PRIORITY_QUEUE), 1)
+                self.assertTrue(json.loads(client.lindex(image_tags.PRIORITY_QUEUE, 0))['priority'])
 
-    def test_schedule_preserves_deduplication_and_cleans_failed_pending_markers(self):
+    def test_schedule_failure_publishes_no_acknowledgment_and_can_retry(self):
+        import fakeredis
         with TemporaryDirectory() as folder:
-            path = Path(folder) / "sample.png"
-            path.write_bytes(b"sample")
+            path = Path(folder) / 'sample.png'; path.write_bytes(b'sample')
             task = self.make_task()
-            with patch("styler.style_duplicates.style_merge_locked", return_value=False), \
-                    patch("styler.tag_consensus.prompt_version", return_value="prompt-v1"):
-                client = MagicMock()
-                client.sismember.return_value = False
-                client.get.return_value = None
-                client.set.return_value = False
-                image_tags.schedule(client, task, path)
-                client.rpush.assert_not_called()
-
-                client.set.return_value = True
-                client.rpush.side_effect = OSError("Redis unavailable")
-                with self.assertRaisesRegex(OSError, "Redis unavailable"):
-                    image_tags.schedule(client, task, path)
-                client.delete.assert_called_once()
-
-                client.rpush.side_effect = None
-                client.eval.return_value = 0
-                client.exists.return_value = True
-                with self.assertLogs(image_tags.log, level="WARNING"):
-                    image_tags.schedule(client, task, path, priority=True)
-                self.assertEqual(client.publish.call_count, 0)
-
-    def test_schedule_requeues_old_versions_and_does_not_warn_when_idle(self):
-        with TemporaryDirectory() as folder:
-            path = Path(folder) / "sample.png"
-            path.write_bytes(b"sample")
-            task = self.make_task()
-            task.pop("base_style_prompt")
             client = MagicMock()
             client.sismember.return_value = False
-            client.get.return_value = json.dumps({
-                "sha256": image_tags.fingerprint(path), "tags": ["ink"],
-                "analysis_version": "older-version",
-            })
-            client.set.return_value = True
-            with patch("styler.style_duplicates.style_merge_locked", return_value=False), \
-                    patch("styler.tag_consensus.prompt_version", return_value="prompt-v2"):
-                image_tags.schedule(client, task, path)
-            queued = json.loads(client.rpush.call_args.args[1])
-            self.assertNotIn("base_style_prompt", queued)
-            self.assertEqual(queued["analysis_version"], image_tags.ANALYSIS_VERSION)
-
-            client.reset_mock()
-            client.sismember.return_value = False
             client.get.return_value = None
-            client.eval.return_value = 0
             client.exists.return_value = False
-            with patch("styler.style_duplicates.style_merge_locked", return_value=False), \
-                    patch("styler.tag_consensus.prompt_version", return_value="prompt-v2"):
-                image_tags.schedule(client, task, path, priority=True)
+            client.eval.side_effect = OSError('Redis unavailable')
+            with self.assertRaisesRegex(OSError, 'Redis unavailable'):
+                image_tags.schedule(client, task, path)
             client.publish.assert_not_called()
+            with fakeredis.FakeRedis(decode_responses=True) as recovered:
+                for _ in range(3): image_tags.schedule(recovered, task, path)
+                self.assertEqual(recovered.llen(image_tags.QUEUE), 1)
+
+    def test_schedule_requeues_old_versions_and_deduplicates_the_revision(self):
+        import fakeredis
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'sample.png'; path.write_bytes(b'sample')
+            task = self.make_task()
+            with fakeredis.FakeRedis(decode_responses=True) as client:
+                client.set('styler:image-tags:' + task['job_id'], json.dumps({
+                    'sha256': image_tags.fingerprint(path), 'tags': ['ink'], 'analysis_version': 'old'}))
+                for _ in range(2): image_tags.schedule(client, task, path)
+                self.assertEqual(client.llen(image_tags.QUEUE), 1)
+                group = json.loads(client.lindex(image_tags.QUEUE, 0))
+                self.assertEqual(group['items'][0]['analysis_version'], image_tags.ANALYSIS_VERSION)
 
     def test_retag_requests_validate_engine_and_prioritize_existing_files(self):
         with TemporaryDirectory() as folder:
@@ -255,7 +225,13 @@ class ImageTagContractTests(unittest.TestCase):
                 (kid_friendly / f"artist_{engine}.png").write_bytes(engine.encode())
             client = MagicMock()
             client.sismember.return_value = False
-            client.set.side_effect = [True] * 6 + [False] * 6
+            markers = set()
+            def set_once(key, *args, **kwargs):
+                if 'auto-retag:' not in key: return True
+                first = key not in markers
+                markers.add(key)
+                return first
+            client.set.side_effect = set_once
             with patch("styler.style_duplicates.style_merge_locked", return_value=False), \
                     patch("styler.sample_metadata.image_tags", return_value=[]), \
                     patch.object(image_tags, "schedule") as schedule:
@@ -320,7 +296,7 @@ class ImageTagContractTests(unittest.TestCase):
             client.get.return_value = json.dumps({
                 "sha256": digest, "analysis_version": image_tags.ANALYSIS_VERSION, "tags": [],
             })
-            self.assertFalse(image_tags._analysis_record_current(client, task, path))
+            self.assertTrue(image_tags._analysis_record_current(client, task, path))
 
     def test_requests_for_missing_tags_skip_merge_and_abyss_styles(self):
         client = MagicMock()
@@ -559,9 +535,12 @@ class ImageTagContractTests(unittest.TestCase):
             running = json.dumps({"job_id": task["job_id"], "state": "running"})
             previous = json.dumps({"tags": ["old-tag"]})
             with self.run_job_mocks(folder, ["new-tag"]) as (client, _, publish):
-                client.get.side_effect = [running, previous]
+                client.get.side_effect = lambda key: {
+                    'styler:worker-running': running,
+                    'styler:image-tags:' + task['job_id']: previous}.get(key)
                 image_tags.run_job(client, task)
-            client.set.assert_called_once()
+            self.assertEqual([json.loads(call.args[1])['state'] for call in client.set.call_args_list],
+                             ['preparing', 'running'])
             pipeline = client.pipeline.return_value.__enter__.return_value
             pipeline.srem.assert_called_once_with("styler:image-tag:old-tag", task["job_id"])
             self.assertEqual(publish.call_args.args[2]["state"], "prompt_tagged")
@@ -622,13 +601,14 @@ class ImageTagContractTests(unittest.TestCase):
             path.write_bytes(b"sample")
             task = self.make_task()
             task["description_waited"] = True
+            task["description_attempts"] = 2
             task["sha256"] = image_tags.fingerprint(path)
             with self.run_job_mocks(folder, ["unused"]) as (client, _, publish), \
                     patch.object(image_tags, "_current_style_description", return_value=""):
                 image_tags.run_job(client, task)
             event = publish.call_args.args[2]
             self.assertEqual(event["state"], "tag_failed")
-            self.assertIn("description generation failed", event["message"])
+            self.assertIn("two generation attempts", event["message"])
 
     def test_run_job_requeues_when_the_image_or_prompt_changes_mid_analysis(self):
         with TemporaryDirectory() as folder:
@@ -711,7 +691,7 @@ class ImageTagContractTests(unittest.TestCase):
             self.assertEqual(list(inputs.iterdir()), [])
             self.assertEqual(list(outputs.iterdir()), [])
 
-    def test_analyze_retries_empty_results_and_updates_the_description_prompt(self):
+    def test_analyze_accepts_empty_results_without_an_extra_inference(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / "source.png"
@@ -744,15 +724,15 @@ class ImageTagContractTests(unittest.TestCase):
             with patch.dict(sys.modules, {"comfy": comfy, "const": const}):
                 result = image_tags.analyze(source, parser=parser,
                                             on_status=lambda *event: statuses.append(event))
-            self.assertEqual(result, ["oil painting"])
-            self.assertIn("Reinspect the image carefully", runs[1]["prompt"])
-            self.assertEqual(runs[1]["temperature"], 0.2)
-            self.assertEqual(comfy.free_vram.call_count, 4)
-            self.assertEqual(len(statuses), 8)
+            self.assertEqual(result, [])
+            self.assertEqual(len(runs), 1)
+            parser.assert_called_once_with('result')
+            self.assertEqual(comfy.free_vram.call_count, 2)
+            self.assertEqual(len(statuses), 4)
             self.assertEqual(list(inputs.iterdir()), [])
             self.assertEqual(list(outputs.iterdir()), [])
 
-    def test_analyze_rejects_missing_outputs_after_one_retry(self):
+    def test_analyze_rejects_missing_outputs_without_retry(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / "source.png"
@@ -772,11 +752,11 @@ class ImageTagContractTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "one text result"),
             ):
                 image_tags.analyze(source)
-            self.assertEqual(comfy.load_workflow_template.call_count, 2)
-            self.assertEqual(comfy.free_vram.call_count, 4)
+            self.assertEqual(comfy.load_workflow_template.call_count, 1)
+            self.assertEqual(comfy.free_vram.call_count, 2)
             self.assertEqual(list(inputs.iterdir()), [])
 
-    def test_analyze_retries_a_parser_error_and_returns_the_second_result(self):
+    def test_analyze_propagates_parser_error_without_retry(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / "source.png"
@@ -797,12 +777,12 @@ class ImageTagContractTests(unittest.TestCase):
             }})
             parser = MagicMock(side_effect=[ValueError("bad format"), {"tags": ["ink"]}])
             with patch.dict(sys.modules, {"comfy": comfy, "const": const}):
-                result = image_tags.analyze(source, parser=parser)
-            self.assertEqual(result, {"tags": ["ink"]})
-            self.assertEqual(parser.call_count, 2)
+                with self.assertRaisesRegex(ValueError, 'bad format'):
+                    image_tags.analyze(source, parser=parser)
+            self.assertEqual(parser.call_count, 1)
             self.assertEqual(list(outputs.iterdir()), [])
 
-    def test_analyze_propagates_parser_failure_after_its_single_retry(self):
+    def test_analyze_propagates_parser_failure_once(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / "source.png"
@@ -827,7 +807,7 @@ class ImageTagContractTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "still invalid"),
             ):
                 image_tags.analyze(source, parser=parser)
-            self.assertEqual(parser.call_count, 2)
+            self.assertEqual(parser.call_count, 1)
             self.assertEqual(list(outputs.iterdir()), [])
 
 

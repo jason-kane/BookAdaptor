@@ -40,9 +40,13 @@ class BackfillTests(unittest.TestCase):
         client.set(STATE, json.dumps(state))
         queued = {}
         def schedule(_client, task, path):
-            queued[task['job_id']] = json.dumps(task)
-        client.eval = lambda script, n, queue, job: queued.pop(job, None)
-        with TemporaryDirectory() as tmp, patch('styler.image_tags.schedule', side_effect=schedule):
+            queued.setdefault(task['style_tag'], []).append(dict(task))
+        def pop_group(_client, _queue, style):
+            items = queued.pop(style, [])
+            return dict(style_tag=style, action='styler_tag_group', items=items) if items else None
+        client.eval = lambda *args: None
+        with TemporaryDirectory() as tmp, patch('styler.image_tags.schedule', side_effect=schedule), \
+                patch('styler.image_tags.pop_tag_job', side_effect=pop_group):
             folder = Path(tmp) / 'style_exploration'
             folder.mkdir()
             for tag in ('first', 'shared'):
@@ -54,14 +58,12 @@ class BackfillTests(unittest.TestCase):
             for _ in range(30):
                 job = next_tag_sample(client, 'queue', tmp, budget=1)
                 if job:
-                    jobs.append((job['style_tag'], job['engine']))
+                    jobs.append(job)
                 if json.loads(client.get(STATE))['phase'] == 'images':
                     break
-            self.assertEqual(len(jobs), 5)
-            tags = [tag for tag, engine in jobs]
-            self.assertEqual(len([i for i in range(1, len(tags)) if tags[i] != tags[i-1]]), 1)
-            self.assertEqual([engine for tag, engine in jobs if tag == 'shared'], ['zit', 'krea2', 'qwen'])
-            self.assertEqual([engine for tag, engine in jobs if tag == 'first'], ['zit', 'qwen'])
+            self.assertEqual(len(jobs), 2)
+            engines = {job['style_tag']: [item['engine'] for item in job['items']] for job in jobs}
+            self.assertEqual(engines, {'first': ['zit', 'qwen'], 'shared': ['zit', 'krea2', 'qwen']})
             self.assertEqual(json.loads(client.get(STATE))['category'], 1)
 
     def test_current_category_first_then_other_categories_without_duplicates(self):
@@ -79,12 +81,12 @@ class BackfillTests(unittest.TestCase):
                     if state.get('phase')=='tags':
                         state.update(phase='images',category=state['category']+1)
                         client.set(STATE,json.dumps(state))
-            self.assertEqual(len(jobs),8)
-            self.assertEqual(len({job['job_id'] for job in jobs}),8)
+            self.assertEqual(len(jobs),17)
+            self.assertEqual(len({job['job_id'] for job in jobs}),17)
             categories=[job['background_category'] for job in jobs]
             self.assertEqual(categories,sorted(categories,key=lambda c:c!='current'))
-            self.assertNotIn(('first','zit'),[(job['style_tag'],job['engine']) for job in jobs])
-            self.assertEqual([job['engine'] for job in jobs[:5]],['zit','krea2','krea2','qwen','qwen'])
+            self.assertNotIn(('first','zit','classic'),[(job['style_tag'],job['engine'],job['base_style_prompt']) for job in jobs])
+            self.assertEqual({job['engine'] for job in jobs}, {'zit', 'krea2', 'qwen'})
 
     def test_interactive_jobs_pause_background_without_advancing(self):
         client=RedisMemory();start(client,'current');before=client.get(STATE);client.busy=True

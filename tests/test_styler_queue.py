@@ -17,7 +17,8 @@ def queue_functions():
     tree = ast.parse(SERVER.read_text())
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
              and node.name in ('styler_queue_entry', 'styler_queue_snapshot')]
-    scope = dict(json=json, VIDEO_QUEUE='video', IDLE_QUEUE='styler_idle_jobs', recent_completions=queue_history.recent_completions, recent_failures=queue_history.recent_failures, get_mode=lambda _: 'walk')
+    scope = dict(json=json, GPU_SWITCH_REQUEST_KEY='gpu-switch',
+                 _pending_gpu_switch_id=lambda *args, **kwargs: None, VIDEO_QUEUE='video', IDLE_QUEUE='styler_idle_jobs', recent_completions=queue_history.recent_completions, recent_failures=queue_history.recent_failures, get_mode=lambda _: 'walk')
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SERVER), 'exec'), scope)
     return scope
 
@@ -104,8 +105,9 @@ def test_only_actual_worker_success_is_retained_and_marked():
     client.reset_mock()
     client.get.return_value = json.dumps(job('other'))
     queue_history.publish_queue_event(client, 'events', event)
-    client.eval.assert_not_called()
-    assert 'queue_completed' not in json.loads(client.publish.call_args.args[1])
+    client.eval.assert_called_once()
+    assert json.loads(client.publish.call_args.args[1])['queue_completed'] is True
+    assert 'style_tag' not in json.loads(client.publish.call_args.args[1])
 
 
 def test_history_failure_does_not_lose_completion_event():
@@ -122,10 +124,11 @@ def test_cached_sample_response_is_loaded_with_the_same_image_payload(tmp_path):
     path.parent.mkdir()
     path.write_bytes(b'image')
     client = Mock()
+    client.exists.return_value = False
     with patch('styler.image_tags.schedule'), patch('styler.sample_metadata.image_tags', return_value=['ink']), patch('styler.tag_consensus.saved_tags', return_value=['drawing']):
         result = request_sample(client, sample_task(dict(style_tag='artist', engine='qwen')), 'video', str(tmp_path))
     assert result['state'] == 'loaded'
-    assert result['filename'] == '/styles/show_sample/artist_qwen_sampler.png'
+    assert result['filename'] == '/styles/show_sample/artist_qwen_sampler.png?base_style_prompt=classic'
     assert result['image_tags'] == ['ink']
     assert result['prompt_tags'] == ['drawing']
     client.publish.assert_not_called()
@@ -173,7 +176,8 @@ def test_running_progress_triggers_plan_for_an_unrequested_job(monkeypatch):
     ws.receive.side_effect = [None, StopIteration]
     snapshot = Mock(side_effect=[dict(running=dict(job_id='other-page-job', percent=10)),
                                dict(running=dict(job_id='other-page-job', percent=62))])
-    scope = dict(json=json, redis_connection=lambda: client, VIDEO_EVENTS='video_events', VIDEO_QUEUE='video',
+    scope = dict(json=json, CHAPTER_IMAGE_EVENTS='images', FRAME_EVENTS='frames', log=Mock(),
+                 redis_connection=lambda: client, VIDEO_EVENTS='video_events', VIDEO_QUEUE='video',
                  time=SimpleNamespace(monotonic=lambda: next(ticks)), styler_queue_snapshot=snapshot)
     ticks = iter(itertools.count())
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace())
@@ -237,12 +241,15 @@ def test_priority_dispatch_uses_original_job_handlers(monkeypatch):
     node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'run_priority_task')
     sample, tag, scan, stock, rpc, video, tracked = [Mock() for _ in range(7)]
     monkeypatch.setitem(sys.modules, 'styler.jobs', SimpleNamespace(run_sample_job=sample))
-    monkeypatch.setitem(sys.modules, 'styler.image_tags', SimpleNamespace(run_job=tag))
+    monkeypatch.setitem(sys.modules, 'styler.image_tags', SimpleNamespace(
+        run_job=tag, ANALYSIS_VERSION='test', peek_tag_batch=lambda *args: [], run_tag_group=Mock()))
     monkeypatch.setitem(sys.modules, 'styler.style_scan', SimpleNamespace(run_job=scan))
     monkeypatch.setitem(sys.modules, 'stockpile', SimpleNamespace(run_job=stock))
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR='/library'))
-    scope = dict(run_tracked_task=tracked, run_worker_rpc=rpc, run_video_job=video)
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(SERVER), 'exec'), scope)
+    scope = dict(run_tracked_task=tracked, run_worker_rpc=rpc, run_video_job=video,
+                 TAG_QUEUE='tags', PRIORITY_QUEUE='priority')
+    batch_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'run_queued_tag_task')
+    exec(compile(ast.Module(body=[batch_node, node], type_ignores=[]), str(SERVER), 'exec'), scope)
     client = Mock()
     for action, callback in [('styler_sample', sample), ('styler_tag_sample', tag),
                              ('styler_scan_image_tags', scan), ('stockpile_image_metadata', stock),
