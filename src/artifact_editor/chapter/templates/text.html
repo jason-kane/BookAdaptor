@@ -609,13 +609,27 @@
     .phrase-container:hover {
         border: 1px solid #613737;
     }
-    .chapter-phrase-speaker {
-        display: flex;
+    .chapter-phrase-content {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
         align-items: center;
         gap: 0.5rem;
         padding: 0.25rem 0.5rem;
+    }
+    .chapter-phrase-speaker { display: contents; }
+    .chapter-phrase-content .chapter-phrase-speaker-thumbnail { grid-area: 1 / 1; }
+    .chapter-phrase-content .chapter-phrase-words { grid-area: 1 / 2; padding: 0; }
+    .chapter-phrase-speaker-controls {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
         min-width: 0;
     }
+    .phrase-container[data-timeline-type="phrase"]:not(.selected) :is(
+        .chapter-phrase-legend, .chapter-phrase-speaker-controls,
+        [id^="chapter-audio-controls-"], .chapter-extend-controls
+    ) { display: none; }
     .chapter-phrase-speaker-thumbnail {
         --size: 4rem;
         flex: 0 0 auto;
@@ -624,7 +638,7 @@
         object-fit: contain;
         background: rgba(0, 0, 0, 0.5);
     }
-    .chapter-phrase-speaker > wa-select {
+    .chapter-phrase-speaker-controls > wa-select {
         flex: 1 1 0;
         min-width: 0;
     }
@@ -650,7 +664,6 @@
         min-height: 2.25rem;
         padding-inline-end: 2.5rem;
     }
-    #chapter-phrase-list > [data-timeline-type="silence"] > .chapter-timeline-delete,
     #chapter-phrase-list > .selected > .chapter-timeline-delete,
     #chapter-phrase-list > details[open] > .chapter-timeline-delete {
         display: inline-block;
@@ -706,6 +719,13 @@
         gap: 0.25rem;
         pointer-events: none;
     }
+    .chapter-phrase-words { line-height: 1.8; padding: .5rem; }
+    .chapter-phrase-word { cursor: pointer; border-radius: .15rem; padding-block: .12rem; }
+    .chapter-phrase-word:hover, .chapter-phrase-word:focus-visible { background: #365b76; outline: 1px solid #8acbff; }
+    .chapter-phrase-word.is-word-cut { background: #365b76; border-inline-end: 3px solid #8acbff; }
+    .chapter-phrase-word-hint { font-size: .85rem; color: #c5c5c5; margin: .25rem 0; }
+    .chapter-phrase-boundary { padding: .5rem; border: 1px solid #666; border-radius: .3rem; }
+    .chapter-phrase-boundary summary { cursor: pointer; margin-block-end: .5rem; }
     .chapter-timeline-scene { padding: 0.75rem; }
     .chapter-timeline-scene > [draggable="true"] { cursor: grab; padding-inline-end: 2rem; }
     .chapter-timeline-image:hover {
@@ -719,16 +739,10 @@
         --timeline-entry-background: #242424;
         background-color: #242424;
     }
-    #chapter-phrase-list .phrase-editor::part(base),
-    #chapter-phrase-list .phrase-editor::part(textarea-wrapper),
-    #chapter-phrase-list .phrase-editor::part(textarea),
     #chapter-phrase-list wa-select[name="speaker"]::part(combobox),
     #chapter-phrase-list wa-select[name="speaker"]::part(display-input) {
         background-color: var(--timeline-entry-background);
     }
-    #chapter-phrase-list > [data-image-background="true"] .phrase-editor::part(base),
-    #chapter-phrase-list > [data-image-background="true"] .phrase-editor::part(textarea-wrapper),
-    #chapter-phrase-list > [data-image-background="true"] .phrase-editor::part(textarea),
     #chapter-phrase-list > [data-image-background="true"] wa-select[name="speaker"]::part(combobox),
     #chapter-phrase-list > [data-image-background="true"] wa-select[name="speaker"]::part(display-input) {
         background-color: rgba(0, 0, 0, 0.68);
@@ -1044,20 +1058,6 @@
         queueMicrotask(update);
     }
 
-    function fixPreviousEditor(previous_simple_text) {
-        const previous_editor = document.getElementById(`phrase_${window.previous_phrase_index}_ta`);
-        if (previous_editor) {
-            previous_editor.value = previous_simple_text;
-            //phraseEditor.setContents(previous_delta);
-        }
-    }
-
-    function clearToolbars(phraseStack_id='phrase-stack', activeToolbar=null) {
-        const phraseStack = document.getElementById(phraseStack_id);
-        phraseStack?.querySelectorAll('.phrase-container .ql-toolbar').forEach(toolbar => {
-            if (toolbar !== activeToolbar) toolbar.remove();
-        });
-    }    
 </script>
 
 <script type="module">
@@ -1132,12 +1132,47 @@
 
     window.saveChapterSectionsNow = async () => {
         clearTimeout(sectionSaveTimer);
-        const response = await fetch('sections', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-                body: new URLSearchParams({sections: JSON.stringify(window.getChapterSectionsPayload())})
-        });
-        if (!response.ok) throw new Error(`Section save failed: ${response.status}`);
+        try {
+            return await sectionSaver.save();
+        } catch (error) {
+            const status = document.getElementById('chapter-timeline-status');
+            if (status) status.textContent = `Could not save Text sections: ${error.message}`;
+            throw error;
+        }
+    };
+
+    window.showPhraseSource = (ranges, expectedText) => {
+        const range = ranges[0];
+        const section = range && chapterSections[range.section];
+        if (!section) throw new Error('Import or typeset the chapter to map this phrase to Text.');
+        const source = ranges.map(span => Array.from(storedDinkuses(chapterSections[span.section]?.editor.getContents().ops || []).map(op => op.insert).join('')).slice(span.start, span.end).join('')).join('');
+        if (source.replace(/\s/g, '') !== expectedText.replace(/\s/g, '')) {
+            throw new Error('Text has changed. Import the current sections before locating this phrase.');
+        }
+        const characters = Array.from(storedDinkuses(section.editor.getContents().ops).map(op => op.insert).join(''));
+        const start = characters.slice(0, range.start).join('').length;
+        const end = characters.slice(0, range.end).join('').length;
+        section.editor.setSelection(start, end - start, 'silent');
+        section.editor.focus({preventScroll: true});
+        const [leaf] = section.editor.getLeaf(start);
+        const target = leaf.domNode.nodeType === Node.TEXT_NODE ? leaf.domNode.parentElement : leaf.domNode;
+        const viewport = document.getElementById('chapter-text-scroll');
+        viewport.scrollTo({top: viewport.scrollTop + target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientHeight / 3, behavior: 'smooth'});
+    };
+
+    window.setChapterDinkusStyle = async (sectionIndex, position, style) => {
+        const section = chapterSections[Number(sectionIndex)];
+        if (!section) throw new Error('Wait for Text sections to finish loading.');
+        const ops = section.editor.getContents().ops;
+        const source = storedDinkuses(ops).map(op => op.insert).join('');
+        const index = Array.from(source).slice(0, Number(position)).join('').length;
+        const [leaf] = section.editor.getLeaf(index);
+        if (leaf?.statics?.blotName !== 'dinkus') throw new Error('Text changed. Import the current sections first.');
+        const Delta = Quill.import('delta');
+        section.editor.history.cutoff();
+        section.editor.updateContents(new Delta().retain(index).delete(1).insert({dinkus: style}), 'user');
+        section.editor.history.cutoff();
+        await window.saveChapterSectionsNow();
     };
 
     function updateChapterSectionControls() {

@@ -7,37 +7,40 @@
 {% set scene = entry.scene %}
 {% set lighting_choices = entry.lighting_choices %}
 {% include "chapter_timeline_scene.html" %}
+{% elif entry.type == "sound" %}
+{% set sound = entry.sound %}
+{% set sound_choices = entry.sound_choices %}
+{% set timing = entry.timing %}
+{% include "chapter_timeline_sound.html" %}
+{% elif entry.type == "dinkus" %}
+{% set dinkus = entry.dinkus %}
+{% set dinkus_styles = entry.dinkus_styles %}
+{% include "chapter_timeline_dinkus.html" %}
 {% elif entry.type == "silence" %}
 {% set silence = entry.silence %}
 {% include "chapter_timeline_silence.html" %}
 {% else %}
 {% set phrase = entry.phrase %}
 <fieldset id="phrase_{{ phrase.index }}" class="phrase-container" data-timeline-type="phrase" data-timeline-index="{{ phrase.index }}"
-     data-editor-url="{{ url_for('library.book.chapter.phrase_editor', phrase_index=phrase.index) }}">
-    <legend class="chapter-phrase-legend">Phrase {{ phrase.index }}</legend>
-    {% with item_type='phrase', item_index=phrase.index %}{% include "chapter_timeline_delete.html" %}{% endwith %}
-    <div id="phrase-typesetting-{{ phrase.index }}" hidden>
-        <wa-select name="typesetting_method" label="Typesetting method" size="small" value="{{ phrase.phrase_xml.get('typesetting_method', '') }}"
-            hx-post="{{ url_for('library.book.chapter.update_phrase_typesetting', phrase_index=phrase.index, **chapter.kwargs) }}"
-            hx-trigger="change" hx-swap="none" hx-include="this">
-            <wa-option value="">Use section default</wa-option>
-            <wa-option value="verse">Verse</wa-option>
-            <wa-option value="plain">Plain</wa-option>
-        </wa-select>
-    </div>
+     {% set owner = phrase.phrase_xml.find_previous('image') %}{% if owner %}data-sequence-root="{{ owner.get('sequence_parent', owner['index']) }}" data-image-segment="{{ owner['index'] }}"{% if owner.get('sequence_parent') is not none %} data-sequence-extension{% endif %}{% endif %}
+     data-editor-url="{{ url_for('library.book.chapter.phrase_editor', phrase_index=phrase.index) }}"
+     data-source-spans="{{ phrase.phrase_xml.get('source_spans', '[]') }}">
+    <legend class="chapter-phrase-legend"><button type="button" draggable="true"
+        class="chapter-phrase-drag-handle" data-phrase-drag-handle
+        aria-label="Drag phrase {{ phrase.index }} into an image or extension"
+        title="Drag onto an adjacent image or extension to adjust its phrase range. Spoken order stays unchanged.">⠿</button> Phrase {{ phrase.index }}</legend>
     {% set timing = entry.timing %}
     {% include "chapter_phrase_timing.html" %}
-    <wa-textarea
-        id="phrase_{{ phrase.index }}_ta"
-        class="phrase-editor" rows="1" resize="auto"
-        hx-get="{{ url_for('library.book.chapter.phrase_editor', phrase_index=phrase.index) }}"
-        hx-vals='js:{"previous_phrase_index": window.previous_phrase_index }'
-        hx-trigger="click"
-        hx-swap="none"
-        value="{{ phrase.simple_text().strip() }}"
-    ></wa-textarea>
-    {% with phrase_xml=phrase.phrase_xml %}{% include "chapter_phrase_speaker.html" %}{% endwith %}
-    <div id="chapter-audio-controls-{{ phrase.index }}" class="wa-stack wa-gap-xs"></div>
+    <div class="chapter-phrase-content">
+        {% with phrase_xml=phrase.phrase_xml %}{% include "chapter_phrase_speaker.html" %}{% endwith %}
+    <div id="phrase_{{ phrase.index }}_ta" class="chapter-phrase-words" aria-label="Phrase {{ phrase.index }} words">
+        {% for word in phrase.phrase_xml.get_text().split() %}<span class="chapter-phrase-word" role="button" tabindex="0" data-word-cut="{{ loop.index }}" data-word-count="{{ loop.length }}" aria-label="Select boundary after {{ word }}">{{ word }}</span> {% endfor %}
+    </div>
+    </div>
+    <div id="chapter-audio-controls-{{ phrase.index }}" class="wa-stack wa-gap-xs">
+        <div id="chapter-pronunciation-tools-{{ phrase.index }}"></div>
+    </div>
+    {% include 'chapter_extend_image.html' %}
 </fieldset>
 {% endif %}
 {% endfor %}

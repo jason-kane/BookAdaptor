@@ -2448,14 +2448,12 @@ class Chapter:
                         image_xml.attrs.get(f"{character_name}_description", ""),
                     ) or ""
                 )
-                record = character_records.get(character_tag) if character_tag else None
-                if not description and record:
-                    if record.get("is_global"):
-                        description = character_data.character_description_at(
-                            record, self.number, phrase_index
-                        )
-                    else:
-                        description = as_str(record.get("description") or "")
+
+                if character_tag and not description:
+                    record = character_records.get(character_tag)
+                    if record:
+                        description = as_str(record.description or "")
+
                 ch[character_name] = {
                     "pose": as_str(image_xml.attrs.get(f"{character_name}_pose") or ""),
                     "action": as_str(
@@ -2491,7 +2489,7 @@ class Chapter:
         out.update({
             # Carry source truth through the ComfyUI prompt-rewriting stage too.
             "source_passage": tools.get_text_to_next(image_xml, image_xml.find_next("image")),
-            "visual_constraints": tools.get_image_narration_context(image_xml),
+            "visual_constraints": tools.get_image_narration_context(image_xml) + shot_plot_context(self, image_xml),
             "interpretation_priority": (
                 "The source_passage and visual_constraints override conflicting description, "
                 "character actions, poses, and other generated metadata. The description is "

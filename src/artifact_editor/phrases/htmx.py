@@ -329,7 +329,7 @@ def chapter_timing_updates(chapter):
                         animation_disabled=(entry['type'] == 'image' and entry['image'].get('do_not_animate') == '1'),
                         missing_image=entry.get("missing_image", False), timing_oob=True)
         for entry in chapter.timeline()
-        if entry["type"] in ("phrase", "image", "silence")
+        if entry["type"] in ("phrase", "image", "silence", "sound")
     )
 
 
@@ -343,33 +343,28 @@ def chapter_audio_controls(chapter, phrase_xml, oob=False):
         **chapter.kwargs,
     )
     oob_attribute = ' hx-swap-oob="true"' if oob else ""
-    soundslike_url = url_for(
-        "library.book.chapter.phrases.pronunciation.soundslike",
-        **chapter.kwargs,
-    )
+    from hashlib import sha256
+    from artifact_editor.chapter.phrase_boundaries import compatible_neighbors
+    previous, following = phrase_xml.find_previous('phrase'), phrase_xml.find_next('phrase')
+    word_tools = render_template('chapter_phrase_word_controls.html', chapter=chapter, phrase_xml=phrase_xml,
+        snapshot=sha256(phrase_xml.get_text().encode()).hexdigest(),
+        next_snapshot=sha256(following.get_text().encode()).hexdigest() if following is not None else '',
+        next_phrase=following, merge_allowed=compatible_neighbors(previous, phrase_xml),
+        boundary_allowed=compatible_neighbors(phrase_xml, following),
+        word_count=len(phrase_xml.get_text().split()),
+        boundary_words=(phrase_xml.get_text().split() + following.get_text().split()) if following is not None else [])
     return f"""<div id="chapter-audio-controls-{phrase_xml['index']}" class="wa-stack wa-gap-xs"{oob_attribute}>
-        <div style="display:flex; align-items:flex-end; gap:var(--wa-space-s)">
-            <div style="flex:1; min-width:0">{pronunciation_textarea(chapter, phrase_xml, target=target)}</div>
-            <wa-button pill size="small" type="button"
-                aria-label="Generate pronunciation from phrase text"
-                title="Generate pronunciation from phrase text"
-                data-regenerate-phrase="{phrase_xml['index']}"
-                hx-post="{url_for('library.book.chapter.phrases.pronunciation.repronounce_phrase', phrase_index=phrase_xml['index'], **chapter.kwargs)}"
-                hx-target="{target}" hx-swap="outerHTML" hx-disabled-elt="this"
-                hx-on::before-request="this.loading=true"
-                hx-on::after-request="this.loading=false">
-                <wa-icon name="wand-magic-sparkles" aria-hidden="true"></wa-icon>
-            </wa-button>
-        </div>
-        {soundslike(phrase_xml, soundslike_url, key=phrase_xml['index'])}
+        {word_tools}
+        {chapter_pronunciation_tools(chapter, phrase_xml, target=target)}
         {audio_player(chapter, phrase_xml)}
         <div class="wa-cluster">
             {generate_audio_button(chapter, phrase_xml, target=target)}
             <form class="chapter-timeline-insert wa-cluster wa-gap-s">
-                <wa-select name="item_type" aria-label="Type" size="small" value="phrase">
+                <wa-select name="item_type" aria-label="Type" size="small" value="silence">
                     <wa-option value="silence">Silence</wa-option>
-                    <wa-option value="phrase">Phrase</wa-option>
                     <wa-option value="image">Image</wa-option>
+                    <wa-option value="scene">Scene</wa-option>
+                    <wa-option value="sound">Sound Effect</wa-option>
                 </wa-select>
                 <wa-select name="location" aria-label="Location" size="small" value="below">
                     <wa-option value="above">Above</wa-option>
@@ -385,28 +380,67 @@ def chapter_audio_controls(chapter, phrase_xml, oob=False):
                     hx-on::after-request="if (event.detail.successful && this.closest('form')?.querySelector('[name=item_type]')?.value === 'phrase') window.previous_phrase_index = -1"
                 >Add</wa-button>
             </form>
-            {chapter_merge_with_previous_button(chapter, phrase_xml)}
         </div>
     </div>{timing_updates}"""
 
 
-def chapter_merge_with_previous_button(chapter, phrase_xml):
-    """Offer to merge this active chapter phrase with its predecessor."""
-    if int(phrase_xml.get("index", "0")) <= 0:
-        return ""
+def speaker_uses_kokoro(chapter, phrase_xml):
+    """Pronunciation editing controls are currently implemented for Kokoro."""
+    speaker = phrase_xml.get("speaker") or "Narrator"
+    for catalog in (characters.get_all_characters(chapter, is_global=True),
+                    characters.get_all_characters(chapter)):
+        record = catalog.get(speaker)
+        if record is not None:
+            return (record.get("tts_engine") or "kokoro") == "kokoro"
+    # Preserve the existing behavior for legacy/unresolved speakers, which use
+    # Kokoro as the default engine when their character record is created.
+    return True
 
-    merge_url = url_for(
-        "library.book.chapter.phrases.merge_with_previous",
+
+def chapter_pronunciation_tools(chapter, phrase_xml, target=None, oob=False):
+    phrase_index = phrase_xml["index"]
+    oob_attribute = ' hx-swap-oob="outerHTML"' if oob else ""
+    if not speaker_uses_kokoro(chapter, phrase_xml):
+        return f'<div id="chapter-pronunciation-tools-{phrase_index}"{oob_attribute}></div>'
+    target = target or f"#chapter-audio-controls-{phrase_index}"
+    soundslike_url = url_for(
+        "library.book.chapter.phrases.pronunciation.soundslike",
         **chapter.kwargs,
     )
-    return f"""<wa-button
-        hx-post="{merge_url}"
-        data-preserve-timeline-position="previous-phrase"
-        hx-target="#chapter-phrase-list"
-        hx-swap="innerHTML"
-        hx-vals='{{"phrase_index": "{phrase_xml["index"]}", "page": "{request.args.get("page", 1)}"}}'
-        hx-confirm="Merge this phrase with the previous phrase?"
-        variant="neutral">Merge with Previous</wa-button>"""
+    return f"""<div id="chapter-pronunciation-tools-{phrase_index}" class="wa-stack wa-gap-xs"{oob_attribute}>
+        <div style="display:flex; align-items:flex-end; gap:var(--wa-space-s)">
+            <div style="flex:1; min-width:0">{pronunciation_textarea(chapter, phrase_xml, target=target)}</div>
+            <wa-button pill size="small" type="button"
+                aria-label="Generate pronunciation from phrase text"
+                title="Generate pronunciation from phrase text"
+                data-regenerate-phrase="{phrase_index}"
+                hx-post="{url_for('library.book.chapter.phrases.pronunciation.repronounce_phrase', phrase_index=phrase_index, **chapter.kwargs)}"
+                hx-target="{target}" hx-swap="outerHTML" hx-disabled-elt="this"
+                hx-on::before-request="this.loading=true"
+                hx-on::after-request="this.loading=false">
+                <wa-icon name="wand-magic-sparkles" aria-hidden="true"></wa-icon>
+            </wa-button>
+        </div>
+        {soundslike(phrase_xml, soundslike_url, key=phrase_index)}
+    </div>"""
+
+
+def phrase_pronunciation_tools(chapter, phrase_xml, oob=False):
+    phrase_index = phrase_xml["index"]
+    oob_attribute = ' hx-swap-oob="outerHTML"' if oob else ""
+    if not speaker_uses_kokoro(chapter, phrase_xml):
+        return f'<div id="phrase-pronunciation-tools-{phrase_index}"{oob_attribute}></div>'
+    return f"""<div id="phrase-pronunciation-tools-{phrase_index}"{oob_attribute}>
+        <div class="wa-cluster">
+            <div>{pronunciation_textarea(chapter, phrase_xml)}</div>
+            {repronounce_button(chapter, phrase_xml)}
+        </div>
+        <div class="wa-flank:start"><div class="wa-stack">
+            {pronunciation_helper(chapter, phrase_xml)}
+        </div></div>
+    </div>"""
+
+
 
 
 def pronunciation_textarea(chapter, phrase_xml, target=None, oob=False):
@@ -858,6 +892,7 @@ def phrase_editor(chapter, phrase_xml: Tag, page, split=None):
         chapter=chapter,
         pretty_duration=pretty_duration,
         speaker_selector=speaker_selector,
+        phrase_pronunciation_tools=phrase_pronunciation_tools,
         text_phrase=text_phrase,
         phrase_latex_image=phrase_latex_image,
         pronunciation_textarea=pronunciation_textarea,

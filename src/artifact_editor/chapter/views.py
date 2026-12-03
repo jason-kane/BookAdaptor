@@ -608,20 +608,8 @@ def insert_timeline_item(phrase_index):
 
 @bp.post("/timeline/phrase/<int:phrase_index>/typesetting")
 def update_phrase_typesetting(phrase_index):
-    phrase_xml = g.chapter.get_phrase(phrase_index)
-    if phrase_xml is None:
-        return "Phrase no longer exists; reload the chapter", 404
-    method = request.form.get("typesetting_method", "")
-    if method not in {"", "plain", "verse"}:
-        return "Invalid typesetting method", 400
-    if method:
-        phrase_xml["typesetting_method"] = method
-    else:
-        phrase_xml.attrs.pop("typesetting_method", None)
-    g.chapter.save_phrase(phrase_xml)
-    _sync_sections_from_phrase_deltas(g.chapter)
-    enqueue_typesetting(g.chapter)
-    return "", 204
+    return "Set typesetting in the Text sections; the timeline only edits phrase boundaries.", 410
+
 
 
 @bp.post("/timeline/add-image-below/<int:phrase_index>")
@@ -1337,182 +1325,42 @@ def ensure_verse_line_breaks(latex: str) -> str:
 
 @bp.route("/phrase_editor/<phrase_index>/", methods=["GET"])
 def phrase_editor(phrase_index: int):
-    """
-    Replace the chosen phrase with the phrase editor
-    Revert the previous phrase to the plain phrase viewer
-    """
-    phrase_index = int(phrase_index)
-    from artifact_editor.phrases import htmx as phrases_htmx
-
-    phrase_xml = g.chapter.get_phrase(phrase_index)
+    """Open lightweight word-boundary and audio controls for one phrase."""
+    from artifact_editor.phrases.htmx import chapter_audio_controls
+    phrase_xml = g.chapter.get_phrase(int(phrase_index))
     if phrase_xml is None:
         return "Phrase no longer exists; reload the chapter", 404
-    phrase = chapter.Phrase(chapter=g.chapter, phrase_xml=phrase_xml)
-    if request.args.get("collapse") == "1":
-        return render_template("chapter_phrase_collapsed.html", phrase=phrase)
-    previous_phrase_index = int(request.args.get("previous_phrase_index", -1))
+    previous = request.args.get('previous_phrase_index', '-1')
+    out = ''
+    if str(previous).isdigit() and str(previous) != str(phrase_index):
+        out += f'<div id="chapter-audio-controls-{int(previous)}" class="wa-stack wa-gap-xs" hx-swap-oob="true"></div>'
+    if request.args.get('collapse') == '1':
+        return f'<div id="chapter-audio-controls-{int(phrase_index)}" class="wa-stack wa-gap-xs" hx-swap-oob="true"></div>', 200
+    return out + chapter_audio_controls(g.chapter, phrase_xml, oob=True), 200
 
-    previous_phrase_xml = (
-        g.chapter.get_phrase(previous_phrase_index)
-        if previous_phrase_index != phrase_index else None
-    )
-    if previous_phrase_xml:
-        previous_phrase = chapter.Phrase(
-            chapter=g.chapter, phrase_xml=previous_phrase_xml
-        )
-        previous_delta = previous_phrase.delta
-    else:
-        previous_phrase = None
-        previous_delta = "[]"
 
-    # just a place for quilljs to attach itself.
-    out = f"""
-<div 
-    id="phrase_{phrase.index}_ta" class="phrase-editor"
-    hx-swap-oob="true"
->
-</div>
-    """
+@bp.post('/timeline/phrase/<int:phrase_index>/words')
+def change_phrase_words(phrase_index):
+    from hashlib import sha256
+    from .phrase_boundaries import save_boundary_change
+    from artifact_editor.phrases.htmx import chapter_timing_updates
+    phrase = g.chapter.get_phrase(phrase_index)
+    if phrase is None:
+        return 'Phrase no longer exists; reload the timeline.', 404
+    for item, field in ((phrase, 'expected_sha256'), (phrase.find_next('phrase'), 'expected_next_sha256')):
+        expected = request.form.get(field)
+        if expected and (item is None or sha256(item.get_text().encode()).hexdigest() != expected):
+            return 'Phrase changed while editing; reload the timeline.', 409
+    try:
+        save_boundary_change(g.chapter, phrase_index, request.form.get('action'), request.form.get('cut'))
+    except ValueError as error:
+        return str(error), 400
+    previews = ''.join(render_template('chapter_typeset_required.html', chapter=g.chapter,
+        preview_target=target, preview_kind=kind, oob=True) for target,kind in
+        (('chapter-pdf-scroll','pdf'),('chapter-image-scroll','image'),('chapter-rainbow-scroll','rainbow')))
+    return render_template('chapter_phrase_list.html', chapter=g.chapter,
+        speakers=g.chapter.speakers()) + chapter_timing_updates(g.chapter) + previews
 
-    # replace the previous quilljs-enhanced editor with the
-    # original vanilla, so we only have one quill running instead of N
-    # _and_ it makes it clear which one is "hot", and we can add other widgets to the 'hot' phrase.
-
-    if previous_phrase:
-        # we are not the users first choice, they picked previous_phrase_index before they
-        # picked us.  So we fix previous_phrase and put it back in its inert state, but with
-        # any edits reflected.
-
-        # value = "[\n"
-        # for op in json.loads(previous_delta):
-        #     value += "    " + json.dumps(op, separators=(", ", ": ")) + ",\n"
-        # value += "]"
-
-        # value = json.dumps(previous_delta)
-
-        out += f"""
-<wa-textarea 
-    id="phrase_{ previous_phrase_index }_ta" 
-    class="phrase-editor" rows="1" resize="auto"
-    hx-get="{ url_for('library.book.chapter.phrase_editor', phrase_index=previous_phrase.index) }"
-    hx-vals='js:{{"previous_phrase_index": window.previous_phrase_index}}'
-    hx-trigger="click"
-    hx-swap="none"
-    hx-swap-oob="true"
-    value='{ html.escape(previous_phrase.simple_text().strip(), quote=True) }'
-></wa-textarea>
-"""
-
-    phrase_delta_url = url_for(
-        "library.book.chapter.save_phrase_delta",
-        phrase_index=phrase.index,
-    )
-
-    # phrase_delta = phrase.delta or "[]"
-    # previous_simple_text = phrase.simple_text()
-    # previous_phrase.attrs.get("simple_text", "")
-
-    out += f"""
-<div id="js-executor" hx-swap-oob="true">
-    <script>
-      {{
-        const editorElement = document.getElementById('phrase_{phrase.index}_ta');
-        const existingEditor = Quill.find(editorElement);
-        document.querySelectorAll('#phrase-stack .phrase-container.selected').forEach(
-            container => container.classList.remove('selected')
-        );
-        document.getElementById('phrase_{phrase.index}')?.classList.add('selected');
-
-        const phraseTypesetting = document.getElementById('phrase-typesetting-{phrase.index}');
-        if (phraseTypesetting) phraseTypesetting.hidden = false;
-
-        clearToolbars('phrase-stack', existingEditor?.getModule('toolbar')?.container);
-"""
-    if previous_phrase:
-        out += (
-            """
-        // restore the value of the previously active editor
-        fixPreviousEditor(`"""
-            + previous_phrase.simple_text().replace("`", "\\`")
-            + "`);"
-        )
-
-    out += f"""
-        // the new previous.
-        window.previous_phrase_index = '{phrase_index}';
-        const editor = existingEditor || new Quill(editorElement,
-        {{
-            modules: {{
-                syntax: false, 
-                toolbar: {{
-                    container: [
-                        [
-                            {{ 'font': fontFamilyArr }}, 
-                            {{ 'size': fontSizeArr }}
-                        ], ['bold', 'italic'], [
-                            {{ align: ''}}, 
-                            {{ align: 'center' }}, 
-                            {{ align: 'justify' }}
-                        ],
-                    ]
-                }}
-            }}, 
-            theme: 'snow'
-        }}); 
-        
-        //wish I was kidding
-        // 1. Get a reference to Quill's internal tooltip input element
-        //const tooltipInput = text_editor_title.theme.tooltip.root.querySelector('input[data-link]');
-        //const tooltipInput = null;
-
-        // 2. Overwrite the default strings with whatever you want!
-        //if (tooltipInput) 
-        //    tooltipInput.dataset.link = 'https://localhost/tooltips';
-        //    tooltipInput.dataset.video = ''; // 'Paste video URL here...';
-        //    tooltipInput.dataset.formula = 'e = mc^2';
-        //
-        phraseEditor = editor;
-        if (!existingEditor) {{
-        var delta = {phrase.delta} || [];
-        editor.setContents(delta);
-        editor.on('text-change', function(delta, oldDelta, source)
-        {{
-            window.chapterPhraseSaves = window.chapterPhraseSaves || {{}};
-            const contents = JSON.stringify(editor.getContents());
-            const previous = window.chapterPhraseSaves[{phrase_index}] || Promise.resolve();
-            window.chapterPhraseSaves[{phrase_index}] = previous.catch(() => {{}}).then(() => htmx.ajax('POST', {json.dumps(phrase_delta_url)},
-            {{
-                headers: {{
-                    'Content-Type': 'application/x-www-form-urlencoded'
-                }}, values: {{
-                    delta: contents,
-                }}, swap: 'none', onError: function (err) {{
-                    console.error('Error updating:', err);
-                    document.getElementById('chapter-timeline-status').textContent = 'Phrase save failed. Your edit may not have been saved.';
-                }}
-            }}));
-        }});
-        }}
-        showUniformTypography(editor);
-      }}
-    </script>
-</div>
-"""
-
-    # Only populate controls for the active phrase. Clear the prior phrase's
-    # controls as its rich editor is returned to the lightweight state.
-    if previous_phrase and previous_phrase_index != phrase_index:
-        out += f"""
-<script>
-    const previousTypesetting = document.getElementById('phrase-typesetting-{previous_phrase_index}');
-    if (previousTypesetting) previousTypesetting.hidden = true;
-</script>
-<div id="chapter-audio-controls-{previous_phrase_index}"
-    class="wa-stack wa-gap-xs" hx-swap-oob="true"></div>
-"""
-    out += phrases_htmx.chapter_audio_controls(g.chapter, phrase_xml, oob=True)
-
-    return out, 200
 
 
 @bp.route("/import_chapter_small_phrase", methods=["POST"])

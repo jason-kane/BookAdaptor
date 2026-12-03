@@ -112,6 +112,10 @@ function initializeChapterTimeline() {
     initializeTimelineCompletionFilter(list);
     initializeTimelineImageNavigation(list);
     initializeTimelineImageBackgrounds(list);
+    list.querySelectorAll('[data-timeline-type="phrase"]').forEach(panel => {
+        const word = panel.querySelector('.is-word-cut');
+        if (word) chooseTimelineWord(panel, word);
+    });
     if (list.dataset.initialized) return;
     list.dataset.initialized = 'true';
     const status = document.getElementById('chapter-timeline-status');
@@ -122,13 +126,14 @@ function initializeChapterTimeline() {
         // Focusing the label must not select it before its click toggles it.
         if (timeLabel && event.type === 'focusin') return;
         if (event.type === 'click' && panel.dataset.timelineType === 'phrase') {
-            const collapsed = panel.querySelector('wa-textarea.phrase-editor');
-            const control = event.target.closest('wa-button, wa-select, button, a, input, audio, .ql-editor, .ql-toolbar');
-            if ((collapsed && !control) || (timeLabel && !collapsed)) {
-                // Handle expansion here instead of forwarding a synthetic click
-                // through a web component and a second HTMX event handler.
+            const word = event.target.closest('[data-word-cut]');
+            const control = event.target.closest('wa-button, wa-select, wa-slider, wa-textarea, button, a, input, audio, details, .chapter-extend-controls');
+            if (word || !control) {
                 event.stopPropagation();
+                if (word) chooseTimelineWord(panel, word);
+                if (word && panel.querySelector('[data-phrase-word-tools]')) return;
                 if (panel.dataset.editorLoading) return;
+                const collapse = !word && panel.classList.contains('selected');
                 panel.dataset.editorLoading = 'true';
                 htmx.ajax('GET', panel.dataset.editorUrl, {
                     source: panel,
@@ -138,7 +143,12 @@ function initializeChapterTimeline() {
                         previous_phrase_index: window.previous_phrase_index ?? -1,
                         ...(collapsed ? {} : {collapse: '1'}),
                     },
-                }).finally(() => { delete panel.dataset.editorLoading; });
+                }).then(() => {
+                    window.previous_phrase_index = collapse ? -1 : panel.dataset.timelineIndex;
+                    const selected = panel.querySelector('.is-word-cut');
+                    if (selected) chooseTimelineWord(panel, selected);
+                }).catch(error => { if (status) status.textContent = error.message; })
+                  .finally(() => { delete panel.dataset.editorLoading; });
                 return;
             }
         }
@@ -233,6 +243,17 @@ function initializeChapterTimeline() {
 }
 document.addEventListener('DOMContentLoaded', initializeChapterTimeline);
 document.addEventListener('htmx:afterSettle', initializeChapterTimeline);
+function openChangedTimelineImage(event) {
+    const index = String(event.detail.index);
+    if (!/^\d+$/.test(index)) return;
+    window.previous_phrase_index = -1;
+    const panel = document.getElementById(`timeline-image-${index}`);
+    if (!panel) return;
+    if (!panel.open) panel.querySelector('summary')?.click();
+    panel.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+}
+document.addEventListener('chapter:extension-added', openChangedTimelineImage);
+document.addEventListener('chapter:image-detached', openChangedTimelineImage);
 
 function timelineImageHashValue() {
     const value = new URLSearchParams(location.hash.slice(1)).get('image');

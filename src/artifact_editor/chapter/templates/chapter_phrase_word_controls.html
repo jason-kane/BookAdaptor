@@ -1,0 +1,42 @@
+<div class="chapter-phrase-word-tools wa-stack wa-gap-s" data-phrase-word-tools>
+    <p class="chapter-phrase-word-hint">Select a word above to split after it.</p>
+    {% if phrase_xml.get('source_spans') %}
+    <wa-button size="small" appearance="outlined" data-show-phrase-source
+        data-source-spans="{{ phrase_xml['source_spans'] }}" data-source-text="{{ phrase_xml.get_text() }}">Show in Text</wa-button>
+    {% endif %}
+    <form class="wa-cluster wa-gap-s">
+        <input type="hidden" name="action" value="split">
+        <input type="hidden" name="cut" value="" data-split-cut>
+        <input type="hidden" name="expected_sha256" value="{{ snapshot }}">
+        <wa-button size="small" disabled data-word-split
+            hx-post="{{ url_for('library.book.chapter.change_phrase_words', phrase_index=phrase_xml['index'], **chapter.kwargs) }}"
+            hx-include="closest form" hx-target="#chapter-phrase-list" hx-swap="innerHTML"
+            data-preserve-timeline-position hx-disabled-elt="this">Split after selected word</wa-button>
+        {% if merge_allowed %}
+        <wa-button size="small"
+            hx-post="{{ url_for('library.book.chapter.change_phrase_words', phrase_index=phrase_xml['index'], **chapter.kwargs) }}"
+            hx-vals='{{ {"action":"merge", "expected_sha256":snapshot}|tojson }}'
+            hx-target="#chapter-phrase-list" hx-swap="innerHTML"
+            data-preserve-timeline-position="previous-phrase" hx-disabled-elt="this">Merge with previous</wa-button>
+        {% endif %}
+    </form>
+    {% if boundary_allowed %}
+    <details class="chapter-phrase-boundary">
+        <summary>Boundary with phrase {{ next_phrase['index'] }}</summary>
+        <form class="wa-stack wa-gap-s" data-phrase-boundary-form data-boundary-words='{{ boundary_words|tojson }}'>
+            <input type="hidden" name="action" value="boundary">
+            <input type="hidden" name="cut" value="{{ word_count }}">
+            <input type="hidden" name="expected_sha256" value="{{ snapshot }}">
+            <input type="hidden" name="expected_next_sha256" value="{{ next_snapshot }}">
+            <wa-slider label="Words in phrase {{ phrase_xml['index'] }}" min="1" max="{{ boundary_words|length - 1 }}"
+                step="1" value="{{ word_count }}" data-boundary-slider></wa-slider>
+            <div><strong>Phrase {{ phrase_xml['index'] }}:</strong> <span data-boundary-left>{{ boundary_words[:word_count]|join(' ') }}</span></div>
+            <div><strong>Phrase {{ next_phrase['index'] }}:</strong> <span data-boundary-right>{{ boundary_words[word_count:]|join(' ') }}</span></div>
+            <wa-button size="small"
+                hx-post="{{ url_for('library.book.chapter.change_phrase_words', phrase_index=phrase_xml['index'], **chapter.kwargs) }}"
+                hx-include="closest form" hx-target="#chapter-phrase-list" hx-swap="innerHTML"
+                data-preserve-timeline-position hx-disabled-elt="this">Save boundary</wa-button>
+        </form>
+    </details>
+    {% endif %}
+</div>

@@ -350,17 +350,19 @@ def assign_phrase_speaker(phrase_index: int):
     speaker = request.form.get("speaker", None)
 
     phrases.save_speaker(chapter, phrase_index, speaker)
+    phrase_xml = chapter.get_phrase(phrase_index)
+    pronunciation_updates = (
+        htmx.phrase_pronunciation_tools(chapter, phrase_xml, oob=True)
+        + htmx.chapter_pronunciation_tools(chapter, phrase_xml, oob=True)
+    )
     if request.form.get("timeline_speaker") == "1":
         return render_template(
             "chapter_phrase_speaker.html",
             chapter=chapter,
-            phrase_xml=chapter.get_phrase(phrase_index),
+            phrase_xml=phrase_xml,
             speakers=chapter.speakers(),
-        )
-    return htmx.speaker_selector(
-        chapter,
-        chapter.get_phrase(phrase_index),
-    )
+        ) + pronunciation_updates
+    return htmx.speaker_selector(chapter, phrase_xml) + pronunciation_updates
 
 
 @bp.route("/actions/reattribute/<int:phrase_index>", methods=["POST"])
@@ -373,12 +375,19 @@ def reattribute_phrase_speaker(phrase_index: int):
 
     from artifact_editor.characters.characters import assign_phrase_speakers
     assign_phrase_speakers(chapter, target_phrase_index=phrase_index)
-    return render_template(
-        "chapter_phrase_speaker.html",
-        chapter=chapter,
-        phrase_xml=chapter.get_phrase(phrase_index),
-        speakers=chapter.speakers(),
+    phrase_xml = chapter.get_phrase(phrase_index)
+    pronunciation_updates = (
+        htmx.phrase_pronunciation_tools(chapter, phrase_xml, oob=True)
+        + htmx.chapter_pronunciation_tools(chapter, phrase_xml, oob=True)
     )
+    if request.form.get("timeline_speaker") == "1":
+        speaker_html = render_template(
+            "chapter_phrase_speaker.html", chapter=chapter,
+            phrase_xml=phrase_xml, speakers=chapter.speakers(),
+        )
+    else:
+        speaker_html = htmx.speaker_selector(chapter, phrase_xml)
+    return speaker_html + pronunciation_updates
 
 
 @bp.route("/actions/set_latex/<int:phrase_index>", methods=["PUT"])
@@ -791,6 +800,15 @@ def merge_with_previous():
 
     phrase_index = int(request.form.get("phrase_index", None))
     page = request.form.get("page", None)
+
+    if request.headers.get('HX-Target') == 'chapter-phrase-list':
+        from artifact_editor.chapter.phrase_boundaries import save_boundary_change
+        try:
+            save_boundary_change(chapter, phrase_index, 'merge')
+        except ValueError as error:
+            return str(error), 400
+        return render_template('chapter_phrase_list.html', chapter=chapter,
+                               speakers=chapter.speakers()) + htmx.chapter_timing_updates(chapter), 200
 
     phrase_xml = chapter.get_phrase(phrase_index)
     if phrase_xml is None:

@@ -20,9 +20,7 @@
                     hx-disabled-elt="this">
                     <wa-icon name="wand-magic-sparkles" aria-hidden="true"></wa-icon>
                 </wa-button>
-                <div>
-                    {{pronunciation_textarea(chapter, phrase_xml)|safe}}
-                </div>
+                {{phrase_pronunciation_tools(chapter, phrase_xml)|safe}}
             </div>
 
             <div class="wa-flank:start">
@@ -32,16 +30,11 @@
                         {{pretty_duration(phrase_xml)|safe}}
                     </div>
                 </div>
-
-                <div class="wa-stack">
-                    {{pronunciation_helper(chapter, phrase_xml)|safe}}
-                </div>
             </div>
 
             <div class="wa-cluster">
                 {{audio_player(chapter, phrase_xml)|safe}}
                 {{generate_audio_button(chapter, phrase_xml)|safe}}
-                {{repronounce_button(chapter, phrase_xml)|safe}}
                 {{merge_with_previous_button(chapter, phrase_xml, previous_phrase, page)|safe}}
                 {{add_image_slot_button(chapter, phrase_xml, page)|safe}}
                 {{add_edit_delay(chapter, phrase_xml, page)[0]|safe}}

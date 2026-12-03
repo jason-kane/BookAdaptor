@@ -1212,6 +1212,9 @@ def generate_audio(chapter):
                         continue
 
                     if fragment.name == "phrase":
+                        from artifact_editor.tts.source_audio import tokens as spoken_tokens
+                        if fragment.get('type') != 'dinkus' and not spoken_tokens(fragment.get_text(' ')):
+                            continue
                         src = fragment.attrs.get("src")
                         spoken_text = fragment.get_text().strip()
                         speaker = fragment.attrs.get("speaker", "Narrator")
@@ -1311,18 +1314,24 @@ def generate_audio(chapter):
     return cache
 
 
-def generate_all_audio(chapter, force=True, progress=None, batch=False, speaker_tags=None):
+def generate_all_audio(chapter, force=True, progress=None, batch=False, speaker_tags=None, phrase_indices=None):
     log.info("[generate_all_audio] (%s, force=%s)", chapter, force)
 
     # we're essentially clicking 'regenerate' on everything
     # that doesn't have a wav file.
     phrase_list = chapter.get_xml().find_all("phrase")
+    from artifact_editor.tts.source_audio import tokens as spoken_tokens
+    phrase_list = [phrase for phrase in phrase_list
+                   if phrase.get('type') == 'dinkus' or spoken_tokens(phrase.get_text(' '))]
+    if phrase_indices is not None:
+        phrase_list = [phrase for phrase in phrase_list if str(phrase.get('index')) in phrase_indices]
     if speaker_tags is not None:
         phrase_list = [phrase for phrase in phrase_list
                        if name_to_tag(phrase.get("speaker", "Narrator")) in speaker_tags
                        and phrase.get("type") != "dinkus"]
     pending = []
     for position, phrase_xml in enumerate(phrase_list):
+        queued = False
         if progress:
             progress(position / max(1, len(phrase_list)) * 100,
                      f"Generating audio: phrase {position + 1} of {len(phrase_list)}")
@@ -1348,7 +1357,7 @@ def generate_all_audio(chapter, force=True, progress=None, batch=False, speaker_
         elif (
             force
             or "src" not in phrase_xml.attrs
-            or not os.path.exists(phrase_xml.attrs["src"])
+            or not os.path.isfile(get_wavfile_filename(phrase_xml, chapter))
         ):
             phrase_index = phrase_xml.attrs["index"]
             log.info(
@@ -1363,7 +1372,10 @@ def generate_all_audio(chapter, force=True, progress=None, batch=False, speaker_
                 return "Phrase not found", 404
 
             phrase_xml = chapter.get_phrase(phrase_index)
-            if os.path.exists(wavfile):
+            from artifact_editor.characters.characters import get_character
+            speech_record = get_character(chapter, phrase_xml.get('speaker', 'Narrator')) or {}
+            recorded = (speech_record.get('tts_engine') or '').startswith('source:')
+            if os.path.exists(wavfile) and not recorded:
                 if force:
                     # the simple way to avoid deeper caching
                     log.info(f"Force enabled -- Deleting previous wav file: {wavfile}")
@@ -1373,7 +1385,7 @@ def generate_all_audio(chapter, force=True, progress=None, batch=False, speaker_
                         f"Phrase {phrase_index} already has an audio file: {wavfile}"
                     )
 
-            if not os.path.exists(wavfile):
+            if not os.path.exists(wavfile) or recorded:
                 if batch:
                     request = llm.text_2_audio(
                         chapter, phrase_xml,
@@ -1382,6 +1394,7 @@ def generate_all_audio(chapter, force=True, progress=None, batch=False, speaker_
                     )
                     if not request.get("ready"):
                         pending.append((phrase_index, phrase_xml, wavfile, request))
+                        queued = True
                 else:
                     llm.text_2_audio(
                         chapter,
@@ -1391,7 +1404,7 @@ def generate_all_audio(chapter, force=True, progress=None, batch=False, speaker_
                         force=force,
                     )
 
-            if batch:
+            if queued:
                 continue
 
             # do we already have a pronunciation file for this phrase?
