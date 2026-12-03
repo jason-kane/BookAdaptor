@@ -9,6 +9,7 @@ from artifact_editor.tools import (
     generic_button,
 )
 from flask import url_for, render_template
+from markupsafe import escape
 import audio_effects
 from .voices import KOKORO_VOICES
 from .characters import (
@@ -16,7 +17,10 @@ from .characters import (
     get_all_characters,
     condense_description,
     save_character,
+    book_audio_durations,
 )
+
+from artifact_editor.db.models import Character
 
 log = logger.log(__name__)
 
@@ -417,6 +421,7 @@ def voice_blender(
     accent = character.get("voice_accent", "all")
 
     all_voices = character.get("voices", [])
+    tts_engine = character.get("tts_engine") or "kokoro"
 
     if all_voices:
         mixer = f"""<div 
@@ -444,7 +449,7 @@ def voice_blender(
         log.info("character: %s", character)
         log.info("gender: %s, language: %s, accent: %s", gender, language, accent)
 
-    effects = get_character_effects(chapter, character_tag, character)
+    effects = get_character_effects(chapter, character_tag, character) if tts_engine == "kokoro" else ""
 
     if filename is None:
         filename = "sample_audio.wav"
@@ -480,19 +485,33 @@ def voice_blender(
         **chapter.kwargs,
     )
 
+    random_phrase_url = url_for(
+        'library.book.chapter.characters.random_sample_phrase',
+        character_tag=character_tag, **chapter.kwargs,
+    )
+
     playsample = f"""
     <form>
         <div class="wa-stack">
-            <wa-textarea 
-                id="{character_tag}_sample"
-                name="sample_sentence"
-                value="It makes me uncomfortable when you look at me like that." 
-                placeholder="Type a sample sentence to test the voice."></wa-textarea>
+            <style>
+                .character-sample-text.wa-cluster {{ display: block; position: relative; width: 100%; }}
+                .character-sample-text wa-textarea {{ display: block; width: 100%; }}
+                .character-sample-text wa-textarea::part(textarea) {{ padding-inline-end: 3.5rem; }}
+            </style>
+            <div class="character-sample-text wa-cluster">
+                {sample_textarea(character_tag)}
+                <wa-button type="button" size="small" pill
+                    style="position: absolute; top: .5rem; right: .5rem; z-index: 1"
+                    aria-label="Random phrase from this character" title="Random phrase from this character"
+                    hx-get="{random_phrase_url}" hx-include="#{character_tag}_sample"
+                    hx-target="#{character_tag}_sample" hx-swap="outerHTML" hx-disabled-elt="this">
+                    <wa-icon src="/static/fontawesome7/svgs/solid/dice.svg" aria-hidden="true"></wa-icon>
+                </wa-button>
+            </div>
 
             <div class="wa-cluster">
                 <wa-button
                     hx-post="{create_audio_src}"
-                    hx-include="#{character_tag}_voice_selector"
                     hx-target="#{character_tag}_audio_player">
                     <wa-icon src="/static/fontawesome7/svgs/solid/refresh.svg" label="Generate"></wa-icon>
                 </wa-button>
@@ -514,9 +533,7 @@ def voice_blender(
         character_tag=character_tag,
     )
 
-    out = f"""
-            <div id="{character_tag}_engine" class="wa-stack">
-                <!-- Kokoro Voice Configuration --> 
+    kokoro_controls = f"""
                 <div class="wa-cluster wa-align-items-end">
                     {gender_selector(chapter, character, character_tag)} 
                     {language_selector(chapter, character, character_tag)} 
@@ -533,14 +550,59 @@ def voice_blender(
                 </div>"""
 
     if all_voices:
-        out += f"""
+        kokoro_controls += f"""
                 <div id="{character_tag}_mixer" class="wa-cluster wa-align-items-start">
                     {mixer}
                     {effects}
-                    {playsample}
                 </div>
                 """
-    out += "</div>"
+
+    provider_controls = ""
+    if tts_engine.startswith('source:'):
+        provider_controls = '<p>Uses matching passages from the original recording. Edited or unmatched phrases require alignment review.</p>'
+        preview_url = url_for(
+            'library.book.chapter.characters.recorded_audio_preview',
+            character_tag=character_tag, **chapter.kwargs,
+        )
+        provider_controls += f'''
+            <div class="wa-stack">
+                <wa-button hx-get="{preview_url}" hx-target="#{character_tag}_recorded_preview">
+                    Try another sample
+                </wa-button>
+                <div id="{character_tag}_recorded_preview" hx-get="{preview_url}"
+                    hx-trigger="load" hx-swap="innerHTML" role="status">Loading recorded sample…</div>
+            </div>'''
+    if tts_engine == "elevenlabs":
+        update_setting_url = url_for(
+            "library.book.chapter.characters.update_tts_setting",
+            **chapter.kwargs, character_tag=character_tag,
+        )
+        voices_url = url_for(
+            "library.book.chapter.characters.elevenlabs_voices",
+            **chapter.kwargs, character_tag=character_tag,
+        )
+        provider_controls = f"""
+            <a href="https://elevenlabs.io/app/voice-library" target="_blank" rel="noopener noreferrer">Browse Voices</a>
+            <div hx-get="{voices_url}" hx-trigger="load, voiceAssignmentsChanged from:body"
+                hx-swap="innerHTML" class="wa-cluster">
+                <wa-input label="Loading ElevenLabs voices…" disabled></wa-input>
+            </div>
+            <div class="wa-cluster">
+                <wa-input label="ElevenLabs Model ID" name="value"
+                    value="{escape(character.get('elevenlabs_model_id', 'eleven_v4'))}"
+                    hx-post="{update_setting_url}" hx-trigger="change delay:500ms"
+                    hx-vals='js:{{"field":"elevenlabs_model_id","value":this.value}}'
+                    hx-target="#character_{character_tag}" hx-swap="outerHTML"></wa-input>
+            </div>
+        """
+    sample_controls = playsample if (tts_engine == 'kokoro' and all_voices) or tts_engine == "elevenlabs" else ""
+    out = f"""
+            <div id="{character_tag}_engine" class="wa-stack">
+                {kokoro_controls if tts_engine == 'kokoro' else ''}
+                {provider_controls}
+                {sample_controls}
+            </div>
+    """
 
     return out
 
@@ -640,182 +702,227 @@ def character_data(chapter, character_dict: dict[str, Any], book_scope=False):
     Full edit block for a single character.
     None for an invalid character
     """
-    log.info("Rendering character data for %s", character_dict)
-    # things called multiple times
-    tag = character_dict["tag"]
-    name = character_dict["name"]
+    from artifact_editor.characters.narrator import narrator_is_character
 
-    global_character = character_dict.get("is_global", False)
+    log.info("Rendering character data for %s", character)
+    is_narrator = character.tag == "Narrator"
 
-    # fields with defaults
-    if global_character:
-        # no buddy, this is a _global_ character.
-        # override the character dict on every
-        # load with the global character data.
-        character_dict = get_global_character(chapter, character_dict["name"])
-        tag = character_dict["tag"]
+    narrator_character = narrator_is_character(chapter) if is_narrator else False
+    # if is_narrator:
+    #     # Keep the configured narrator voice as the default when older character
+    #     # data does not include the voice settings.
+    #     for key in ("voice_gender", "voice_language", "voice_accent"):
+    #         if key in const.NARRATOR:
+    #             character_dict.setdefault(key, const.NARRATOR[key])
+    #     if not character_dict.get("voices"):
+    #         character_dict["voices"] = const.NARRATOR.get("voices", [])
 
-    is_narrator = tag == "Narrator"
-    if is_narrator:
-        # Keep the configured narrator voice as the default when older character
-        # data does not include the voice settings.
-        for key in ("voice_gender", "voice_language", "voice_accent"):
-            if key in const.NARRATOR:
-                character_dict.setdefault(key, const.NARRATOR[key])
-        if not character_dict.get("voices"):
-            character_dict["voices"] = const.NARRATOR.get("voices", [])
+    # if "(" in tag:
+    #     # invalid
+    #     return None
 
-    if "(" in tag:
-        # invalid
-        return None
-
-    description = character_dict.get("description", "")
+    description = character.description
     if isinstance(description, list):
         description = condense_description(description)
-        character_dict["description"] = description
-        save_character(chapter, character_dict["tag"], character_dict)
+        character.description = description
+        save_character(chapter, character.tag, character)
 
     panel_background = ""
     headshot_fn = os.path.join(
-        const.LIBRARY_DIR, chapter.chapterdir, "characters", f"{tag}.png"
+        const.LIBRARY_DIR, chapter.chapterdir, "characters", f"{character.tag}.png"
     )
-    if character_dict.get("headshot") and os.path.isfile(headshot_fn):
-        image_url = url_for(
-            "library.book.chapter.characters.headshot",
-            **chapter.kwargs,
-            character_tag=tag,
-        )
-        panel_background = (
-            "background-image: linear-gradient(rgba(0,0,0,.38), "
-            f"rgba(0,0,0,.38)), url('{image_url}?v={int(os.path.getmtime(headshot_fn))}'); "
-            "background-size: cover; background-position: center 20%; background-repeat: no-repeat;"
+    if character.reference_asset_id:
+        # we have a character reference image
+        with Session(session.get_engine()) as db:
+            asset = db.scalar(
+                select(Asset).where(Asset.id == character.reference_asset_id)
+            )
+
+
+            image_url = url_for(
+                "library.book.chapter.characters.headshot",
+                **chapter.kwargs,
+                character_tag=character.tag,
+            )
+
+            panel_background = (
+                "background-image: linear-gradient(rgba(0,0,0,.38), "
+                f"rgba(0,0,0,.38)), url('{image_url}?v={int(os.path.getmtime(headshot_fn))}'); "
+                "background-size: cover; background-position: center 20%; background-repeat: no-repeat;"
+            )
+
+        # dict.get("headshot") and os.path.isfile(headshot_fn):
+        # image_url = url_for(
+        #     "library.book.chapter.characters.headshot",
+        #     **chapter.kwargs,
+        #     character_tag=tag,
+        # )
+        # panel_background = (
+        #     "background-image: linear-gradient(rgba(0,0,0,.38), "
+        #     f"rgba(0,0,0,.38)), url('{image_url}?v={int(os.path.getmtime(headshot_fn))}'); "
+        #     "background-size: cover; background-position: center 20%; background-repeat: no-repeat;"
+        # )
+
+    tts_engine = character.tts_engine or "kokoro"
+    from artifact_editor.characters.appearance_counts import appearance_summary, character_has_voice, character_is_visible
+    appearances = appearance_summary(chapter, character.tag, book_scope)
+    audio_duration_html = ""
+    if book_scope:
+        seconds = book_audio_durations(chapter).get(character.tag, 0)
+        hours, remainder = divmod(round(seconds), 3600)
+        minutes, remaining_seconds = divmod(remainder, 60)
+        audio_duration_html = (
+            f'<p data-character-audio-seconds="{seconds:.6f}">Total audio duration: '
+            f'{hours}:{minutes:02d}:{remaining_seconds:02d}</p>'
         )
 
-    tts_engine = character_dict.get("tts_engine", "kokoro")
-    visual_appearances = character_dict.get("visual_appearances", 0)
-    audio_appearances = character_dict.get("audio_appearances", 0)
-
-    has_voice = character_dict.get("has_voice", True)
+    has_voice = character_has_voice(chapter, character, book_scope)
+    is_visible = character_is_visible(chapter, character, book_scope)
     blender = voice_blender(
         chapter=chapter,
-        character=character_dict,
-        character_tag=tag,
+        character=character,
+        character_tag=character.tag,
     ) if has_voice else ""
 
-    pronunciation_filter = character_dict.get("pronunciation_filter", 2000)
+    pronunciation_filter = character.pronunciation_filter
 
     character_pronunciation_widget_html = character_pronunciation_widget(
-        chapter, tag, pronunciation_filter
+        chapter, character.tag, pronunciation_filter
     ) if has_voice else ""
 
-    description_editor = "" if is_narrator else f"""
-        {character_description_response(chapter, tag, description)}
+    description_editor = "" if is_narrator and not narrator_character else f"""
+        {character_description_response(chapter, character.tag, description)}
         <div class="wa-cluster">
             <wa-button
-                hx-post="{url_for('library.book.chapter.characters.generate_description', **chapter.kwargs, character_tag=tag)}"
-                hx-target="#{tag}_description"
+                hx-post="{url_for('library.book.chapter.characters.generate_description', **chapter.kwargs, character_tag=character.tag)}"
+                hx-target="#{character.tag}_description"
                 hx-params="none"
                 hx-swap="outerHTML transition:true">Extract Text Description</wa-button>
 
-            {character_image_description_picker(chapter, tag)}
+            <wa-button type="button"
+                hx-post="{url_for('library.book.chapter.characters.simplify_description', **chapter.kwargs, character_tag=character.tag)}"
+                hx-target="#{character.tag}_description" hx-include="#{character.tag}_description"
+                hx-disabled-elt="this"
+                title="Clean up and deduplicate this description while preserving its distinct details."
+                hx-swap="outerHTML transition:true">Simplify</wa-button>
+
+            {character_image_description_picker(chapter, character.tag)}
 
             <wa-button
-                hx-post="{url_for('library.book.chapter.characters.fanciful_description', **chapter.kwargs, character_tag=tag)}"
-                hx-target="#{tag}_description"
+                hx-post="{url_for('library.book.chapter.characters.fanciful_description', **chapter.kwargs, character_tag=character.tag)}"
+                hx-target="#{character.tag}_description"
                 hx-swap="outerHTML transition:true">Fanciful Description</wa-button>
 
             <wa-button
-                hx-post="{url_for('library.book.chapter.characters.condense_description', **chapter.kwargs, character_name=tag)}"
-                hx-target="#{tag}_description"
-                {"disabled" if not description else ""}
+                hx-post="{url_for('library.book.chapter.characters.condense_description', **chapter.kwargs, character_name=character.tag)}"
+                hx-target="#{character.tag}_description"
+                {"disabled" if not character.description else ""}
                 hx-swap="outerHTML transition:true">Condense Description</wa-button>
         </div>
     """
-    headshot_editor = "" if is_narrator else f"""
-        <div class="wa-stack" id="{tag}_right_column" style="flex: 0 1 auto; min-width: 0; max-width: 40%">
-            {headshot(character_dict, chapter, tag)}
+    headshot_editor = "" if is_narrator and not narrator_character else f"""
+        <div class="wa-stack" id="{character.tag}_right_column" style="flex: 1 1 auto; min-width: 0; max-width: 100%">
+            {headshot(character, chapter, character.tag)}
         </div>
     """
+    identity_tabs = f'''<wa-tab-group active="character-name" class="character-identity-tabs">
+        <wa-tab panel="character-name">Character Name</wa-tab>
+        <wa-tab-panel name="character-name">
+            <wa-input label="Character Name" name="name" value="{character.name}"
+                hx-post="{url_for('library.book.rename_book_character', author=chapter.author.name, title=chapter.title, character_tag=character.tag) if book_scope else url_for('library.book.chapter.characters.set_name', **chapter.kwargs, character_tag=character.tag)}"
+                hx-trigger="change delay:500ms"
+                hx-target="{'#character_' + character.tag if book_scope else '#' + character.tag + '_scope'}"
+                hx-swap="{'outerHTML' if book_scope else 'innerHTML'}"></wa-input>
+        </wa-tab-panel>'''
+    if not is_narrator or narrator_character:
+        identity_tabs += f'''<wa-tab panel="character-aliases">Aliases</wa-tab>
+        <wa-tab-panel name="character-aliases">
+            {render_template('character_aliases.html', chapter=chapter, character=character, tag=character.tag, catalog=get_all_characters(chapter, is_global=book_scope), book_scope=book_scope)}
+        </wa-tab-panel>'''
+    identity_tabs += '</wa-tab-group>'
 
-    has_positive_voice_weights = any(
-        voice["strength"] > 0 for voice in character_dict.get("voices", [])
-    )
+    if character.tts_engine == 'kokoro' and character.kokoro_config:
+        has_positive_voice_weights = any(
+            voice.weight > 0 for voice in character.kokoro_config.voices
+        )
+    else:
+        has_positive_voice_weights = False
+
     has_voice_weights = "voice_selection_panel" in blender
 
     voice_controls = f"""
-                <wa-select
-                    label="TTS Engine"
-                    value="{tts_engine}"
-                    hx-post="{ url_for('library.book.chapter.characters.update_tts_engine', **chapter.kwargs, character_tag=tag) }"
-                    hx-trigger="change delay:500ms"
-                    name="tts_engine">
-                    <wa-option value="kokoro">Kokoro</wa-option>
-                </wa-select>
+                {tts_engine_selector(chapter, character, character.tag)}
 
                 {blender}
-                {character_pronunciation_widget_html}
+                {character_pronunciation_widget_html if character.tts_engine == 'kokoro' else ''}
     """ if has_voice else ""
+
     voice_buttons = f"""
-                {regenerate_audio_control(chapter, tag)}
+                {regenerate_audio_control(chapter, character.tag)}
                 <wa-button {'' if has_positive_voice_weights else 'disabled'}
-                    id="{tag}_remove_voices"
-                    hx-post="{ url_for('library.book.chapter.characters.remove_voice_weights', **chapter.kwargs, character_name=tag) }"
-                    hx-target="#{tag}_engine"
+                    id="{character.tag}_remove_voices"
+                    hx-post="{ url_for('library.book.chapter.characters.remove_voice_weights', **chapter.kwargs, character_name=character.tag) }"
+                    hx-target="#{character.tag}_engine"
                     hx-swap="outerHTML transition:true">Remove Voice</wa-button>
 
                 <wa-button
-                    id="{tag}_randomize_voices"
-                    hx-post="{ url_for('library.book.chapter.characters.randomize_voice_weights', **chapter.kwargs, character_name=tag) }"
-                    hx-target="#{tag}_engine"
+                    id="{character.tag}_randomize_voices"
+                    hx-post="{ url_for('library.book.chapter.characters.randomize_voice_weights', **chapter.kwargs, character_name=character.tag) }"
+                    hx-target="#{character.tag}_engine"
                     {'disabled' if not has_voice_weights else ''}
                     hx-swap="outerHTML transition:true">Randomize Voice Weights</wa-button>
-
-
     """ if has_voice else ""
 
     return f"""
     <div 
-        style="border: 1px solid #e0e0e0; padding: 16px; border-radius: var(--wa-border-radius-m); position: relative; {panel_background}"
-        id="character_{tag}"
+        style="border: {'none' if book_scope else '1px solid #e0e0e0'}; padding: 16px; border-radius: var(--wa-border-radius-m); position: relative; {panel_background}"
+        id="character_{character.tag}"
         data-character-panel
         class="wa-stack"
     >
         <wa-button class="trashcan" type="button" size="small" variant="danger" appearance="plain" pill
             aria-label="Delete character" title="Delete character"
             style="position: absolute; top: 8px; right: 8px; z-index: 1"
-            hx-delete="{url_for('library.book.chapter.characters.delete_character', **chapter.kwargs, character_tag=tag)}"
-            hx-target="#character_cards" hx-include="#{tag}_scope"
+            hx-delete="{url_for('library.book.delete_book_character', author=chapter.author.name, title=chapter.title, character_tag=character.tag) if book_scope else url_for('library.book.chapter.characters.delete_character', **chapter.kwargs, character_tag=tag)}"
+            hx-target="{'#book-characters-panel' if book_scope else '#character_cards'}" hx-include="#{character.tag}_scope"
             hx-swap="outerHTML transition:true">
             <wa-icon name="trash" aria-hidden="true"></wa-icon>
         </wa-button>
-        <div id="{tag}_scope" class="wa-stack" style="width: 100%; min-width: 0">
+        <style>
+            #{character.tag}_scope {{ width: 100%; min-width: 0; }}
+            #{character.tag}_scope .character-card-columns {{
+                display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+                gap: 1.25rem; align-items: start;
+            }}
+            #{character.tag}_scope .character-card-details,
+            #{character.tag}_scope .character-card-settings {{ min-width: 0; }}
+            #{character.tag}_scope #{character.tag}_right_column {{ max-width: 100% !important; }}
+            @media (max-width: 760px) {{
+                #{character.tag}_scope .character-card-columns {{ grid-template-columns: minmax(0, 1fr); }}
+            }}
+        </style>
+        <div id="{character.tag}_scope" class="wa-stack">
+            <div class="character-card-columns">
+                <div class="character-card-details wa-stack">
                 <div class="wa-cluster" style="padding-right: 40px">
-                    <h2>{name}</h2>
-                    <h4>({tag})</h4>
-                    [{visual_appearances}/{audio_appearances} visual/audio]
+                    <h2>{character.name}</h2>
+                    <h4>({character.tag})</h4>
+                    <span data-character-appearances>{appearances}</span>
+                </div>
+                {audio_duration_html}
+                {headshot_editor}
+
+                {identity_tabs}
                 </div>
 
-                <wa-input 
-                    label="Character Name" 
-                    name="name" 
-                    value="{name}"
-                    hx-post="{url_for('library.book.rename_book_character', author=chapter.author.name, title=chapter.title, character_tag=tag) if book_scope else url_for('library.book.chapter.characters.set_name', **chapter.kwargs, character_tag=tag)}"
-                    hx-trigger="change delay:500ms"
-                    hx-target="{'#character_' + tag if book_scope else '#' + tag + '_scope'}"
-                    hx-swap="{'outerHTML' if book_scope else 'innerHTML'}">
-                </wa-input>
-
-                {render_template('character_aliases.html', chapter=chapter, character=character_dict, tag=tag, catalog=get_all_characters(chapter, is_global=book_scope), book_scope=book_scope)}
+                <div class="character-card-settings wa-stack" id="{character.tag}_left_column">
                 {description_editor}
-
-            <div class="wa-split wa-gap-0">
-            <div class="wa-stack" id="{tag}_left_column" style="flex: 1; min-width: 0">
                 <div class="wa-cluster">
-                    {gender_selection(chapter, character_dict, tag)}
-                    {age_selection(chapter, character_dict, tag)}
+                    {gender_selection(chapter, character, character.tag)}
+                    {age_selection(chapter, character, character.tag)}
                     <wa-button
-                        hx-post="{url_for('library.book.chapter.characters.generate_gender_and_age', **chapter.kwargs, character_tag=tag)}"
-                        hx-target="#character_{tag}"
+                        hx-post="{url_for('library.book.chapter.characters.generate_gender_and_age', **chapter.kwargs, character_tag=character.tag)}"
+                        hx-target="#character_{character.tag}"
                         hx-swap="outerHTML transition:true">Generate</wa-button>
                 </div>
 

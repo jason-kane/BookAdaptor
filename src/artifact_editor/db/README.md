@@ -151,3 +151,24 @@ an upgrade/downgrade/upgrade cycle. Application rows in `public` are untouched.
 
 References: [SQLAlchemy PostgreSQL dialect](https://docs.sqlalchemy.org/en/20/dialects/postgresql.html)
 and [Alembic migrations](https://alembic.sqlalchemy.org/en/latest/autogenerate.html).
+
+## Character speech configuration
+
+`characters.tts_engine` selects `kokoro`, `elevenlabs`, or `source:<recording>`.
+Source selections need no configuration row. Engine settings are retained when
+switching engines. Character gender and Kokoro voice gender are separate fields.
+
+- `character_kokoro_configs` stores voice gender, language, and accent.
+- `character_kokoro_voices` stores each voice ID, its position, and nonnegative
+  weight. Zero weights and empty lists are allowed for the voice editor.
+- `elevenlabs_voices` is the preselected voice catalog (`voice_id`, `name`,
+  `enabled`). The picker lists enabled entries; disabled entries retain existing
+  foreign-key references. Add desired provider voice IDs to this catalog before
+  selecting them. `account_voices()` can retrieve provider candidates explicitly.
+- `character_elevenlabs_configs` stores the selected catalog voice and preserves
+  existing model/stability/similarity settings.
+
+Migration 0006 imports existing selections from character attributes and removes
+those voice keys from the JSON. Existing ElevenLabs selections seed the catalog.
+`db.voices` translates normalized rows to the legacy UI/audio record format at
+the application boundary. New selections must reference the enabled catalog.

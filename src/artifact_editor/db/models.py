@@ -6,7 +6,7 @@ from decimal import Decimal
 from enum import Enum
 from uuid import UUID
 
-from sqlalchemy import (BigInteger, CheckConstraint, DateTime, Enum as SQLAEnum,
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, DateTime, Enum as SQLAEnum,
                         ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric,
                         Text, UniqueConstraint, text)
 from sqlalchemy.dialects.postgresql import JSONB
@@ -187,6 +187,118 @@ class Character(Identity, Timestamps, Base):
     aliases: Mapped[list] = mapped_column(MutableList.as_mutable(JSONB), default=list, server_default=text("'[]'::jsonb"))
     reference_asset_id: Mapped[UUID | None] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"))
     attributes: Mapped[dict] = json_object()
+
+    # young, middle aged, old sorts of "age"
+    age: Mapped[str] = mapped_column(Text, default="", server_default="")
+    gender: Mapped[str] = mapped_column(Text, default="", server_default="")
+
+    tts_engine: Mapped[str | None] = mapped_column(Text)
+    kokoro_config: Mapped[CharacterKokoroConfig | None] = relationship(cascade='all, delete-orphan', lazy='selectin', uselist=False)
+    elevenlabs_config: Mapped[CharacterElevenLabsConfig | None] = relationship(cascade='all, delete-orphan', lazy='selectin', uselist=False)
+
+    # what year should the character's pronunciation be filtered for?
+    pronunciation_filter: Mapped[int | None] = mapped_column(Integer, default=2000)
+
+    @property
+    def audio_appearances(self) -> int:
+        return self.attributes.get("audio_appearances", 0)
+
+    @property
+    def visual_appearances(self) -> int:
+        return self.attributes.get("visual_appearances", 0)
+
+    def as_dict(self) -> dict:
+        from .voices import read_voice
+        return {**(self.attributes or {}), **read_voice(self), **getattr(self, '_voice_pending', {}),
+            "id": str(self.id),
+            "book_id": str(self.book_id),
+            "chapter_id": str(self.chapter_id),
+            "tag": self.tag,
+            "name": self.name,
+            "description": self.description,
+            "aliases": self.aliases,
+            "reference_asset_id": self.reference_asset_id,
+            "attributes": self.attributes,
+            "age": self.age,
+            "gender": self.gender,
+            "pronunciation_filter": self.pronunciation_filter,
+        }
+
+    def keys(self):
+        return self.as_dict().keys()
+
+    def __iter__(self):
+        return iter(self.keys())
+
+    def __contains__(self, key):
+        return key in self.as_dict()
+
+    def __getitem__(self, key):
+        return self.as_dict()[key]
+
+    def get(self, key, default=None):
+        return self.as_dict().get(key, default)
+
+    def __setitem__(self, key, value):
+        from .voices import VOICE_KEYS
+        if key in VOICE_KEYS:
+            self._voice_pending = {**getattr(self, '_voice_pending', {}), key: value}
+        elif key in {'name', 'description', 'age', 'gender', 'tag', 'tts_engine', 'pronunciation_filter'}:
+            setattr(self, key, value)
+        else:
+            self.attributes = {**(self.attributes or {}), key: value}
+
+    def pop(self, key, default=None):
+        value = self.get(key, default)
+        from .voices import VOICE_KEYS
+        if key in VOICE_KEYS:
+            self[key] = [] if key == 'voices' else None
+        else:
+            self.attributes = {k: v for k, v in (self.attributes or {}).items() if k != key}
+        return value
+
+    def items(self):
+        return self.as_dict().items()
+
+    def update(self, *args, **kwargs):
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+
+class CharacterKokoroConfig(Base):
+    __tablename__ = 'character_kokoro_configs'
+    character_id: Mapped[UUID] = mapped_column(ForeignKey('characters.id', ondelete='CASCADE'), primary_key=True)
+    gender: Mapped[str] = mapped_column(Text, default='all', server_default='all')
+    language: Mapped[str] = mapped_column(Text, default='all', server_default='all')
+    accent: Mapped[str] = mapped_column(Text, default='all', server_default='all')
+    voices: Mapped[list[CharacterKokoroVoice]] = relationship(cascade='all, delete-orphan', lazy='selectin', order_by='CharacterKokoroVoice.position')
+
+
+class CharacterKokoroVoice(Base):
+    __tablename__ = 'character_kokoro_voices'
+    __table_args__ = (CheckConstraint("weight >= 0 AND weight < 'Infinity'::numeric", name='valid_voice_weight'),
+                      UniqueConstraint('character_id', 'voice_id'))
+    character_id: Mapped[UUID] = mapped_column(ForeignKey('character_kokoro_configs.character_id', ondelete='CASCADE'), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    voice_id: Mapped[str] = mapped_column(Text)
+    weight: Mapped[Decimal] = mapped_column(Numeric)
+
+
+class ElevenLabsVoice(Base):
+    __tablename__ = 'elevenlabs_voices'
+    voice_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text('true'))
+
+
+class CharacterElevenLabsConfig(Base):
+    __tablename__ = 'character_elevenlabs_configs'
+    __table_args__ = (CheckConstraint('stability BETWEEN 0 AND 1', name='valid_stability'), CheckConstraint('similarity_boost BETWEEN 0 AND 1', name='valid_similarity_boost'))
+    character_id: Mapped[UUID] = mapped_column(ForeignKey('characters.id', ondelete='CASCADE'), primary_key=True)
+    voice_id: Mapped[str | None] = mapped_column(ForeignKey('elevenlabs_voices.voice_id', ondelete='RESTRICT'))
+    model_id: Mapped[str] = mapped_column(Text, default='eleven_v4', server_default='eleven_v4')
+    stability: Mapped[Decimal] = mapped_column(Numeric, default=.5, server_default='.5')
+    similarity_boost: Mapped[Decimal] = mapped_column(Numeric, default=.75, server_default='.75')
 
 
 class ChapterCharacter(Base):

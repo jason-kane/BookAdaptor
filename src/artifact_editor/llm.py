@@ -68,6 +68,8 @@ def configure_character_voice(chapter, character_name: str, *, force: bool = Fal
     character = characters.get_character(chapter, character_name)
     if not character:
         raise ValueError(f"Character {character_name} could not be loaded")
+    if (character.get('tts_engine') or 'kokoro') != 'kokoro':
+        return character
     if not force and any(
         isinstance(voice, dict) and int(voice.get("strength", 0) or 0) > 0
         for voice in character.get("voices", [])
@@ -189,10 +191,7 @@ def set_cached_prompt(prompt, content, format="json"):
 
 
 def str_prompt_old(prompt, system_prompt="You are a helpful assistant.", force=False):
-    log.info(
-        "Processing: %s",
-        json.dumps({"prompt": prompt, "system_prompt": system_prompt, "force": force}),
-    )
+    log.info("Running legacy LLM prompt")
     content = None
     if not (content := get_cached_prompt(prompt, format="str", force=force)):
         with tempfile.TemporaryDirectory() as tmpdirname:
@@ -207,7 +206,7 @@ def str_prompt_old(prompt, system_prompt="You are a helpful assistant.", force=F
 
         set_cached_prompt(prompt, content, format="str")
 
-    log.info("LLM responce is: %s", content)
+    log.info("Legacy LLM response received")
     return content
 
 
@@ -221,7 +220,7 @@ def text_2_audio(
     queue_only: bool = False,
 ) -> str | dict:
     """
-    Submit a new ComfyUI api job to generate audio from this text.
+    Generate audio using the character's configured speech provider.
 
     Args:
         chapter (Chapter): The chapter object containing context for the audio generation.
@@ -243,6 +242,31 @@ def text_2_audio(
 
     # Ensure one persistent, randomized blend exists for the character.
     character_dict = configure_character_voice(chapter, character_name)
+
+    engine = character_dict.get('tts_engine') or 'kokoro'
+    if engine.startswith('source:'):
+        from artifact_editor.tts.source_audio import extract
+        extract(chapter, phrase_xml, wavfile, engine.removeprefix('source:'))
+        if queue_only:
+            return {'ready': True, 'wavfile': wavfile, 'outputfile': wavfile}
+        return wavfile
+    if engine == 'elevenlabs':
+        from artifact_editor.tts.elevenlabs import synthesize
+        # Phrase IPA overrides are Kokoro-specific. Leave them in the chapter
+        # so they are available if the speaker switches back to Kokoro, but do
+        # not block ElevenLabs from speaking the phrase's written text.
+        # The paid provider cache deliberately survives force=True, which the
+        # application uses for ordinary phrase and chapter regeneration.
+        spoken_text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', spoken_text)
+        spoken_text = spoken_text.replace('[', '').replace(']', '')
+        synthesize(spoken_text.strip().replace('\n', ' '), character_dict, wavfile)
+        # Kokoro sidecars must never be reused for a different speech engine.
+        Path(wavfile.replace('.wav', '.pronunciation.txt')).unlink(missing_ok=True)
+        if queue_only:
+            return {'ready': True, 'wavfile': wavfile, 'outputfile': wavfile}
+        return wavfile
+    if engine != 'kokoro':
+        raise ValueError(f'Unknown TTS engine: {engine}')
 
     outputfile = os.path.join(
         const.COMFY_DIRS["artifactserver"]["OUTPUT_DIR"],

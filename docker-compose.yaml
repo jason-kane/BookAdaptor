@@ -263,6 +263,8 @@ services:
       - /workspace/node_modules
 
   artifactserver:
+    env_file:
+      - ${BOOKADAPTOR_ENV_FILE:-.env.local}
     profiles: ["on-demand"]
     image: bookadaptor-app:latest
     build:
@@ -446,6 +448,8 @@ services:
       - home-network
 
   video_worker:
+    env_file:
+      - ${BOOKADAPTOR_ENV_FILE:-.env.local}
     profiles: ["on-demand"]
     image: bookadaptor-app:latest
     depends_on:
@@ -496,6 +500,8 @@ services:
   # Coordinates asset preparation without occupying a GPU worker while waiting
   # for CPU frames or dependent LLM/image/audio workflows.
   render_worker:
+    env_file:
+      - ${BOOKADAPTOR_ENV_FILE:-.env.local}
     profiles: ["on-demand"]
     image: bookadaptor-app:latest
     depends_on:

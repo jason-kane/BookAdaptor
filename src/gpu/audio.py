@@ -40,6 +40,14 @@ def _create_audio_kokoro(
     )
     [Kokoro](/kˈOkəɹO/)
     """
+    engine = character.get('tts_engine') or 'kokoro'
+    if engine == 'elevenlabs':
+        from artifact_editor.tts.elevenlabs import synthesize
+        # Local pronunciation markup is not part of the provider's text API.
+        plain_text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', text)
+        return synthesize(plain_text, character, wavfile), ''
+    if engine != 'kokoro':
+        raise ValueError('Unknown TTS engine')
     import soundfile as sf
     from kokoro_onnx import Kokoro
     from misaki import en
@@ -187,6 +195,16 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
     if phrase_xml is None:
         log.error("No <phrase> tag found in xml_text")
         return []
+    from artifact_editor.tts.source_audio import tokens as spoken_tokens
+    if phrase_xml.get('type') != 'dinkus' and not spoken_tokens(phrase_xml.get_text(' ')):
+        return []
+    source_character = characters.get_character(chapter, phrase_xml.get('speaker', 'Narrator')) or {}
+    source_engine = source_character.get('tts_engine', '')
+    if source_engine.startswith('source:'):
+        from artifact_editor.tts.source_audio import extract
+        wavfile = os.path.join(audiodir, 'page_0.wav')
+        extract(chapter, phrase_xml, wavfile, source_engine.removeprefix('source:'))
+        return [wavfile]
     out = []
     index = 0
        

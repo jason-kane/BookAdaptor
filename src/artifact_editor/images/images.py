@@ -41,6 +41,8 @@ from text_to_image.registry import registry as t2i_registry
 from .scene import const as scene_const
 from .scene import scene
 
+from artifact_editor.db.models import Character
+
 log = logger.log(__name__)
 
 # how many characters are allowed in each meta setting

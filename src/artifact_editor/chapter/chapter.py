@@ -1,4 +1,3 @@
-from pathlib import Path
 import base64
 import glob
 import json
@@ -8,35 +7,40 @@ import re
 import shutil
 import subprocess
 import traceback
-from hashlib import md5
-from typing import Any, Generator, Iterable
 import uuid
-
-import numpy as np
-from bs4 import BeautifulSoup, ResultSet, Tag
-from flask import g, url_for
-from PIL import Image
+from hashlib import md5
+from pathlib import Path
+from typing import Any, Generator, Iterable
 
 import comfy
 import const
 import logger
+import numpy as np
+from bs4 import BeautifulSoup, ResultSet, Tag
+from flask import g, url_for
+from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from styler import styles
+
+import artifact_editor.db.session as session
 from artifact_editor import (
     camera,
     config,
     tools,
 )
-from artifact_editor.author.author import Author
+from artifact_editor.author.author import Author as AuthorOld
+from artifact_editor.characters import characters
+from artifact_editor.db.models import Author, Book, Chapter as ChapterModel
 from artifact_editor.masterplan import masterplan
 from artifact_editor.phrases.pronunciation.pronunciation import (
     get_global_pronunciations,
 )
-from styler import styles
 from artifact_editor.textoviva.textoviva import Textoviva
 from artifact_editor.tools import as_float, as_int, as_str, tags_to_dict
 from artifact_editor.types import aspect
 from artifact_editor.typography import page_segment
 
-from artifact_editor.characters import characters
 from .persistence import remember_content, replace_content, save_records, uses_postgres
 
 log = logger.log(__name__)
@@ -64,9 +68,9 @@ def chapter_url_value_preprocessor(endpoint: str, values: dict[str, str | int]):
     Extract author, title, chapter_number, and language from the URL and store
     them in the Flask global context (g).
     """
-    log.info("Pulling higher nesting values", endpoint=endpoint, values=values)
+    log.debug("Pulling higher nesting values", endpoint=endpoint, values=values)
     if "author" in values:
-        g.author = Author(str(values.pop("author")))
+        g.author = AuthorOld(str(values.pop("author")))
     if "title" in values:
         g.title = str(values.pop("title"))
     if "chapter_number" in values:
@@ -117,7 +121,7 @@ def phrase_images(
 
 class Phrase:
     def __init__(self, chapter: "Chapter", phrase_xml: Tag):
-        log.info("NEW Phrase(chapter, %s)", phrase_xml)
+        log.debug("NEW Phrase(chapter, %s)", phrase_xml)
         self.attrs = []
         for attr in phrase_xml.attrs:
             self.attrs.append(attr)
@@ -157,7 +161,7 @@ class Phrase:
                     "right": as_int(self.phrase_xml.attrs["right"]),
                 }
             except KeyError:
-                log.info("No highlight dimensions cached, calculating from images...")
+                log.debug("No highlight dimensions cached, calculating from images...")
 
         paragraph = self.phrase_xml.find_parent("paragraph")
         if paragraph is None:
@@ -179,7 +183,7 @@ class Phrase:
             log.warning(f"No phrase images found matching glob: {fn}")
 
         for fn in all_phrase_images:
-            log.info("Examining %s for highlight block...", fn)
+            log.debug("Examining %s for highlight block...", fn)
             img = Image.open(fn)
 
             black_bg = Image.new("RGBA", img.size, "BLACK")
@@ -445,7 +449,7 @@ class Chapter:
     ):
         from artifact_editor.library.storage import guard_task
         guard_task({'author': author.name, 'title': title})
-        log.info("Initializing Chapter")
+        log.debug("Initializing Chapter")
         # unique key used for redis, doorway for reconstructing this chapter from a redis task.
         self.key = str(json.dumps([author.name, title, number, language]))
         self.author = author
@@ -506,7 +510,47 @@ class Chapter:
         self.subtitle = ""
 
         self.textoviva = Textoviva(self)
-        log.info("Chapter initialized complete with key", key=self.key)
+        log.debug("Chapter initialized complete with key", key=self.key)
+
+    @property
+    def book_id(self):
+        if not hasattr(self, "author") or not hasattr(self, "title"):
+            return None
+
+        if hasattr(self, "_book_id"):
+            return self._book_id
+
+        with Session(session.get_engine()) as db:
+            book_id = db.scalar(
+                select(Book.id).join(Author).where(Author.name == self.author.name, Book.title == self.title)
+            )
+        self._book_id = book_id
+        return self._book_id
+
+    @property
+    def id(self):
+        """
+        Database id for this chapter.
+        """
+        if not hasattr(self, "author") or not hasattr(self, "title") or not hasattr(self, "number"):
+            return None
+
+        if hasattr(self, "_chapter_id"):
+            return self._chapter_id
+
+        with Session(session.get_engine()) as db:
+            chapter_id = db.scalar(
+                select(ChapterModel.id)
+                .join(Book)
+                .join(Author)
+                .where(
+                    Author.name == self.author.name,
+                    Book.title == self.title,
+                    ChapterModel.number == self.number
+                )
+            )
+        self._chapter_id = chapter_id
+        return self._chapter_id
 
     def mkdirs(self):
         # make sure the basic directories exist.
@@ -584,13 +628,12 @@ class Chapter:
             ) for phrase_xml in self.find_all_tag("phrase")
         ]
 
-
     def images(self) -> Iterable[Tag]:
         return self.find_all_tag("image")
 
     def timeline(self):
         """Yield phrases and image slots in chapter document order."""
-        from .timeline import image_timings, phrase_timings, phrase_audio_missing
+        from .timeline import image_timings, phrase_audio_missing, phrase_timings
 
         self.load_xml()
         if self.soup:

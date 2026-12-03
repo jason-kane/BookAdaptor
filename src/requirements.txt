@@ -13,6 +13,7 @@ ascii_magic
 bs4
 torchao==0.12.0
 filelock
+elevenlabs
 spacy
 lxml
 Flask

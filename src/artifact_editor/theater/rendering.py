@@ -265,7 +265,12 @@ def prepare_audio_and_aspect(chapter, progress=None) -> tuple[float, str]:
                     chapter, phrase_xml, speaker, audio_filename, force=False,
                     queue_only=True,
                 )
-                if not request.get("ready"):
+                if request.get("ready"):
+                    # Providers that synthesize synchronously (such as ElevenLabs)
+                    # have already written the WAV; update the phrase metadata just
+                    # as the asynchronous workflow callback does below.
+                    chapter.textoviva.speak(chapter, phrase_xml)
+                else:
                     pending.append((index, phrase_xml, request))
 
         failures = []

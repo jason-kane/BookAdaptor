@@ -1,13 +1,16 @@
 import glob
+from html import escape
 import io
 import json
 import os
 import random
+import re
 import shutil
 import textwrap
 
 from flask import (
     Blueprint,
+    abort,
     g,
     redirect,
     render_template,
@@ -482,6 +485,19 @@ def set_has_voice(character_tag):
     return htmx.character_data(g.chapter, character)
 
 
+@bp.post("<character_tag>/actions/is_visible")
+def set_is_visible(character_tag):
+    from artifact_editor.characters.narrator import narrator_is_character
+    if character_tag == 'Narrator' and not narrator_is_character(g.chapter):
+        return 'Enable Narrator is a character in the book settings first.', 400
+    character = characters.get_character(g.chapter, character_tag)
+    if character is None:
+        return "Unknown character", 404
+    character['is_visible'] = request.form.get('is_visible', 'false').lower() == 'true'
+    characters.save_character(g.chapter, character_tag, character)
+    return htmx.character_data(g.chapter, character, request.form.get('book_scope') == 'true')
+
+
 @bp.route("<character_tag>/actions/update_description", methods=["POST"])
 def update_character_description(character_tag):
     """
@@ -541,12 +557,75 @@ def update_tts_engine(character_tag: str):
 
     tts_engine = request.form.get("tts_engine", "").strip()
 
-    # TODO: make sure it's a real engine.
-    if tts_engine:
-        character_dict["tts_engine"] = tts_engine
-        characters.save_character(g.chapter, character_tag, character_dict)
+    from artifact_editor.characters.jobs import set_voice
+    try:
+        character_dict = set_voice(g.chapter, character_tag, tts_engine)
+    except ValueError:
+        pass
 
-    return htmx.character_data(g.chapter, character_dict)
+    return htmx.character_data(g.chapter, character_dict), 200, {"HX-Trigger-After-Settle": "voiceAssignmentsChanged"}
+
+
+@bp.route("<character_tag>/actions/tts_engine_options")
+def tts_engine_options(character_tag):
+    return htmx.tts_engine_selector(g.chapter, characters.get_character(g.chapter, character_tag), character_tag)
+
+
+@bp.route("<character_tag>/actions/update_tts_setting", methods=["POST"])
+def update_tts_setting(character_tag: str):
+    """Persist a validated per-character speech provider setting."""
+    character_dict = characters.get_character(g.chapter, character_tag)
+    field = request.form.get("field", "").strip()
+    allowed = {"elevenlabs_voice_id": 128, "elevenlabs_model_id": 128}
+    if field not in allowed:
+        return "Unknown speech setting.", 400
+    value = request.form.get("value", "").strip()
+    if len(value) > allowed[field] or any(ord(char) < 32 for char in value):
+        return "Invalid speech setting.", 400
+    if field == "elevenlabs_voice_id" and value and not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        return "Invalid ElevenLabs voice ID.", 400
+    if field == "elevenlabs_model_id" and value and not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        return "Invalid ElevenLabs model ID.", 400
+    if value:
+        character_dict[field] = value
+    else:
+        character_dict.pop(field, None)
+    characters.save_character(g.chapter, character_tag, character_dict)
+    return htmx.character_data(g.chapter, character_dict), 200, {"HX-Trigger-After-Settle": "voiceAssignmentsChanged"}
+
+
+@bp.route("<character_tag>/actions/elevenlabs_voices", methods=["GET"])
+def elevenlabs_voices(character_tag: str):
+    """Load voices visible to the configured ElevenLabs account."""
+    from artifact_editor.tts.elevenlabs import list_voices
+
+    try:
+        available_voices = list_voices()
+    except (ValueError, RuntimeError) as error:
+        return f'<wa-input label="ElevenLabs voices" value="{escape(str(error))}" readonly></wa-input>'
+
+    from artifact_editor.characters.voice_usage import assignments, usage_label
+    usage = assignments(g.chapter)
+    selected = characters.get_character(g.chapter, character_tag).get("elevenlabs_voice_id", "")
+    options = ['<wa-option value="">Choose a voice</wa-option>']
+    for voice in available_voices:
+        voice_id = escape(voice["voice_id"])
+        name = escape(voice["name"])
+        category = escape(voice["category"] or "account")
+        label = f"{name} · {category}{escape(usage_label(usage, 'elevenlabs:' + voice['voice_id'], character_tag))}"
+        is_selected = " selected" if voice["voice_id"] == selected else ""
+        options.append(f'<wa-option value="{voice_id}"{is_selected}>{label}</wa-option>')
+    update_url = url_for(
+        "library.book.chapter.characters.update_tts_setting",
+        **g.chapter.kwargs, character_tag=character_tag,
+    )
+    selected = escape(str(selected))
+    return f'''<wa-select label="ElevenLabs voice" value="{selected}"
+        hx-post="{update_url}" hx-trigger="change delay:300ms"
+        hx-vals='js:{{"field":"elevenlabs_voice_id","value":this.value}}'
+        hx-target="#character_{character_tag}" hx-swap="outerHTML">
+        {"".join(options)}
+    </wa-select>'''
 
 
 # http://localhost:5000/H.%20P.%20Lovecraft/Cool%20Air/0001/characters/Esteban_Herrero/actions/update_age
@@ -660,7 +739,7 @@ def add_character():
     all_characters[character_tag] = {
         "name": character_name,
         "description": request.form.get("description", ""),
-        "tts_engine": request.form.get("tts_engine", ""),
+        "tts_engine": request.form.get("tts_engine") or "kokoro",
         "tag": character_tag,
         "voices": [],
     }
@@ -804,12 +883,17 @@ def create_audio_sample(character_tag):
         return "Character not found", 404
     log.info("Character is %s", character)
 
-    filename = characters.generate_sample_audio(
-        chapter,
-        character_tag,
-        sample_sentence=sample_sentence,
-        effects=character.get("effects", {}),
-    )
+    try:
+        filename = characters.generate_sample_audio(
+            chapter,
+            character_tag,
+            sample_sentence=sample_sentence,
+            effects=character.get("effects", {}),
+        )
+    except ValueError as error:
+        return str(error), 400
+    except RuntimeError as error:
+        return str(error), 502
     if filename is None:
         return "Character has no configured voices", 400
 

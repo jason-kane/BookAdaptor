@@ -28,6 +28,10 @@ function voice_weights_have_changed(character_name) {
         remove_button.setAttribute("disabled", "true");
     }
 }
+// HTMX can load this script again when swapping character cards.
+(() => {
+if (window.characterImageHandlersInstalled) return;
+window.characterImageHandlersInstalled = true;
 // Capture the field directly so generation includes edits still waiting to save.
 document.addEventListener('htmx:wsConfigSend', event => {
     if (event.detail.parameters.action !== 'character_image') return;
@@ -38,13 +42,26 @@ document.addEventListener('htmx:wsConfigSend', event => {
         document.getElementById(`${tag}_description`)?.focus();
         return;
     }
+    const container = (event.detail.elt || event.target)?.closest?.('[data-character-image]');
+    if (!container) return;
+    // A new click is a new request. Socket retransmissions keep this assigned ID.
+    const jobId = crypto.randomUUID().replace(/-/g, '');
+    event.detail.parameters.job_id = jobId;
     event.detail.parameters.description = description;
+    container.dataset.characterImage = jobId;
+    const status = container.querySelector('[id^="video-progress-"]');
+    if (status) {
+        status.id = `video-progress-${jobId}`;
+        status.dataset.videoJob = jobId;
+        delete status.dataset.videoState;
+        delete status.dataset.imageRefreshed;
+    }
 });
 document.addEventListener('htmx:wsAfterSend', event => {
-    const container = event.detail.elt?.closest('[data-character-image]');
+    const container = (event.detail?.elt || event.target)?.closest?.('[data-character-image]');
     if (!container) return;
     container.querySelector('wa-button').disabled = true;
-    const status = container.querySelector('[role="status"]');
+    const status = container.querySelector('[id^="video-progress-"]');
     if (status) {
         delete status.dataset.videoState;
         delete status.dataset.imageRefreshed;
@@ -62,7 +79,7 @@ document.addEventListener('htmx:wsAfterMessage', () => {
             const image = document.createElement('img');
             image.src = `${container.dataset.imageSrc}?v=${Date.now()}`;
             image.alt = 'Full-body character image';
-            image.style.cssText = 'max-width:100%;max-height:600px;object-fit:contain';
+            image.style.cssText = 'display:block;width:100%;max-height:600px;object-fit:contain;object-position:left top';
             container.querySelector('[data-character-preview]').replaceChildren(image);
             const panel = container.closest('[data-character-panel]');
             if (panel) {
@@ -76,3 +93,25 @@ document.addEventListener('htmx:wsAfterMessage', () => {
         }
     });
 });
+
+document.addEventListener('htmx:beforeRequest', event => {
+    const button = event.detail?.elt;
+    if (!button?.matches?.('[data-character-image-augment]')) return;
+    const status = button.closest('.character-image-description-picker')?.querySelector('[data-image-description-status]');
+    if (status) status.textContent = 'Inspecting the selected image…';
+});
+document.addEventListener('htmx:responseError', event => {
+    const button = event.detail?.elt;
+    if (!button?.matches?.('[data-character-image-augment]')) return;
+    const status = button.closest('.character-image-description-picker')?.querySelector('[data-image-description-status]');
+    if (status) status.textContent = event.detail.xhr?.responseText || 'Unable to inspect this image. Please try again.';
+});
+
+document.addEventListener('htmx:wsError', event => {
+    const container = (event.detail?.elt || event.target)?.closest?.('[data-character-image]');
+    if (!container) return;
+    container.querySelector('wa-button').disabled = false;
+    const status = container.querySelector('[id^="video-progress-"]');
+    if (status) status.textContent = 'Image service connection failed. Reconnect and try again.';
+});
+})();

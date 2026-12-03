@@ -10,18 +10,24 @@ from collections import defaultdict
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from artifact_editor.db.models import Author, Book, Character
+import artifact_editor.db.session as session
+
+from sqlalchemy import select
 from bs4 import BeautifulSoup, Tag
 
 if TYPE_CHECKING:
     from artifact_editor.chapter.chapter import Chapter
 
+from artifact_editor.images.h3_reference import selected
 import const
 import logger
 from artifact_editor import (
     llm,
     tools,
 )
-from artifact_editor.images import images
+# from artifact_editor.images import images
+from sqlalchemy.orm import Session
 
 log = logger.log(__name__)
 
@@ -38,22 +44,66 @@ def _get_characters_fn(chapter, is_global:bool=False):
         return os.path.join(const.LIBRARY_DIR, chapter.chapterdir, "characters.json")
 
 
-def save_characters(chapter, characters, is_global:bool=False):
-    characters_fn = _get_characters_fn(chapter, is_global=is_global)
-    directory = os.path.dirname(characters_fn)
-    os.makedirs(directory, exist_ok=True)
-    fd, temporary_fn = tempfile.mkstemp(
-        prefix=".characters-", suffix=".tmp", dir=directory
-    )
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(characters, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temporary_fn, characters_fn)
-    finally:
-        if os.path.exists(temporary_fn):
-            os.unlink(temporary_fn)
+def save_characters(chapter_or_characters, characters: dict[str, Character] | None = None,
+                    is_global: bool = False):
+    """Persist character records.
+
+    Accept the legacy ``(chapter, characters, is_global=...)`` form as well as
+    the database-backed ``(characters,)`` form.  The chapter and scope are not
+    needed here because each Character carries its book/chapter identity.
+    """
+    if characters is None:
+        characters = chapter_or_characters
+
+    # from artifact_editor.db.voices import write_voice
+
+    with Session(session.get_engine(), expire_on_commit=False) as db:
+        for tag, value in characters.items():
+            db.merge(value)
+        db.commit()
+
+    #         record = value.as_dict() if isinstance(value, Character) else dict(value)
+    #         target = db.get(Character, value.id) if isinstance(value, Character) and value.id else None
+    #         if target is None:
+    #             scope = chapter.id
+    #             target = db.scalar(select(Character).where(Character.book_id == chapter.book_id,
+    #                               Character.chapter_id == scope, Character.tag == tag))
+    #         if target is None:
+    #             target = Character(book_id=chapter.book_id, chapter_id=chapter.id,
+    #                                tag=tag, name=record.get('name', tag), age='', gender='', attributes={})
+    #             db.add(target)
+    #         target.name = record.get('name', tag)
+    #         target.description = record.get('description') or ''
+    #         target.aliases = record.get('alias', record.get('aliases', [])) or []
+    #         pronunciation_filter = record.get('pronunciation_filter', target.pronunciation_filter)
+    #         target.pronunciation_filter = int(pronunciation_filter) if pronunciation_filter not in (None, '') else None
+    #         target.attributes = dict(record.get('attributes') or {}) | {
+    #             key: item for key, item in record.items() if key not in {
+    #                 'id', 'book_id', 'chapter_id', 'tag', 'name', 'description', 'aliases',
+    #                 'reference_asset_id', 'attributes', 'age', 'gender', 'pronunciation_filter'}}
+    #         target.attributes.pop('pronunciation_filter', None)
+    #         write_voice(target, record, db)
+    #     db.commit()
+    # characters_fn = _get_characters_fn(chapter)
+    # directory = os.path.dirname(characters_fn)
+    # os.makedirs(directory, exist_ok=True)
+    # fd, temporary_fn = tempfile.mkstemp(
+    #     prefix=".characters-", suffix=".tmp", dir=directory
+    # )
+    # out_dict = {}
+    # for character_tag in characters:
+    #     value = characters[character_tag]
+    #     out_dict[character_tag] = value.as_dict() if isinstance(value, Character) else dict(value)
+
+    # try:
+    #     with os.fdopen(fd, "w") as f:
+    #         json.dump(out_dict, f, indent=2)
+    #         f.flush()
+    #         os.fsync(f.fileno())
+    #     os.replace(temporary_fn, characters_fn)
+    # finally:
+    #     if os.path.exists(temporary_fn):
+    #         os.unlink(temporary_fn)
 
 
 def save_character(chapter, character_tag, character_dict):
@@ -61,39 +111,14 @@ def save_character(chapter, character_tag, character_dict):
     Saves a character to the chapter's characters.json file.
     If the character already exists, it will be updated.
     """
-    is_global = character_dict.get('is_global', False)
-
-    if is_global:
-        global_characters = get_all_characters(chapter, is_global=True)
-        existing = global_characters.get(character_tag, {})
-        log.info(f'Saving book character {character_tag=} as {character_dict=}')
-        # A caller may hold a chapter reference after a count refresh. Merge it
-        # over the canonical record so reference-only saves cannot erase book
-        # fields such as the baseline description or voice settings.
-        global_characters[character_tag] = {**existing, **character_dict}
-        character_dict = global_characters[character_tag]
-        save_characters(chapter, global_characters, is_global=True)
-
-        # A chapter entry is an identity reference, not a second copy of the
-        # book character's mutable fields.
-        chapter_characters = get_all_characters(chapter, is_global=False)
-        previous_reference = chapter_characters.get(character_tag, {})
-        reference = {
-            "name": character_dict.get("name", character_tag),
-            "tag": character_tag,
-            "is_global": True,
-        }
-        aliases = previous_reference.get("alias", character_dict.get("alias", []))
-        if aliases:
-            reference["alias"] = aliases
-        chapter_characters[character_tag] = reference
-        save_characters(chapter, chapter_characters, is_global=False)
-        return
-
     chapter_characters = get_all_characters(chapter, is_global=False)
+    existing = chapter_characters.get(character_tag)
+    if existing:
+        from .audio import invalidate_changed_voice
+        invalidate_changed_voice(chapter, character_tag, existing, character_dict, book_wide=False)
     log.info(f'Saving chapter character {character_tag=} as {character_dict=}')
     chapter_characters[character_tag] = character_dict
-    save_characters(chapter, chapter_characters, is_global=False)
+    save_characters(chapter, chapter_characters)
 
 
 def get_all_character_names(chapter) -> list:
@@ -101,16 +126,34 @@ def get_all_character_names(chapter) -> list:
     return list(c['name'] for c in characters.values() if 'name' in c)
 
 
-def add_character(chapter, character_name, chardict=None):
+def add_character(chapter: Chapter, character_name: str, chardict=None) -> Character:
+    from artifact_editor.db.voices import VOICE_KEYS
     characters = get_all_characters(chapter)
     if chardict is None:
+        # we only have a name, choose sensible defaults
         chardict = dict(const.NARRATOR) if character_name == "Narrator" else {
-            "name": character_name, "tag": name_to_tag(character_name),
-            "tts_engine": "kokoro", "voices": [], "description": "",
+            "name": character_name,
+            "tag": name_to_tag(character_name),
+            "tts_engine": "kokoro",
+            "voices": [],
+            "description": "",
         }
-    characters[character_name] = chardict
+
+    characters[character_name] = Character(
+        book_id=chapter.book_id,
+        chapter_id=chapter.id,
+        tag=chardict.get("tag"),
+        name=chardict.get("name"),
+        description=chardict.get("description", ""),
+        aliases=chardict.get("alias", []),
+        reference_asset_id=chardict.get("reference_asset_id"),
+        attributes=chardict.get("attributes", {}),
+    )
+    characters[character_name]._voice_pending = {
+        key: value for key, value in chardict.items()
+        if key in VOICE_KEYS}
     save_characters(chapter, characters)
-    return chardict
+    return characters[character_name]
 
 
 def get_global_character(chapter, character_name) -> dict:
@@ -121,77 +164,44 @@ def get_global_character(chapter, character_name) -> dict:
             return all_characters[character_tag]
 
 
-def get_character(chapter, character_name) -> dict:
-    """
-    We might be global, don't make assumptions.
-    """
+def get_character(chapter: Chapter, character_name: str) -> Character | None:
     log.info(f'get_character(chapter, {character_name=}) called by: %s', inspect.stack()[1].function)
     if character_name == "":
         log.error("Character name is empty")
         return None
 
-    if chapter is None:
-        log.error("Chapter is None")
-        return None
-
-    character = None
-
     characters = get_all_characters(chapter)
-    # Phrase speakers may already be canonical book tags while the chapter
-    # catalog contains only aliases or references. Prefer that stable identity
-    # before attempting display-name resolution, which can be ambiguous after
-    # character merges.
-    global_characters = {}
-    if character_name in characters:
-        character_tag = character_name
-    else:
-        global_characters = get_all_characters(chapter, is_global=True)
-        if character_name in global_characters:
-            character_tag = character_name
-        else:
-            try:
-                character_tag = resolve_character_tag(characters, character_name)
-            except ValueError:
-                character_tag = resolve_character_tag(global_characters, character_name)
-            if character_tag is None:
-                character_tag = resolve_character_tag(global_characters, character_name)
-    character = characters.get(character_tag)
-    if character is None and character_tag in global_characters:
-        character = global_characters[character_tag]
-
-    if character and character.get('is_global', False):
-        global_character = get_all_characters(chapter, is_global=True).get(character_tag)
-        if global_character:
-            character = {**global_character, 'alias': character.get('alias', [])}
+    character = characters.get(character_name)
 
     if character is None:
         log.error(f"Unknown character: {character_name=} {chapter=}")
         character_tag = name_to_tag(character_name)
         if not character_tag or '(' in character_tag:
             raise ValueError('Invalid character name')
+
         return add_character(chapter, character_tag, {
             'name': character_name, 'tag': character_tag, 'description': '',
             'tts_engine': 'kokoro', 'voices': [], 'alias': [],
         })
     
-    if 'number_of_appearances' not in character:
-        was_global = character.get('is_global', False)
-        chapter_aliases = character.get('alias', [])
-        # no no, well, not quite.  we don't want to reset this
-        # we want to recalculate it.  This thing takes care of itself.
-        characters = number_of_appearances(chapter, characters)
-        # A canonical book speaker may have no chapter reference yet. Keep
-        # its voice/identity when the chapter-only count refresh omits it.
-        character = characters.get(character_tag, character)
-        if was_global:
-            global_character = get_all_characters(chapter, is_global=True).get(character_tag)
-            if global_character:
-                character = {
-                    **global_character,
-                    "alias": chapter_aliases,
-                    "audio_appearances": character.get("audio_appearances", 0),
-                    "visual_appearances": character.get("visual_appearances", 0),
-                }
+    # if 'number_of_appearances' not in character:
+    #     was_global = character.get('is_global', False)
+    #     chapter_aliases = character.get('alias', [])
+    #     # no no, well, not quite.  we don't want to reset this
+    #     # we want to recalculate it.  This thing takes care of itself.
+    #     characters = number_of_appearances(chapter, characters)
+    #     # A canonical book speaker may have no chapter reference yet. Keep
+    #     # its voice/identity when the chapter-only count refresh omits it.
+    #     character = characters.get(character_tag, character)
+    #     if was_global:
+    #         global_character = get_all_characters(chapter, is_global=True).get(character_tag)
+    #         if global_character:
+    #             character = {
+    #                 **global_character,
+    #                 "alias": chapter_aliases,
+    #                 "audio_appearances": character.get("audio_appearances", 0),
+    #                 "visual_appearances": character.get("visual_appearances", 0),
+    #             }
 
     return character
 
@@ -731,9 +741,6 @@ def get_all_characters(chapter, is_global: bool = False) -> dict:
     if migrated_voice_id:
         save_characters(chapter, characters, is_global=is_global)
 
-    # TODO:
-    # Fix this.  I liked it.
-    #
     if not is_global and not all(
         (
             'audio_appearances' in characters[tag] and 
