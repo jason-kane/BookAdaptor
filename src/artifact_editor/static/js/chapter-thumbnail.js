@@ -93,6 +93,7 @@
             small.height = Math.round(small.width * height / width);
             small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
             find('download').disabled = false;
+            find('save').disabled = false;
             status.textContent = `${width} × ${height} pixels · ${find('format').value.toUpperCase()}`;
         }
         find('capture').addEventListener('click', () => {
@@ -181,6 +182,28 @@
         }
         find('guides').addEventListener('change', () => {
             find('overlay').hidden = !find('guides').checked;
+        });
+        find('save').addEventListener('click', async () => {
+            if (!source) return;
+            const button = find('save');
+            button.disabled = true;
+            status.textContent = 'Saving chapter thumbnail…';
+            try {
+                const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+                if (!blob) throw new Error('Could not create the thumbnail image.');
+                const response = await fetch(workshop.dataset.saveUrl, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'image/png'},
+                    body: blob,
+                });
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(result.error || 'Could not save the chapter thumbnail.');
+                status.textContent = 'Chapter thumbnail saved. It will appear in the book’s Chapters tab.';
+            } catch (error) {
+                status.textContent = error.message || 'Could not save the chapter thumbnail. Try again.';
+            } finally {
+                button.disabled = !source;
+            }
         });
         find('download').addEventListener('click', () => {
             if (!source) return;

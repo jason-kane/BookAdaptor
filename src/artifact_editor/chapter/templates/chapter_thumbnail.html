@@ -1,4 +1,5 @@
-<div class="wa-stack wa-gap-m" id="chapter-thumbnail-workshop" data-filename="{{ chapter.nice }}-thumbnail.png">
+<div class="wa-stack wa-gap-m" id="chapter-thumbnail-workshop" data-filename="{{ chapter.nice }}-thumbnail.png"
+    data-save-url="{{ url_for('library.book.chapter.set_chapter_thumbnail', **chapter.kwargs) }}">
     <div>
         <h3>Thumbnail workshop</h3>
         <p>Create a 1280 × 720 still for YouTube, or keep the chapter video’s resolution. Pause Textoviva on a frame, then capture it here, or choose an image to fill the frame.</p>
@@ -49,7 +50,10 @@
         <wa-option value="png">PNG · lossless</wa-option>
         <wa-option value="jpeg">JPEG · smaller file</wa-option>
     </wa-select>
-    <wa-button type="button" variant="brand" data-thumbnail-download disabled>Download thumbnail</wa-button>
+    <div class="wa-cluster">
+        <wa-button type="button" variant="brand" data-thumbnail-save disabled>Set as Chapter Thumbnail</wa-button>
+        <wa-button type="button" data-thumbnail-download disabled>Download thumbnail</wa-button>
+    </div>
     <small>Exports must be under 2 MB. If a PNG is too large, choose JPEG.</small>
     <wa-details summary="Design and testing checklist">
         <ul>
@@ -60,5 +64,5 @@
             <li>Download 2–3 different designs and compare them with YouTube Studio’s thumbnail testing tools.</li>
         </ul>
     </wa-details>
-    <small>The image is cropped to fill the output frame. Download your finished still before leaving this page.</small>
+    <small>The image is cropped to fill the output frame. Setting it as the Chapter Thumbnail also updates its image in the book’s Chapters tab.</small>
 </div>

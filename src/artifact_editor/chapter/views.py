@@ -131,6 +131,48 @@ def set_chapter_cover():
     )
 
 
+@bp.route("/set_chapter_thumbnail", methods=["POST"])
+def set_chapter_thumbnail():
+    """Save the thumbnail workshop export as the chapter cover image."""
+    from PIL import Image, UnidentifiedImageError
+
+    maximum_bytes = 20 * 1024 * 1024
+    if request.content_length and request.content_length > maximum_bytes:
+        return jsonify(error="Thumbnail image must be smaller than 20 MB."), 413
+    if request.mimetype != "image/png":
+        return jsonify(error="Send the thumbnail as a PNG image."), 415
+
+    data = request.stream.read(maximum_bytes + 1)
+    if not data or len(data) > maximum_bytes:
+        return jsonify(error="Thumbnail image must be nonempty and smaller than 20 MB."), 413
+    try:
+        with Image.open(BytesIO(data)) as original:
+            if original.format != "PNG":
+                return jsonify(error="Send the thumbnail as a PNG image."), 415
+            if original.width * original.height > 25_000_000:
+                return jsonify(error="Thumbnail image is too large."), 413
+            original.load()
+            thumbnail = original.convert("RGB")
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        return jsonify(error="The uploaded thumbnail is not a valid PNG image."), 400
+
+    chapter_dir = (Path(const.LIBRARY_DIR) / g.chapter.chapterdir).resolve()
+    chapter_dir.mkdir(parents=True, exist_ok=True)
+    destination = chapter_dir / "cover.png"
+    target = destination.resolve(strict=False)
+    if not target.is_relative_to(chapter_dir):
+        return jsonify(error="Chapter thumbnail path is invalid."), 400
+    fd, temporary = tempfile.mkstemp(prefix=".cover-", suffix=".png", dir=chapter_dir)
+    os.close(fd)
+    try:
+        thumbnail.save(temporary, format="PNG", optimize=True)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return jsonify(saved=True)
+
+
 @bp.route("/set_mood", methods=["PUT"])
 def set_mood():
     new_mood = request.form.get("mood")

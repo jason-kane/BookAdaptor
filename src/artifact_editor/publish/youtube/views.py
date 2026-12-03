@@ -39,6 +39,10 @@ def base():
                     description=description_default(book_title, author_name, chapter_title,
                                                     chapter.number, chapter.load_txt(), chapter.config))
     settings.update(load_settings(chapter))
+    from artifact_editor.chapter.sound_effects import sound_credits
+    credits = sound_credits(chapter)
+    if credits and credits not in settings['description']:
+        settings['description'] += '\n\nSound effects:\n' + credits
     for field, options in (('title_category', 'title_categories'), ('title_format', 'title_formats')):
         if settings[field] and settings[field] not in defaults[options]:
             defaults[options] += (settings[field],)
