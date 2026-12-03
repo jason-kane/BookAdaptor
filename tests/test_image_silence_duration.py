@@ -82,7 +82,7 @@ class ImageSilenceDurationTests(unittest.TestCase):
                      'masterplan.py', 'exec'), scope)
         words = scope['words']
         self.assertEqual([(w.start_frame, w.end_frame, w.frames) for w in words],
-                         [(0, 13, 14), (14, 25, 12)])
+                         [(0, 1, 2), (2, 13, 12), (14, 25, 12)])
         # Every frame, including the final pause, has exactly one highlight.
         for frame in range(26):
             self.assertEqual(sum(w.start_frame <= frame <= w.end_frame for w in words), 1)

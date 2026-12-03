@@ -16,7 +16,7 @@ class FrameExtractionTests(unittest.TestCase):
         source = Path(__file__).parents[1] / 'src/artifact_editor/tools.py'
         function = next(n for n in ast.parse(source.read_text()).body
                         if isinstance(n, ast.FunctionDef) and n.name == 'extract_frames')
-        ns = dict(os=os, shutil=shutil, subprocess=subprocess,
+        ns = dict(fcntl=__import__('fcntl'), glob=__import__('glob'), os=os, shutil=shutil, subprocess=subprocess,
                   const=SimpleNamespace(FPS=25), log=MagicMock())
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), 'exec'), ns)
         with tempfile.TemporaryDirectory() as temp:
@@ -29,8 +29,13 @@ class FrameExtractionTests(unittest.TestCase):
             for name in ['frame_0001.png', 'frame_000001.png', 'frame_999999.png', 'done.flag']:
                 (frames / name).write_bytes(b'stale')
             ns['extract_frames'](str(clip), str(frames))
-            self.assertEqual(sorted(p.name for p in frames.iterdir()),
+            self.assertEqual(sorted(p.name for p in frames.glob('frame_*.png')),
                              [f'frame_{i:06d}.png' for i in range(1, 26)])
-            with self.assertRaises(subprocess.CalledProcessError):
+            self.assertTrue((frames / '.extract-complete').is_file())
+            with self.assertRaises(FileNotFoundError):
                 ns['extract_frames'](str(root / 'missing.mp4'), str(frames))
+            self.assertTrue(frames.is_dir())
+            broken = root / 'broken.mp4'; broken.write_bytes(b'invalid video')
+            with self.assertRaises(subprocess.CalledProcessError):
+                ns['extract_frames'](str(broken), str(frames))
             self.assertFalse(frames.exists())

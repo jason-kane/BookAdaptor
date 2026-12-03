@@ -27,6 +27,9 @@ class HighlightBoundsTests(unittest.TestCase):
             data = np.full((10, 12, 4), 255, dtype=np.uint8)
             data[3:6, 2:8] = [0, 0, 10, 255]
             Image.fromarray(data).save(Path(temp) / 'chapter.rainbow-1.png')
+            text_layer = np.zeros_like(data)
+            text_layer[3:6, 2:8] = [0, 0, 0, 255]
+            Image.fromarray(text_layer).save(Path(temp) / 'chapter-1.png')
             fake = SimpleNamespace(chapterdir='', language='',
                                    index_to_highlight_color=lambda index: (0, 0, index + 10),
                                    phrases=lambda: [SimpleNamespace(phrase_xml=tag)
@@ -37,6 +40,8 @@ class HighlightBoundsTests(unittest.TestCase):
             self.assertEqual(bounds, [0, 0, 0, 0])
             self.assertEqual(scope['get_bottom_height'](fake), 5)
             soup.find('phrase', index='0').decompose()
+            self.assertEqual(scope['get_bottom_height'](fake), 5)
+            Image.fromarray(np.zeros_like(data)).save(Path(temp) / 'chapter-1.png')
             self.assertEqual(scope['get_bottom_height'](fake), 0)
             soup.find('phrase', index='1').decompose()
             self.assertEqual(scope['get_bottom_height'](fake), 0)
