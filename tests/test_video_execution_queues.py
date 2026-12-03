@@ -137,7 +137,8 @@ def test_render_is_durable_before_worker_startup_can_disconnect_request(monkeypa
                      VIDEO_EVENTS=VIDEO_EVENTS, enqueue_task=enqueue_task,
                      redis_connection=lambda: client, progress_html=lambda status: "queued")
     load_functions('src/websocket/server.py', {'handle_websocket'}, namespace)
-    with pytest.raises(SystemExit, match='replaced caller'):
+    from flask import Flask
+    with Flask(__name__).test_request_context('/'), pytest.raises(SystemExit, match='replaced caller'):
         namespace['handle_websocket'](socket)
     args = client.eval.call_args.args
     assert args[3] == RENDER_QUEUE
@@ -190,7 +191,7 @@ def test_gpu_queue_exposes_parent_identity_for_dependency_connectors():
 
 
 def test_audio_assembly_ignores_textless_noise_even_with_a_cached_audio_source(tmp_path):
-    ns = load_functions('src/artifact_editor/chapter/timeline.py', {'chapter_audio_tracks'}, {'Path': Path})
+    ns = load_functions('src/artifact_editor/chapter/timeline.py', {'chapter_audio_tracks', 'phrase_requires_audio'}, {'Path': Path})
     soup = BeautifulSoup('<chapter><paragraph index="0"><phrase index="0" src="first.wav">'
         'First</phrase><phrase index="1" src="empty-noise.wav"/>'
         '<phrase index="2" src="punctuation-noise.wav">. —</phrase></paragraph></chapter>', 'xml')
@@ -200,7 +201,7 @@ def test_audio_assembly_ignores_textless_noise_even_with_a_cached_audio_source(t
 
 
 def test_missing_phrase_audio_fails_instead_of_silently_shortening_chapter(tmp_path):
-    ns = load_functions('src/artifact_editor/chapter/timeline.py', {'chapter_audio_tracks'},
+    ns = load_functions('src/artifact_editor/chapter/timeline.py', {'chapter_audio_tracks', 'phrase_requires_audio'},
                         {'Path': Path})
     soup = BeautifulSoup('<chapter><paragraph index="0"><phrase index="0" src="first.wav">'
                          'First</phrase><phrase index="1">Last words</phrase></paragraph></chapter>', 'xml')

@@ -28,7 +28,7 @@ def prepared_chapter(monkeypatch, tmp_path):
     )
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path), FPS=25))
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.timeline', SimpleNamespace(
-        phrase_audio_missing=lambda *args: False, image_timings=lambda _: {'0': {'frames': 100}}))
+        phrase_audio_missing=lambda *args: False, phrase_requires_audio=lambda phrase: True, image_timings=lambda _: {'0': {'frames': 100}}))
     monkeypatch.setitem(sys.modules, 'artifact_editor.images.animation_source', SimpleNamespace(
         animation_frame_count=lambda *args: 100))
     modules = []

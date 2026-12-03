@@ -23,7 +23,7 @@ def function(relative, name, **values):
     tree = ast.parse(path.read_text())
     node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
     node.decorator_list = []
-    scope = dict(json=json, os=os, html=html, re=re, shutil=shutil, uuid=uuid,
+    scope = dict(hashlib=values.pop('hashlib', __import__('hashlib')), json=json, os=os, html=html, re=re, shutil=shutil, uuid=uuid,
         Tag=Tag, Chapter=object, log=Mock(), request=flask.request, g=flask.g, **values)
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), scope)
     return scope[name]
@@ -129,6 +129,7 @@ def test_audio_workflow_prefers_only_user_corrected_ipa(tmp_path, monkeypatch, o
     prepare = function('src/artifact_editor/llm.py', 'text_2_audio',
         characters=SimpleNamespace(get_character=lambda *a: {'voices': [{'id': 'am_adam', 'strength': 95}]}),
         const=SimpleNamespace(COMFY_DIRS={'artifactserver': {'INPUT_DIR': str(input_dir), 'OUTPUT_DIR': str(output_dir)}, 'comfyui': {'OUTPUT_DIR': '/output'}}),
+        configure_character_voice=lambda *args: {'voices': [{'id': 'am_adam', 'strength': 95}]},
         _kokoro_language=lambda character: 'English (American)')
     # An old output cache must not win over the manual correction.
     if override:

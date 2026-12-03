@@ -13,14 +13,28 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
-def test_incomplete_stage_blocks_without_reading_assets():
-    chapter = SimpleNamespace(images=Mock())
-    assert module.video_prerequisite(chapter, 'Must add missing images first') == 'Must add missing images first'
+@pytest.fixture(autouse=True)
+def ready_audio(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path), FPS=24))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.timeline', SimpleNamespace(
+        phrase_audio_missing=lambda *args: False, phrase_requires_audio=lambda phrase: True))
+
+
+def ready_chapter(**values):
+    defaults = dict(config={'character_attributions_verified': True},
+                    get_xml=lambda: BeautifulSoup('<chapter><phrase index="0">Hello.</phrase></chapter>', 'xml'))
+    defaults.update(values)
+    return SimpleNamespace(**defaults)
+
+
+def test_unimported_chapter_blocks_without_reading_assets():
+    chapter = ready_chapter(images=Mock(), get_xml=lambda: BeautifulSoup('<chapter/>', 'xml'))
+    assert module.video_prerequisite(chapter) == 'Must import chapter first'
     chapter.images.assert_not_called()
 
 
 def test_missing_still_blocks_even_with_completed_milestones():
-    chapter = SimpleNamespace(images=lambda: [{}], get_image_filename=lambda _: None)
+    chapter = ready_chapter(images=lambda: [{}], get_image_filename=lambda _: None)
     assert module.video_prerequisite(chapter) == 'Must finish generating missing images first'
 
 
@@ -32,9 +46,10 @@ def test_video_requires_sufficient_animation_unless_image_opts_out(monkeypatch, 
     still = tmp_path / 'still.png'
     still.touch()
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path), FPS=24))
-    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.timeline', SimpleNamespace(image_timings=lambda _: {'0': {'frames':24}}))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.timeline', SimpleNamespace(image_timings=lambda _: {'0': {'frames':24}},
+        phrase_audio_missing=lambda *args: False, phrase_requires_audio=lambda phrase: True))
     monkeypatch.setitem(sys.modules, 'artifact_editor.images.animation_source', SimpleNamespace(animation_frame_count=lambda *args: count))
-    chapter = SimpleNamespace(images=lambda: [image], get_image_filename=lambda _: str(still),
-        get_xml=lambda: None, get_paragraph_dir=lambda _: 'paragraph')
+    chapter = ready_chapter(images=lambda: [image], get_image_filename=lambda _: str(still),
+        get_paragraph_dir=lambda _: 'paragraph')
     reason = module.video_prerequisite(chapter)
     assert bool(reason) == expected

@@ -87,11 +87,11 @@ def test_shared_voice_command_validates_before_saving(library, monkeypatch):
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters',
         SimpleNamespace(get_character=get, save_character=save))
     monkeypatch.setitem(sys.modules, 'artifact_editor.tts.source_audio',
-        SimpleNamespace(sources=lambda _: ['Paul Harvey']))
+        SimpleNamespace(sources=lambda _, tag=None: ['Paul Harvey']))
     ch = control.chapter_identity('Author', 'Book', 1)
     with pytest.raises(ValueError):
         set_voice(ch, 'Narrator', 'source:Missing')
-    get.assert_not_called()
+    get.assert_called_once_with(ch, 'Narrator')
     save.assert_not_called()
     result = set_voice(ch, 'Narrator', 'source:Paul Harvey')
     assert result['tts_engine'] == 'source:Paul Harvey'

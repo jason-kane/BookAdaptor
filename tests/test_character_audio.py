@@ -235,6 +235,8 @@ def test_book_regeneration_visits_only_matching_chapters(tmp_path, monkeypatch, 
 @pytest.mark.parametrize('engine', ['kokoro', 'source:Paul Harvey'])
 def test_regenerate_button_queues_only_when_worker_supports_it(monkeypatch, ready, engine):
     import flask
+    monkeypatch.setitem(sys.modules, 'artifact_editor.tts.source_audio',
+        SimpleNamespace(sources=lambda *args: ['Paul Harvey']))
     chapter = SimpleNamespace(author=SimpleNamespace(name='Author'), title='Book',
                               number=1, language='english')
     client = SimpleNamespace(get=lambda _: '1' if ready else None, close=Mock())
@@ -272,6 +274,8 @@ def test_regenerate_button_queues_only_when_worker_supports_it(monkeypatch, read
 
 def test_regenerate_startup_error_is_shown_without_http_500_or_enqueuing(monkeypatch):
     import flask
+    monkeypatch.setitem(sys.modules, 'artifact_editor.tts.source_audio',
+        SimpleNamespace(sources=lambda *args: ['Paul Harvey']))
     chapter = SimpleNamespace(author=SimpleNamespace(name='Author'), title='Book',
                               number=1, language='english')
     client = SimpleNamespace(get=lambda _: None, close=Mock())

@@ -122,6 +122,8 @@ def test_invalidated_mp4s_and_extracted_frames_cannot_be_rediscovered(tmp_path,m
 
 
 def test_partial_audio_batch_persists_successful_timing_before_raising(tmp_path,monkeypatch):
+    monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters', SimpleNamespace(
+        get_character=lambda *args: {'tts_engine': 'kokoro'}))
     xml=BeautifulSoup('<chapter><paragraph><phrase index="1" speaker="Sad_man" frames="10" duration="1">one</phrase>'
                       '<phrase index="2" speaker="Sad_man" frames="10" duration="1">two</phrase></paragraph></chapter>','xml')
     phrases={phrase['index']:phrase for phrase in xml.find_all('phrase')}
