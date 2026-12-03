@@ -10,7 +10,7 @@ import sys
 import pytest
 
 
-def run_pipeline(monkeypatch, failures=()):
+def run_pipeline(monkeypatch, failures=(), director_error=False):
     path = Path(__file__).resolve().parents[1] / 'src/websocket/server.py'
     tree = ast.parse(path.read_text())
     branch = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
@@ -21,6 +21,8 @@ def run_pipeline(monkeypatch, failures=()):
     def operation(name, result=None):
         def perform(*args, **kwargs):
             calls.append((name, kwargs))
+            if name == 'director' and director_error:
+                raise ValueError('Director found unresolved narrative errors')
             if kwargs.get('progress'):
                 kwargs['progress'](50, name)
             return result
@@ -30,6 +32,8 @@ def run_pipeline(monkeypatch, failures=()):
         extract_all_description_timelines=operation('appearances', {'failures': failures})))
     monkeypatch.setitem(sys.modules, 'artifact_editor.props.props', SimpleNamespace(extract_props=operation('props')))
     monkeypatch.setitem(sys.modules, 'artifact_editor.images.images', SimpleNamespace(generate_missing_metadata=operation('metadata')))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.director', SimpleNamespace(direct_chapter=operation('director')))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.images.source_layout', SimpleNamespace(prepare_chapter_sources=Mock()))
     monkeypatch.setitem(sys.modules, 'artifact_editor.phrases.phrases', SimpleNamespace(generate_all_audio=operation('audio')))
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.timeline', SimpleNamespace(place_image_slots=operation('slots')))
     import importlib.util
@@ -52,10 +56,10 @@ def test_add_all_prepares_all_assets_in_order_without_assembling_video(monkeypat
     run, calls, progress = run_pipeline(monkeypatch)
     run()
     assert [name for name, _ in calls] == [
-        'characters', 'assign', 'appearances', 'audio', 'slots', 'props', 'metadata', 'animations', 'images', 'animations']
+        'characters', 'assign', 'appearances', 'audio', 'slots', 'props', 'metadata', 'director', 'images', 'animations']
     animation_calls = [options for name, options in calls if name == 'animations']
-    assert animation_calls[0]['prepare_prompts_only'] is True
-    assert 'prepare_prompts_only' not in animation_calls[1]
+    assert len(animation_calls) == 1
+    assert 'prepare_prompts_only' not in animation_calls[0]
     options = dict(calls)
     assert options['assign']['reassign_all'] is True
     assert options['audio']['force'] is False
@@ -75,3 +79,11 @@ def test_appearance_failure_stops_before_audio_and_does_not_report_success(monke
         run()
     assert [name for name, _ in calls] == ['characters', 'assign', 'appearances']
     assert all(call.args[-1] != 'complete' for call in progress.call_args_list)
+
+
+def test_unresolved_director_review_stops_before_any_visual_generation(monkeypatch):
+    run, calls, progress = run_pipeline(monkeypatch, director_error=True)
+    with pytest.raises(ValueError, match='unresolved narrative errors'):
+        run()
+    assert calls[-1][0] == 'director'
+    assert not any(name in {'images', 'animations'} for name, _ in calls)

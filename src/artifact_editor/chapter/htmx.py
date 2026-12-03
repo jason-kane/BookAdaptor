@@ -21,18 +21,34 @@ def import_button(chapter: Chapter):
     import json
     import uuid
 
-    job_id = uuid.uuid4().hex
-    task = escape(json.dumps({
-        "action": "chapter_import", "job_id": job_id,
-        "author": chapter.author.name, "title": chapter.title,
-        "chapter_number": chapter.number, "language": chapter.language,
-    }))
-    return f"""<div class="wa-stack" hx-ext="ws" ws-connect="{websocket_url()}"
+    from .import_state import split_fingerprint
+    from .workflow import prerequisite_message
+    controls = []
+    for action, label, button_id in (
+        ('chapter_split_phrases', 'Split into phrases', 'split_phrases_btn'),
+        ('chapter_import', 'Import phrases', 'import_btn'),
+    ):
+        job_id = uuid.uuid4().hex
+        reason = ('Phrases are already split. Use Remove all Phrases to split again.'
+                  if action == 'chapter_split_phrases' and split_fingerprint(chapter)
+                  else prerequisite_message(chapter, action))
+        disabled = ' disabled' if reason else ''
+        tooltip = f' title="{escape(reason)}"' if reason else ''
+        task = escape(json.dumps({
+            "action": action, "job_id": job_id,
+            "author": chapter.author.name, "title": chapter.title,
+            "chapter_number": chapter.number, "language": chapter.language,
+        }))
+        controls.append(f"""<div class="wa-stack" hx-ext="ws" ws-connect="{websocket_url()}"
         data-chapter-import="{job_id}">
-        <wa-button id="import_btn" ws-send hx-trigger="click" hx-vals='{task}'
-            variant="neutral" appearance="accent" size="medium">Import Chapter</wa-button>
+        <wa-button id="{button_id}" ws-send hx-trigger="click" hx-vals='{task}'
+            data-workflow-action="{action}"{disabled}{tooltip}
+            variant="neutral" appearance="accent" size="medium">{label}</wa-button>
         <div id="video-progress-{job_id}" role="status" aria-live="polite"></div>
-    </div>"""
+    </div>""")
+    return ''.join(controls) + f"""<wa-button variant="danger" appearance="accent"
+        hx-post="{url_for('library.book.chapter.remove_all_phrases', **chapter.kwargs)}"
+        hx-swap="none" hx-disabled-elt="this">Remove all Phrases</wa-button>"""
 
 
 

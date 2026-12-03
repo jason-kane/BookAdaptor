@@ -28,14 +28,8 @@
     document.addEventListener('DOMContentLoaded', restoreOneShotProgressTarget);
     document.addEventListener('htmx:afterSwap', restoreOneShotProgressTarget);
 
-    document.addEventListener('htmx:confirm', event => {
-        const button = event.detail.elt?.closest('[data-regenerate-phrase]');
-        const pending = button && window.chapterPhraseSaves?.[button.dataset.regeneratePhrase];
-        if (!pending) return;
-        event.preventDefault();
-        pending.then(() => event.detail.issueRequest(true)).catch(error => console.error('Phrase save failed; audio not regenerated', error));
-    });
     const workflowSocketUrl = document.currentScript?.dataset.workflowWebsocket;
+    const workflowStatusUrl = document.currentScript?.dataset.workflowStatus;
     let workflowSocket;
     let workflowReconnect;
     let workflowReconnectDelay = 1000;
@@ -55,12 +49,10 @@
         });
     }
 
-    document.addEventListener('htmx:afterRequest', async event => {
-        const checkbox = event.detail.elt;
-        if (checkbox?.id !== 'chapter-character-attributions-verified' ||
-            !event.detail.successful) return;
+    async function refreshPrerequisites() {
+        if (!workflowStatusUrl) return;
         try {
-            const response = await fetch(checkbox.dataset.prerequisitesUrl, {
+            const response = await fetch(workflowStatusUrl, {
                 cache: 'no-store',
                 headers: { Accept: 'application/json' },
             });
@@ -70,7 +62,13 @@
         } catch (error) {
             console.error('Unable to refresh chapter workflow prerequisites', error);
         }
+    }
+    document.addEventListener('htmx:afterRequest', event => {
+        if (event.detail.successful && event.detail.requestConfig?.verb?.toLowerCase() !== 'get') {
+            refreshPrerequisites();
+        }
     });
+    window.addEventListener('focus', refreshPrerequisites);
 
     function connectWorkflowSocket() {
         if (workflowSocketClosed || !workflowSocketUrl) return;
@@ -100,17 +98,39 @@
 
     // Report the click even when HTMX is waiting for a disconnected socket.
     document.addEventListener('click', event => {
-        const button = event.target.closest?.('#import_btn');
-        if (!button) return;
-        const container = button.closest('[data-chapter-import]');
-        const status = document.getElementById(`video-progress-${container.dataset.chapterImport}`);
+        const button = event.target.closest?.('#import_btn, #split_phrases_btn, #textoviva-one-shot [data-workflow-action="textoviva_one_shot"], [data-workflow-action="chapter_director"]');
+        if (!button || button.disabled) return;
+        const oneShot = button.dataset.workflowAction === 'textoviva_one_shot';
+        const director = button.dataset.workflowAction === 'chapter_director';
+        const container = button.closest(oneShot ? '#textoviva-one-shot' : '[data-chapter-import]');
+        let jobId;
+        if (oneShot || director) {
+            try { jobId = JSON.parse(button.getAttribute('hx-vals')).job_id; } catch (_) { return; }
+        } else jobId = container?.dataset.chapterImport;
+        const status = document.getElementById(`video-progress-${jobId}`);
         if (!status) return;
+        if (oneShot) {
+            sessionStorage.setItem(oneShotJobKey, jobId);
+            status.dataset.videoJob = jobId;
+            status.dataset.videoAction = 'textoviva_one_shot';
+            button.after(status);
+        }
+        if (director) {
+            status.dataset.videoJob = jobId;
+            status.dataset.videoAction = 'chapter_director';
+            document.getElementById('chapter-job-progress')?.append(status);
+        }
         status.dataset.videoState = 'connecting';
-        status.textContent = 'Connecting to import service…';
+        status.textContent = director ? 'Starting visual plan preparation and director review…'
+            : oneShot ? 'Starting One Shot…' : 'Connecting to import service…';
         window.setTimeout(() => {
             const current = document.getElementById(status.id);
             if (current?.dataset.videoState === 'connecting') {
-                current.textContent = 'Import service is unavailable. Waiting to reconnect; your request has not been acknowledged.';
+                current.textContent = director
+                    ? 'Waiting to connect for director review. Your request has not been acknowledged yet.'
+                    : oneShot
+                    ? 'Waiting to connect for One Shot. Your request has not been acknowledged yet.'
+                    : 'Import service is unavailable. Waiting to reconnect; your request has not been acknowledged.';
             }
         }, 5000);
     }, true);
@@ -127,7 +147,15 @@
             event.detail.messageBody = JSON.stringify(task);
             return;
         }
-        if (!['chapter_import', 'textoviva_one_shot'].includes(event.detail.parameters.action)) return;
+        if (button?.closest?.('#textoviva-one-shot, [data-chapter-import]')) {
+            // The clicked control owns the command; unrelated form fields
+            // must not replace its action, chapter identity, or job ID.
+            let task;
+            try { task = JSON.parse(button.getAttribute('hx-vals')); } catch (_) { return; }
+            event.detail.parameters = task;
+            event.detail.messageBody = JSON.stringify(task);
+        }
+        if (!['chapter_split_phrases', 'textoviva_one_shot'].includes(event.detail.parameters.action)) return;
         if (typeof window.getChapterSectionsPayload === 'function') {
             event.detail.parameters.sections = JSON.stringify(window.getChapterSectionsPayload());
             event.detail.messageBody = JSON.stringify(event.detail.parameters);
@@ -147,14 +175,44 @@
             !event.detail.elt?.hasAttribute('data-workflow-action')) return;
         event.detail.elt.disabled = true;
         if (event.detail.elt.dataset) event.detail.elt.dataset.workflowBusy = 'true';
-        const group = event.detail.elt.closest?.('[data-chapter-assets], #video-generation-notice');
+        const group = event.detail.elt.closest?.('[data-chapter-assets], #video-generation-notice, #textoviva-one-shot');
         const previousStatus = group?.querySelector?.('[data-video-state]');
         if (previousStatus) previousStatus.dataset.videoState = 'submitting';
-        if (event.detail.elt.id === 'import_btn') {
+        if (event.detail.elt.dataset?.workflowAction === 'textoviva_one_shot') {
+            const jobId = JSON.parse(event.detail.elt.getAttribute('hx-vals')).job_id;
+            const status = document.getElementById(`video-progress-${jobId}`);
+            if (!status) return;
+            status.dataset.videoState = 'submitting';
+            status.textContent = 'Submitting One Shot…';
+            window.setTimeout(() => {
+                const current = document.getElementById(status.id);
+                if (current?.dataset.videoState === 'submitting') {
+                    current.textContent = 'One Shot was sent, but confirmation is delayed. Check the task queue before retrying.';
+                }
+            }, 5000);
+        }
+        if (event.detail.elt.dataset?.workflowAction === 'chapter_director') {
+            const jobId = JSON.parse(event.detail.elt.getAttribute('hx-vals')).job_id;
+            const status = document.getElementById(`video-progress-${jobId}`);
+            if (!status) return;
+            document.getElementById('chapter-job-progress')?.append(status);
+            status.dataset.videoJob = jobId;
+            status.dataset.videoAction = 'chapter_director';
+            status.dataset.videoState = 'submitting';
+            status.textContent = 'Submitting visual plan preparation and director review…';
+            window.setTimeout(() => {
+                const current = document.getElementById(status.id);
+                if (current?.dataset.videoState === 'submitting') {
+                    current.textContent = 'Director review was sent, but confirmation is delayed. Check the task queue before retrying.';
+                }
+            }, 5000);
+        }
+        if (['import_btn', 'split_phrases_btn'].includes(event.detail.elt.id)) {
             const container = event.detail.elt.closest('[data-chapter-import]');
             const status = document.getElementById(`video-progress-${container.dataset.chapterImport}`);
             status.dataset.videoState = 'submitting';
-            status.textContent = 'Submitting chapter import…';
+            status.textContent = event.detail.elt.id === 'split_phrases_btn'
+                ? 'Submitting phrase splitting…' : 'Submitting phrase import…';
             window.setTimeout(() => {
                 const current = document.getElementById(status.id);
                 if (current?.dataset.videoState === 'submitting') {

@@ -88,7 +88,7 @@ def draw_text_layers(
     
     output are text_layer*.png files each representing the entire chapter
     """
-    log.info(f"draw_text_layers({chapter=}, {phrase_xml=}, {force=})")
+    log.debug(f"draw_text_layers({chapter=}, {phrase_xml=}, {force=})")
     parser_class = {
         'rich-text': typography.RichTextToLatex,
         'novel': typography.NovelToLatex,
@@ -127,7 +127,7 @@ def draw_text_layers(
                 force=force
             )
         else:
-            log.info(f"Skipping text layer generation for paragraph {paragraph.attrs.get('id', 'unknown')} because it is not displayed.")
+            log.debug(f"Skipping text layer generation for paragraph {paragraph.attrs.get('id', 'unknown')} because it is not displayed.")
     elif rainbow:
         # one with nothing highlighted
         parser.write_as_latex(
@@ -154,9 +154,9 @@ def SixtyKCrop(fn: str) -> Image.Image:
         raise
 
     width, height = im.size
-    log.info(f'Opened image size {width}x{height}')
+    log.debug(f'Opened image size {width}x{height}')
     if height == 60000:
-        log.info('Image height is 60000, cropping to fit the text...')
+        log.debug('Image height is 60000, cropping to fit the text...')
         # this image hasn't been vertically cropped to fit the text yet.
         with open(fn + ".lock", "w") as lockf:
 
@@ -175,7 +175,7 @@ def SixtyKCrop(fn: str) -> Image.Image:
                     width, height = im.size
                     if height == 60000:
                         log.error("You've screwed it up now.  Expect weird whitespace gaps at 60000 pixel intervals.  Moron.")    
-                    log.info('Saving cropped image: %s', fn)
+                    log.debug('Saving cropped image: %s', fn)
                     im.save(fn)
                 else:
                     log.error('Image has no text, good luck.')
@@ -203,7 +203,7 @@ def retrieve_segment_from_book_old(
 
     It must have a parent, paragraph, which also has an index attribute.
     """
-    log.info(
+    log.debug(
         "retrieve_segment_from_book", 
         chapter=chapter, 
         phrase_xml=phrase_xml, 
@@ -245,7 +245,7 @@ def retrieve_segment_from_book_old(
     images = list(chapter_lib.phrase_images(
         paragraph_dir, chapter.aspect, phrase_id
     ))
-    log.info('images: %s', images)
+    log.debug('images: %s', images)
     
     canvas = Image.new(
         'RGBA',
@@ -289,7 +289,7 @@ def retrieve_segment_from_book_old(
 
         if total_height + im.height < top_index:
             # this entire image is before our range, skip it.
-            log.info(f'Skipping image {fn}, total_height {total_height} + im.height {im.height} < top_index {top_index}')
+            log.debug(f'Skipping image {fn}, total_height {total_height} + im.height {im.height} < top_index {top_index}')
             total_height += im.height
             continue
 
@@ -305,7 +305,7 @@ def retrieve_segment_from_book_old(
             # containing the beginning of the range.
             
             # crop it out and paste it into canvas at 0,0
-            log.info(f'Image {fn} contains the beginning of our range.')
+            log.debug(f'Image {fn} contains the beginning of our range.')
             cropped = im.crop(
                 (
                     0, 
@@ -323,7 +323,7 @@ def retrieve_segment_from_book_old(
             # the entire image is inside our range, we want all of it.
             # this is also something that doesn't happen with current
             # settings.
-            log.info(f'Image {fn} is entirely inside our range.')
+            log.debug(f'Image {fn} is entirely inside our range.')
             canvas.paste(im, (0, canvas_consumed))
             canvas_consumed += im.height
             total_height += im.height
@@ -333,7 +333,7 @@ def retrieve_segment_from_book_old(
             # this image contains the end of our range.  If it also contained
             # the beginning we would have already handled it, so we get the
             # simple case.
-            log.info(f'Image {fn} contains the end of our range.')
+            log.debug(f'Image {fn} contains the end of our range.')
             cropped = im.crop(
                 (
                     0, 
@@ -349,7 +349,7 @@ def retrieve_segment_from_book_old(
 
         assert canvas_consumed == canvas.height, f'Canvas consumption mismatch: {canvas_consumed} != {canvas.height}'
 
-        log.info('Examining image %s...', fn)
+        log.debug('Examining image %s...', fn)
         im = Image.open(fn)
         # this algorithm is close but wrong 
         
@@ -424,11 +424,11 @@ def retrieve_segment_from_book_old(
                     bottom_image_fn = images.pop(0)
                     bottom_image = Image.open(bottom_image_fn)
                 except IndexError:
-                    log.info('No more images to process.')
+                    log.debug('No more images to process.')
                     break
 
                 canvas.paste(cropped, (0, 0))
-                log.info('Pasting bottom_image at %s', PADDING + (im.height - (top_index - total_height)))
+                log.debug('Pasting bottom_image at %s', PADDING + (im.height - (top_index - total_height)))
                 canvas.paste(
                     bottom_image,
                     (
@@ -444,8 +444,8 @@ def retrieve_segment_from_book_old(
             byte_io.seek(0)
             return byte_io.read()
         else:
-            log.info(f'We are at {total_height}, we need to reach {top_index=}')
-            log.info(f'Adding {im.height=} to total_height {total_height=}')
+            log.debug(f'We are at {total_height}, we need to reach {top_index=}')
+            log.debug(f'Adding {im.height=} to total_height {total_height=}')
             total_height += im.height
 
     # okay, lets talk about what just happened. things were great, we were
@@ -497,7 +497,7 @@ def retrieve_segment_from_book(
 
     It must have a parent, paragraph, which also has an index attribute.
     """
-    log.info(
+    log.debug(
         "retrieve_segment_from_book", 
         chapter=chapter, 
         phrase_xml=phrase_xml, 
@@ -556,7 +556,7 @@ def retrieve_segment_from_book(
         offset=top_index,
         aspect=chapter.aspect
     )
-    log.info(f'Generated paper background of size {paper_background.size} for image of size {img.size} at offset {top_index}')
+    log.debug(f'Generated paper background of size {paper_background.size} for image of size {img.size} at offset {top_index}')
 
     # create the correct paper _background_ in the
     # right region of img_copy
@@ -594,7 +594,7 @@ def retrieve_segment_from_book(
         )
     )
 
-    log.info(
+    log.debug(
         'Cropping text image', 
         top_index=top_index, 
         bottom_index=top_index + text_height
@@ -648,7 +648,7 @@ def retrieve_segment_from_book(
 
         if total_height + im.height < top_index:
             # this entire image is before our range, skip it.
-            log.info(f'Skipping image {fn}, total_height {total_height} + im.height {im.height} < top_index {top_index}')
+            log.debug(f'Skipping image {fn}, total_height {total_height} + im.height {im.height} < top_index {top_index}')
             total_height += im.height
             continue
 
@@ -664,7 +664,7 @@ def retrieve_segment_from_book(
             # containing the beginning of the range.
             
             # crop it out and paste it into canvas at 0,0
-            log.info(f'Image {fn} contains the beginning of our range.')
+            log.debug(f'Image {fn} contains the beginning of our range.')
             cropped = im.crop(
                 (
                     0, 
@@ -682,7 +682,7 @@ def retrieve_segment_from_book(
             # the entire image is inside our range, we want all of it.
             # this is also something that doesn't happen with current
             # settings.
-            log.info(f'Image {fn} is entirely inside our range.')
+            log.debug(f'Image {fn} is entirely inside our range.')
             canvas.paste(im, (0, canvas_consumed))
             canvas_consumed += im.height
             total_height += im.height
@@ -692,7 +692,7 @@ def retrieve_segment_from_book(
             # this image contains the end of our range.  If it also contained
             # the beginning we would have already handled it, so we get the
             # simple case.
-            log.info(f'Image {fn} contains the end of our range.')
+            log.debug(f'Image {fn} contains the end of our range.')
             cropped = im.crop(
                 (
                     0, 
@@ -708,7 +708,7 @@ def retrieve_segment_from_book(
 
         assert canvas_consumed == canvas.height, f'Canvas consumption mismatch: {canvas_consumed} != {canvas.height}'
 
-        log.info('Examining image %s...', fn)
+        log.debug('Examining image %s...', fn)
         im = Image.open(fn)
         # this algorithm is close but wrong 
         
@@ -783,11 +783,11 @@ def retrieve_segment_from_book(
                     bottom_image_fn = images.pop(0)
                     bottom_image = Image.open(bottom_image_fn)
                 except IndexError:
-                    log.info('No more images to process.')
+                    log.debug('No more images to process.')
                     break
 
                 canvas.paste(cropped, (0, 0))
-                log.info('Pasting bottom_image at %s', PADDING + (im.height - (top_index - total_height)))
+                log.debug('Pasting bottom_image at %s', PADDING + (im.height - (top_index - total_height)))
                 canvas.paste(
                     bottom_image,
                     (
@@ -803,8 +803,8 @@ def retrieve_segment_from_book(
             byte_io.seek(0)
             return byte_io.read()
         else:
-            log.info(f'We are at {total_height}, we need to reach {top_index=}')
-            log.info(f'Adding {im.height=} to total_height {total_height=}')
+            log.debug(f'We are at {total_height}, we need to reach {top_index=}')
+            log.debug(f'Adding {im.height=} to total_height {total_height=}')
             total_height += im.height
 
     # okay, lets talk about what just happened. things were great, we were
@@ -870,7 +870,7 @@ def get_segment(chapter, phrase_xml, segment_top, *, force=False, cache_only=Fal
     if image_segment is None:
         if cache_only:
             raise RuntimeError(f'Required text segment is missing: {cache_key}. Prepare segments before rendering frames.')
-        log.info('Cache miss. Segment not found in cache with key', cache_key=cache_key, force=force)
+        log.debug('Cache miss. Segment not found in cache with key', cache_key=cache_key, force=force)
 
         try:
             image_segment = retrieve_segment_from_book(
@@ -892,7 +892,7 @@ def get_segment(chapter, phrase_xml, segment_top, *, force=False, cache_only=Fal
             )
 
         try:
-            log.info('Saving segment %s to cache', cache_key)
+            log.debug('Saving segment %s to cache', cache_key)
             redis_cache.set(cache_key, image_segment, ex=6 * 60 * 60)
         except Exception as e:
             log.error(f'Error saving segment {image_segment} to cache: %s', e)
@@ -907,7 +907,7 @@ def get_segment(chapter, phrase_xml, segment_top, *, force=False, cache_only=Fal
             redis_cache.delete(cache_key)  # don't keep bad data
             raise
     else:
-        log.info('Cache hit. Found segment in cache with key', cache_key=cache_key, force=force)
+        log.debug('Cache hit. Found segment in cache with key', cache_key=cache_key, force=force)
 
     return image_segment
 
@@ -929,7 +929,7 @@ def from_offset(
 
     return value is a PIL Image object.
     """
-    log.info(f'from_offset({chapter=}, {phrase_xml=}, {top_index=}, {chapter.aspect=})')
+    log.debug(f'from_offset({chapter=}, {phrase_xml=}, {top_index=}, {chapter.aspect=})')
 
     # The cache holds SEGMENT_HEIGHT tall segments.
     # so we're going to get more than we need, then use
@@ -940,7 +940,7 @@ def from_offset(
 
     adjusted_top = (top_index // SEGMENT_HEIGHT) * SEGMENT_HEIGHT
     adjusted_bottom = (bottom_index // SEGMENT_HEIGHT + 1) * SEGMENT_HEIGHT
-    log.info('from_offset alignment', adjusted_top=adjusted_top, adjusted_bottom=adjusted_bottom)
+    log.debug('from_offset alignment', adjusted_top=adjusted_top, adjusted_bottom=adjusted_bottom)
 
     # Blank slate canvas to work up on.
     text_image = Image.new(
@@ -960,7 +960,7 @@ def from_offset(
 
         pil_segment = Image.open(io.BytesIO(image_segment))
 
-        log.info('Cropping segment to %s thru %s',
+        log.debug('Cropping segment to %s thru %s',
             max(0, top_index - segment_top),
             min(SEGMENT_HEIGHT, bottom_index - segment_top)
         )
@@ -977,7 +977,7 @@ def from_offset(
         )
         # cropped.save(f'/tmp/segment_{segment_top}.png')
 
-        log.info('pasting segment from %s to %s into text_image at offset %s',
+        log.debug('pasting segment from %s to %s into text_image at offset %s',
             max(0, top_index - segment_top),
             min(SEGMENT_HEIGHT, bottom_index - segment_top),
             max(0, segment_top - top_index)
@@ -987,18 +987,18 @@ def from_offset(
             (0, max(0, segment_top - top_index))
         )
     
-    log.info('Finished pasting segments into text image.')
+    log.debug('Finished pasting segments into text image.')
     if no_background:
         return text_image
     
-    log.info('Applying background to text image...')
+    log.debug('Applying background to text image...')
     finished_image = typography.apply_background(
         text_image,
         top_index,
         aspect=chapter.aspect
     )
 
-    log.info(f'Returning {finished_image=}')
+    log.debug(f'Returning {finished_image=}')
 
     # this is gonna be.. stupid.    
     # my_art = AsciiArt.from_pillow_image(finished_image)

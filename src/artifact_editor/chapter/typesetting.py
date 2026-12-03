@@ -49,6 +49,10 @@ def execute_typesetting(task):
             chapter.load_xml(force=True)
             sections_file = directory / 'chapter.sections.json'
             sections = json.loads(sections_file.read_text(encoding='utf-8')) if sections_file.is_file() else None
+            if sections is not None:
+                from .phrase_boundaries import apply_projection
+                apply_projection(chapter.soup, sections)
+                chapter.save_phrases(chapter.soup.find_all('phrase'))
             typeset_chapter_xml(chapter.soup, directory, const.GEOMETRY[chapter.get_aspect()]['TEXT_WIDTH'],
                                sections=sections)
 
@@ -65,6 +69,10 @@ def ensure_text_layers(chapter):
         chapter.load_xml(force=True)
         sections_file = directory / "chapter.sections.json"
         sections = json.loads(sections_file.read_text(encoding="utf-8")) if sections_file.is_file() else None
+        if sections is not None:
+            from .phrase_boundaries import apply_projection
+            apply_projection(chapter.get_xml(), sections)
+            chapter.save_phrases(chapter.get_xml().find_all('phrase'))
         documents = tuple(render_chapter_xml(
             chapter.get_xml(), const.GEOMETRY[chapter.get_aspect()]["TEXT_WIDTH"], sections=sections,
         ))

@@ -581,17 +581,21 @@ def run_video_job(client, task):
             complete_step(chapter, "textoviva_rerender")
             report_progress(client, job_id, 100, "One Shot complete; chapter video generated", "complete", "textoviva_one_shot")
             return
-        if task.get("action") == "chapter_import":
+        if task.get("action") in ("chapter_import", "chapter_split_phrases"):
             from artifact_editor.chapter.views import import_chapter_content
 
             import_chapter_content(
                 chapter,
-                sections_json=task["sections"],
+                sections_json=task.get("sections"),
+                split_only=task['action'] == 'chapter_split_phrases',
+                require_split=task['action'] == 'chapter_import',
                 progress=lambda percent, message: report_progress(
                     client, job_id, percent, message
                 ),
             )
-            report_progress(client, job_id, 100, "Chapter import complete", "complete")
+            report_progress(client, job_id, 100,
+                            'Split into phrases complete' if task['action'] == 'chapter_split_phrases'
+                            else 'Import phrases complete', "complete")
             return
         if task.get("action") == "textoviva_time_align":
             from artifact_editor.textoviva.time_align import align_chapter_time
@@ -675,7 +679,8 @@ def run_video_job(client, task):
             "timeline_image": "Image generation",
             "character_image": "Character image generation",
             "prop_image": "Prop image generation",
-            "chapter_import": "Chapter import",
+            "chapter_import": "Import phrases",
+            "chapter_split_phrases": "Split into phrases",
             "chapter_missing_metadata": "Metadata generation",
             "chapter_missing_images": "Image generation",
             "chapter_missing_animations": "Animation generation",

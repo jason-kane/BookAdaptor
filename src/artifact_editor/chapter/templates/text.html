@@ -876,9 +876,6 @@
         max-height: 4.5rem;
         margin: 0;
     }
-    .chapter-timeline-image[open] > summary > img {
-        display: none;
-    }
     .phrase-container.selected {
         border: 3px solid #410f80;
     }
@@ -919,6 +916,10 @@
         content: "16px";
     }
 
+    .ql-editor .ql-dinkus { text-align: center; padding: 1em 0; user-select: all; }
+    .ql-editor .ql-dinkus img, .chapter-dinkus-preview { height: 2em; max-width: 80%; object-fit: contain; }
+    [data-timeline-type="dinkus"] { text-align: center; }
+    [data-timeline-type="dinkus"]:not(.selected) .chapter-dinkus-controls { display: none; }
     /* Quill leaves default formats inactive, though they are selected. */
     .ql-snow .ql-picker:is(.ql-font, .ql-size) .ql-picker-label:not([data-value]) {
         color: #06c;
@@ -1110,6 +1111,15 @@
         ops: section.editor.getContents().ops
     }));
 
+    const sectionSaver = createSectionSaver({
+        getPayload: window.getChapterSectionsPayload,
+        request: (payload, revision) => fetch('sections', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded', 'If-Match': revision},
+            body: new URLSearchParams({sections: payload})
+        })
+    });
+
     function saveChapterSections() {
         clearTimeout(sectionSaveTimer);
         sectionSaveTimer = setTimeout(() => {
@@ -1241,38 +1251,14 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-        const chapterFontDialog = document.getElementById('chapter-font-dialog');
-        document.getElementById('open-chapter-font-dialog').addEventListener('click', () => chapterFontDialog.show());
-        async function applyChapterTypography(reset = false) {
-            const applyButton = document.getElementById('apply-chapter-font');
-            const feedback = document.getElementById('chapter-font-status');
-            applyButton.loading = true;
-            feedback.textContent = '';
-            try {
-                const response = await fetch(chapterFontDialog.dataset.saveUrl, {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({
-                        font: reset ? null : document.getElementById('chapter-font-family').value,
-                        size: reset ? null : document.getElementById('chapter-font-size').value
-                    })
-                });
-                if (!response.ok) throw new Error(await response.text());
-                chapterFontDialog.open = false;
-                window.previous_phrase_index = -1;
-                const timeline = document.querySelector('#chapter-timeline-content wa-tab-panel[name="timeline"]');
-                if (timeline) htmx.trigger(timeline, 'load-column');
-            } catch (error) {
-                feedback.textContent = error.message;
-                console.error('Could not save chapter font settings', error);
-            } finally {
-                applyButton.loading = false;
-            }
-        }
-        document.getElementById('apply-chapter-font').addEventListener('click', () => applyChapterTypography());
-        document.getElementById('reset-chapter-font').addEventListener('click', () => applyChapterTypography(true));
-        fetch('sections').then(response => response.json()).then(sections => {
+        fetch('sections', {cache: 'no-store'}).then(async response => {
+            if (!response.ok) throw new Error(`Could not load Text sections (${response.status}).`);
+            return {sections: await response.json(), revision: response.headers.get('ETag')};
+        }).then(({sections, revision}) => {
             (sections.length ? sections : [{typesetting_method: 'plain', ops: []}]).forEach(section => addChapterSection(section));
+            // Quill normalizes its terminal newline on load. That normalization
+            // is not a user edit and must not trigger a save during timeline work.
+            sectionSaver.initialize(window.getChapterSectionsPayload(), revision);
         }).catch(error => {
             console.error('Could not load chapter sections:', error);
             addChapterSection();
@@ -1409,29 +1395,7 @@
             <button class="chapter-actions-close" type="button" aria-label="Close Text actions" title="Close Text actions" onclick="this.closest('wa-drawer').open=false"><wa-icon name="chevron-down" aria-hidden="true"></wa-icon></button>
         </wa-drawer>
     </div>
-    <wa-dialog id="chapter-font-dialog" label="Set font for all phrases"
-        data-save-url="{{ url_for('library.book.chapter.set_phrase_typography', **chapter.kwargs) }}">
-        <div class="wa-stack">
-            <wa-select id="chapter-font-family" label="Font" value="Helvetica">
-                <wa-option value="Helvetica" style="font-family: Helvetica, Arial, sans-serif">Helvetica</wa-option>
-                <wa-option value="Cardo" style="font-family: Cardo, serif">Cardo</wa-option>
-                <wa-option value="Roboto Condensed" style="font-family: 'Roboto Condensed', sans-serif">Roboto Condensed</wa-option>
-                <wa-option value="Times New Roman" style="font-family: 'Times New Roman', serif">Times New Roman</wa-option>
-                <wa-option value="Calibri" style="font-family: Calibri, sans-serif">Calibri</wa-option>
-                <wa-option value="Calibri Light" style="font-family: 'Calibri Light', sans-serif">Calibri Light</wa-option>
-                <wa-option value="Sans-Serif" style="font-family: sans-serif">Sans-Serif</wa-option>
-            </wa-select>
-            <wa-select id="chapter-font-size" label="Font size" value="16px">
-                <wa-option value="10px">10 px</wa-option><wa-option value="11px">11 px</wa-option>
-                <wa-option value="12px">12 px</wa-option><wa-option value="14px">14 px</wa-option>
-                <wa-option value="16px">16 px</wa-option><wa-option value="18px">18 px</wa-option>
-                <wa-option value="24px">24 px</wa-option><wa-option value="32px">32 px</wa-option>
-                <wa-option value="48px">48 px</wa-option>
-            </wa-select>
-        </div>
-        <p id="chapter-font-status" role="status" aria-live="polite"></p>
-        <wa-button slot="footer" type="button" id="apply-chapter-font" variant="brand">Apply to all phrases</wa-button>
-    </wa-dialog>
+
     <div id="phrase-stack" class="chapter-column wa-stack wa-gap-0 chapter-phrase-column is-active-panel">
         <wa-button class="chapter-column-toggle" size="small" appearance="outlined"
             data-column-label="Timeline" aria-expanded="true" aria-controls="chapter-timeline-content"

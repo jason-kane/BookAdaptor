@@ -28,6 +28,17 @@ def validate_sections(sections):
                 or (section.get('template') and section['template'] != section.get('section_type'))):
             raise ValueError('Invalid chapter section')
         validate_delta({'ops': section.get('ops')})
+        from artifact_editor.dinkus import validate_style
+        text = ''.join(op['insert'] for op in section['ops'])
+        offset = 0
+        for op in section['ops']:
+            style = op.get('attributes', {}).get('dinkus')
+            if style is not None:
+                validate_style(style)
+                if not op['insert'] or op['insert'].strip('\n') or (offset and text[offset - 1] != '\n'):
+                    raise ValueError('A dinkus must occupy an empty whole line.')
+            offset += len(op['insert'])
+
     return sections
 
 
@@ -309,6 +320,49 @@ def recover_embedded_pages(sections, book, chapter):
 def sections_path(chapter):
     import const
     return Path(const.LIBRARY_DIR) / chapter.get_chapterdir() / chapter.language / 'chapter.sections.json'
+
+
+class SectionsChangedError(ValueError):
+    pass
+
+
+def sections_revision(chapter):
+    from hashlib import sha256
+    path = sections_path(chapter)
+    if path.is_file():
+        content = path.read_bytes()
+    else:
+        content = json.dumps(chapter.load_delta() or chapter.load_txt() or '',
+                             ensure_ascii=False, sort_keys=True).encode()
+    return sha256(content).hexdigest()
+
+
+def sections_snapshot(chapter):
+    """Read editor data and its revision from the same saved version."""
+    from filelock import FileLock
+    path = sections_path(chapter)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(path) + '.lock'):
+        return load_sections(chapter), sections_revision(chapter)
+
+
+def save_sections(chapter, sections, expected_revision):
+    """A stale editor may not replace newer authoritative sections."""
+    from filelock import FileLock
+    import uuid
+    validate_sections(sections)
+    path = sections_path(chapter)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(path) + '.lock'):
+        if not expected_revision or expected_revision != sections_revision(chapter):
+            raise SectionsChangedError('Text sections changed elsewhere. Reload the chapter before saving text or changing phrase boundaries.')
+        temporary = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
+        try:
+            temporary.write_text(json.dumps(sections, ensure_ascii=False, indent=2), encoding='utf-8')
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return sections_revision(chapter)
 
 
 def load_sections(chapter):

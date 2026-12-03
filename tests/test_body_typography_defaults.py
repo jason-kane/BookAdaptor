@@ -24,12 +24,14 @@ def test_quill_defaults_use_book_metadata_and_preserve_custom_formatting():
 
 
 def test_only_body_sections_inherit_book_typography(monkeypatch):
-    book = SimpleNamespace(config={'default_body_font': 'Cardo', 'default_body_font_size': '14px'})
+    book = SimpleNamespace(title='Book', author=SimpleNamespace(pretty_name='Author'),
+                           config={'default_body_font': 'Cardo', 'default_body_font_size': '14px'})
     monkeypatch.setattr(pages, 'book_for', lambda _: book)
     sections = [dict(section_type=role, typesetting_method='plain', ops=[{'insert': role}])
                 for role in ('book_page', 'chapter_page', 'chapter_text')]
     before = deepcopy(sections)
-    result = pages.prepare_sections(SimpleNamespace(config={'default_body_font': 'Wrong'}), sections=sections)
+    result = pages.prepare_sections(SimpleNamespace(number=1, chapter_title='A chapter',
+                                     config={'default_body_font': 'Wrong'}), sections=sections)
     assert result[:2] == before[:2]
     assert result[2]['ops'][0]['attributes'] == {'font': 'Cardo', 'size': '14px'}
     assert sections == before

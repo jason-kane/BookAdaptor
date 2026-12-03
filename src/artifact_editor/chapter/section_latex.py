@@ -113,7 +113,9 @@ def _inline_parts(parts, attributes):
         rendered_parts.append(rendered)
     # CSS uses 96 pixels/inch; TeX's bp is exactly 1/72 inch (pt is smaller).
     # Set a size even on unformatted runs so a large neighbor cannot leak into it.
-    return rf"{{\{command}\fontsize{{{points:g}bp}}{{{points * 1.42:g}bp}}\selectfont {''.join(rendered_parts)}}}"
+    # End the control word explicitly: TeX otherwise consumes leading source
+    # spaces, including an entire whitespace-only Quill run between words.
+    return rf"{{\{command}\fontsize{{{points:g}bp}}{{{points * 1.42:g}bp}}\selectfont{{}}{''.join(rendered_parts)}}}"
 
 
 def _inline(text, attributes):
@@ -293,57 +295,38 @@ def render_chapter_xml(soup, text_width, sections=None):
     import json
 
     saved_sections = sections
-    sections, phrases = [], []
-    for paragraph in soup.find_all("paragraph"):
-        if "has-text=false" in paragraph.get("tags", "").replace(" ", "").lower():
-            continue
-        current_section = None
-        for phrase in paragraph.find_all("phrase"):
-            text = phrase.get_text()
-            delta = phrase.get("delta")
-            ops = json.loads(delta) if delta else [{"insert": text}]
-            if isinstance(ops, dict):
-                ops = ops["ops"]
-            formatted_text = "".join(op.get("insert", "") for op in ops)
-            # Pretty-printed XML adds indentation to text nodes, and speech
-            # segmentation can normalize trailing newlines. Keep layout from
-            # the saved delta while checking that the actual words still match.
-            if "".join(formatted_text.split()) != "".join(text.split()):
-                raise ValueError(f"Saved formatting differs from phrase {phrase['index']} text")
-            method = phrase.get('typesetting_method', paragraph.get('typesetting_method', 'verse'))
-            if current_section is None or current_section['typesetting_method'] != method:
-                current_section = {'typesetting_method': method, 'ops': []}
-                sections.append(current_section)
-            current_section['ops'].extend(ops)
-            phrases.append({"index": phrase["index"], "spoken": formatted_text})
-    if not phrases:
-        raise ValueError("Chapter XML has no visible phrases to typeset")
-    # Editor sections retain layout choices that older XML imports discarded,
-    # but phrase deltas are updated by the timeline editor. If their text has
-    # changed since the section file was saved, render the current phrase deltas
-    # instead of silently typesetting stale section text.
     if saved_sections is not None:
-        section_text = "".join(
-            character
-            for section in saved_sections
-            for operation in section["ops"]
-            for character in operation.get("insert", "")
-            if not character.isspace()
-        )
-        phrase_text = "".join(
-            character
-            for phrase in phrases
-            for character in phrase["spoken"]
-            if not character.isspace()
-        )
-        if section_text == phrase_text:
-            sections = saved_sections
-        else:
-            sections = restore_section_methods(sections, saved_sections)
-            log.warning(
-                "Saved chapter sections differ from timeline phrase text; preserving editor methods on current phrase deltas",
-                chapter_characters=len(section_text), phrase_characters=len(phrase_text),
-            )
+        from .phrase_boundaries import phrase_projection
+        projection, sections = phrase_projection(soup, saved_sections)
+        phrases = [dict(index=item['phrase']['index'], spoken=item['phrase'].get_text(),
+                        source_spans=item['source_spans'], character_start=item['character_start'],
+                        character_end=item['character_end']) for item in projection]
+    else:
+        # Legacy chapters without saved editor sections retain their imported cache.
+        sections, phrases = [], []
+        for paragraph in soup.find_all('paragraph'):
+            current = None
+            for phrase in paragraph.find_all('phrase'):
+                delta = phrase.get('delta')
+                ops = json.loads(delta) if delta else [{'insert': phrase.get_text()}]
+                if isinstance(ops, dict):
+                    ops = ops['ops']
+                if phrase.get('type') == 'dinkus':
+                    ops = [{'insert': '\n', 'attributes': {'dinkus': phrase.get('style', 'dinkus')}}]
+                method = phrase.get('typesetting_method', paragraph.get('typesetting_method', 'verse'))
+                if current is None or current['typesetting_method'] != method:
+                    current = {'typesetting_method': method, 'ops': []}
+                    sections.append(current)
+                if phrase.get('type') == 'dinkus' and current['ops']:
+                    if not current['ops'][-1].get('insert', '').endswith('\n'):
+                        current['ops'].append({'insert': '\n'})
+                current['ops'].extend(ops)
+                phrases.append({'index': phrase['index'], 'spoken': phrase.get_text(), 'type': phrase.get('type')})
+    if saved_sections is not None:
+        phrases.extend(dict(index=p['index'], spoken='', type='dinkus')
+                       for p in soup.find_all('phrase', type='dinkus'))
+    if not phrases:
+        raise ValueError('Chapter XML has no visible phrases to typeset')
     colors = []
     for phrase in phrases:
         number = (10 + 2654435 * int(phrase["index"])) % 16777216
@@ -352,7 +335,7 @@ def render_chapter_xml(soup, text_width, sections=None):
     header = "\n".join([
         r"\documentclass[parskip=full]{scrartcl}",
         video_page_geometry(text_width),
-        r"\usepackage{verse,anyfontsize,luacolor,lua-ul}",
+        r"\usepackage{verse,anyfontsize,luacolor,lua-ul,froufrou}",
         font_preamble(),
         *colors,
         r"\pagenumbering{gobble}",

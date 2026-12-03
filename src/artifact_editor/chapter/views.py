@@ -5,6 +5,11 @@ import os
 import re
 import html
 import shutil
+import tempfile
+import subprocess
+import requests
+from io import BytesIO
+from pathlib import Path
 
 import flask
 from artifact_editor.chapter import chapter
@@ -19,6 +24,7 @@ from flask import (
     send_from_directory,
     url_for,
     g,
+    jsonify,
 )
 from task_queue import VIDEO_QUEUE, PRIORITY_QUEUE, enqueue_task
 
@@ -2065,10 +2071,11 @@ def typeset_latex_status(job_id):
         client.close()
 
 
-def import_chapter_content(chapter, sections_json=None, progress=None):
-    """
-    New algorithm based on scoring every word based on how good of a phrase
-    break it is and how suitable it is as a new image.
+def import_chapter_content(chapter, sections_json=None, progress=None, *, split_only=False, require_split=False):
+    """Persist segmentation once, then optionally run the remaining import stages.
+
+    The UI submits split_only or require_split. One Shot uses the default to
+    run both stages, reusing the same durable split checkpoint on every retry.
     """
     import hashlib
     from artifact_editor.textoviva.workflow import default_image_workflow
@@ -2098,6 +2105,34 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
     sections_fingerprint = hashlib.sha256(
         json.dumps(sections, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
+    from .import_state import split_fingerprint, remember_split
+    saved_split = split_fingerprint(chapter)
+    if chapter.get_xml().find('phrase') is not None and saved_split != sections_fingerprint:
+        # Existing splits, including those made before the two-stage workflow,
+        # remain usable after formatting edits. Verify the actual words instead
+        # of relying on mutable timeline attributes or formatting fingerprints.
+        from .phrase_boundaries import phrase_projection
+        try:
+            phrase_projection(chapter.get_xml(), sections)
+        except ValueError:
+            if saved_split:
+                raise ValueError('Text sections changed. Use Remove all Phrases, then Split into phrases again.')
+        else:
+            from artifact_editor.dinkus import sync_dinkuses
+            if sync_dinkuses(chapter.get_xml(), sections):
+                chapter.save_timeline()
+            remember_split(chapter, sections_fingerprint)
+            saved_split = sections_fingerprint
+            from .workflow import complete_step
+            complete_step(chapter, 'chapter_split_phrases')
+    if saved_split:
+        if saved_split != sections_fingerprint:
+            raise ValueError('Text sections changed. Use Remove all Phrases, then Split into phrases again.')
+        if chapter.get_xml().find('phrase') is None:
+            raise ValueError('Saved phrases are missing. Use Remove all Phrases, then Split into phrases again.')
+        if split_only:
+            progress(100, 'Phrases are already split. Use Remove all Phrases to split again.')
+            return False
     import_state_fn = os.path.join(
         const.LIBRARY_DIR,
         chapter.get_chapterdir(),
@@ -2111,20 +2146,41 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
         import_state = {}
     if (
         isinstance(import_state, dict)
-        and import_state.get("version") == 2
+        and import_state.get("version") == 4
         and import_state.get("sections_sha256") == sections_fingerprint
     ):
+        remember_split(chapter, sections_fingerprint)
+        if split_only:
+            progress(100, 'Phrases are already split')
+            return False
         from artifact_editor.images.source_layout import prepare_chapter_sources
         prepare_chapter_sources(chapter)
-        progress(100, "Chapter sections are unchanged; import skipped")
+        from artifact_editor.book.librivox import import_chapter_audio
+        import_chapter_audio(chapter, progress)
+        progress(100, "Chapter sections are unchanged")
         return False
 
+    if require_split and not saved_split:
+        raise ValueError('Split into phrases first.')
+
     from artifact_editor.chapter.workflow import begin_step
-    begin_step(chapter, "chapter_import", force=True)
+    begin_step(chapter, 'chapter_import' if saved_split else 'chapter_split_phrases', force=True)
+
+    from artifact_editor.chapter.import_state import can_resume_import
+    if saved_split or can_resume_import(chapter, sections_fingerprint):
+        remember_split(chapter, sections_fingerprint)
+        if split_only:
+            progress(100, 'Phrases are already split')
+            return False
+        progress(15, "Resuming prepared chapter import · checking text layers")
+        enqueue_typesetting(chapter, wait=True, source='xml')
+        return finish_chapter_import(chapter, sections_fingerprint, progress)
 
     from .illustrations import extract_illustrations
+    source_sections = sections
     sections, combined_ops = extract_illustrations(sections, chapter)
-    delta = {"ops": combined_ops}
+    from artifact_editor.dinkus import narration_ops
+    delta = {"ops": narration_ops(combined_ops)}
 
     # The title and author at the beginning of the chapter are a pain in the
     # ass. They have to be special, because if we're rendering a single chapter
@@ -2144,7 +2200,8 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
     from .speech import speech_runs
     from worker_client import worker_task_context, sentence_task_label
 
-    sentence_runs = list(speech_runs(delta["ops"]))
+    sentence_runs = list(speech_runs(delta["ops"], author_names=(
+        chapter.author.name, getattr(chapter.author, 'pretty_name', chapter.author.name))))
     text_blocks = sum(len(re.split(r"(\n\n+)", op.get('insert', '')))
                       for op in sentence_runs if 'illustration' not in op)
     text_block = 0
@@ -2299,10 +2356,12 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
 
         # Keep each blank-line boundary at a phrase edge so a silence can
         # occupy that exact point, even when punctuation suggests a later split.
-        for boundary in range(index, section_end):
-            if re.search(r"\n[^\S\n]*\n", out_ops[boundary].get("insert", "")):
-                section_end = boundary + 1
-                break
+        book_page = out_ops[index].get("attributes", {}).get("_section_type") == 'book_page'
+        if not book_page:
+            for boundary in range(index, section_end):
+                if re.search(r"\n[^\S\n]*\n", out_ops[boundary].get("insert", "")):
+                    section_end = boundary + 1
+                    break
 
         # we are starting at out_ops[index], and we want to know where we need
         # to put out_ops[break_index] to split at the best possible phrase break
@@ -2310,7 +2369,9 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
         # then pick the highest scoring word as the break point.  If we don't
         # find a break point, ie: nothing scores higher than a threshold -- we
         # will increase the window size and try again.
-        break_index = None
+        # Page titles and bylines are semantic units, regardless of prose
+        # punctuation, formatting runs, blank lines, or the word window.
+        break_index = section_end - 1 if book_page else None
         while break_index is None and window_size < 60:
             highest = 0
 
@@ -2414,33 +2475,10 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
 
         index = break_index + 1
 
-    # Fold forced one-word fragments into the previous phrase unless a quote,
-    # paragraph, illustration, section, or typesetting boundary prevents it.
-    phrase_index = 1
-    while phrase_index < len(phrases):
-        phrase = phrases[phrase_index]
-        if len(phrase["spoken"].split()) != 1:
-            phrase_index += 1
-            continue
-        previous = phrases[phrase_index - 1]
-        if (
-            phrase["section_index"] != previous["section_index"]
-            or phrase["section_type"] != previous["section_type"]
-            or phrase["typesetting_method"] != previous["typesetting_method"]
-            or "\n\n" in previous["spoken"]
-            or any(position == phrase_index for position, _ in illustration_positions)
-        ):
-            phrase_index += 1
-            continue
-        previous_run = previous["delta"][0].get("speech_run") if previous["delta"] else None
-        phrase_run = phrase["delta"][0].get("speech_run") if phrase["delta"] else None
-        if previous_run != phrase_run:
-            phrase_index += 1
-            continue
+    from .speech import fold_phrase_fragments
 
-        previous["spoken"] += phrase["spoken"]
-        previous["delta"].extend(phrase["delta"])
-        merged_doc = t.ops_to_internal_representation(previous["delta"])
+    def render_merged_phrase(operations):
+        merged_doc = t.ops_to_internal_representation(operations)
         latex = merged_doc.render_tree(mode="latex")
         latex = latex.replace("\\end{center}", "\\end{center}\n\\vspace{-3.5em}")
         latex = latex.replace(r"\emph{}", "").replace(r"\textbf{}", "")
@@ -2448,12 +2486,9 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
         latex = latex.replace(" ''", " ``").replace("\n''", "\n``").replace("(''", "(``")
         if latex.startswith("''"):
             latex = "``" + latex[2:]
-        previous["latex"] = latex.strip() + previous["spoken"][len(previous["spoken"].rstrip()):]
-        del phrases[phrase_index]
-        illustration_positions = [
-            (position - 1 if position > phrase_index else position, filename)
-            for position, filename in illustration_positions
-        ]
+        return latex
+
+    illustration_positions = fold_phrase_fragments(phrases, illustration_positions, render_merged_phrase)
 
     # clear any leading newlines from the first phrase.
     if out_ops:
@@ -2614,6 +2649,16 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
 
         chapter_xml.append(paragraph)
 
+        from artifact_editor.dinkus import sync_dinkuses
+        sync_dinkuses(chapter_soup, source_sections)
+        ornaments = [dict(index=p['index'], spoken='', type='dinkus')
+                     for p in chapter_soup.find_all('phrase', type='dinkus')]
+        for ornament in ornaments:
+            value = (10 + 2654435 * int(ornament['index'])) % 16777216
+            red, green, blue = value.to_bytes(3, 'big')
+            rainbow_series.append(rf"\definecolor{{B{value:X}}}{{RGB}}{{{red},{green},{blue}}}")
+        chapter_rainbow_latex = render_sections(sections, [*phrases, *ornaments])
+
         # Typeset the saved source lines, independently of audio phrase splits.
         h.write(header % font_preamble())
         rainbow_h.write(header % "\n".join([font_preamble(), *rainbow_series]))
@@ -2629,6 +2674,8 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
     for image_index, (position, filename) in enumerate(illustration_positions):
         cue = chapter_soup.new_tag("image", attrs={"index": str(image_index), "source_image": filename})
         if position < len(imported_phrases):
+            if imported_phrases[position].get('section_type') == 'chapter_page':
+                cue['auto_chapter_title_source'] = filename
             imported_phrases[position].insert_before(cue)
         else:
             chapter_xml.find_all("paragraph")[-1].append(cue)
@@ -2648,10 +2695,14 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
     # Persist source slots before selecting assets: save_image only updates
     # existing records in database storage. Source illustrations need no audio.
     chapter.save_timeline()
-    from artifact_editor.images.source import choose_source_image
-    for image in chapter.get_xml().find_all("image"):
-        if image.get("source_image"):
-            choose_source_image(chapter, image, image["source_image"])
+    # This milestone is independent of typesetting, scene planning, and audio.
+    # Later failures and timeline edits must never repeat successful NLP work.
+    remember_split(chapter, sections_fingerprint)
+    from .workflow import complete_step
+    complete_step(chapter, 'chapter_split_phrases')
+    if split_only:
+        progress(100, 'Split into phrases complete')
+        return True
     cwd = os.path.join(
         const.LIBRARY_DIR,
         chapter.get_chapterdir(),
@@ -2660,21 +2711,46 @@ def import_chapter_content(chapter, sections_json=None, progress=None):
 
     progress(15, "Typesetting chapter text in CPU Queue")
     enqueue_typesetting(chapter, wait=True, source='latex')
+    from artifact_editor.chapter.import_state import remember_prepared_import
+    remember_prepared_import(chapter, sections_fingerprint)
+    return finish_chapter_import(chapter, sections_fingerprint, progress)
+
+
+def finish_chapter_import(chapter, sections_fingerprint, progress=None):
+    """Shared import finalization, including safe retries after planning fails."""
+    progress = progress or (lambda percent, message: None)
+    from artifact_editor.images.source import choose_source_image
+    for image in chapter.get_xml().find_all('image'):
+        if image.get('source_image') and not image.get('src'):
+            choose_source_image(chapter, image, image['source_image'])
+    from artifact_editor.images.import_sequences import plan_import_sequences
+    plan_import_sequences(
+        chapter, sections_fingerprint,
+        progress=lambda percent, message: progress(85 + int(percent * 0.11), message),
+    )
+    from .phrase_boundaries import refresh_source_mapping
+    refresh_source_mapping(chapter)
 
     progress(97, "Generating chapter mood")
     generate_chapter_mood(chapter)
     progress(99, "Generating chapter theme")
     generate_chapter_theme(chapter)
+    import_state_fn = os.path.join(const.LIBRARY_DIR, chapter.get_chapterdir(),
+                                  chapter.language, 'chapter-import-state.json')
     os.makedirs(os.path.dirname(import_state_fn), exist_ok=True)
     temporary_import_state = import_state_fn + ".tmp"
     with open(temporary_import_state, "w", encoding="utf-8") as state_file:
         json.dump(
-            {"version": 2, "sections_sha256": sections_fingerprint},
+            {"version": 4, "sections_sha256": sections_fingerprint},
             state_file,
         )
     os.replace(temporary_import_state, import_state_fn)
     from artifact_editor.images.source_layout import prepare_chapter_sources
     prepare_chapter_sources(chapter)
+    from artifact_editor.chapter.import_state import clear_prepared_import
+    clear_prepared_import(chapter)
+    from artifact_editor.book.librivox import import_chapter_audio
+    import_chapter_audio(chapter, progress)
     progress(100, "Chapter import complete")
     return True
 
@@ -2689,24 +2765,37 @@ def update_title():
 
 @bp.route("/sections", methods=["GET", "POST"])
 def chapter_sections():
-    sections_fn = os.path.join(
-        const.LIBRARY_DIR,
-        g.chapter.get_chapterdir(),
-        g.chapter.language,
-        "chapter.sections.json",
-    )
-    from artifact_editor.book.pages import load_sections, validate_sections
+    from artifact_editor.book.pages import (sections_snapshot, validate_sections,
+                                           save_sections, SectionsChangedError)
     if request.method == "GET":
-        return flask.jsonify(load_sections(g.chapter))
+        sections, revision = sections_snapshot(g.chapter)
+        response = flask.jsonify(sections)
+        response.set_etag(revision)
+        response.headers['Cache-Control'] = 'no-store'
+        return response
     try:
         sections = validate_sections(json.loads(request.form["sections"]))
     except (KeyError, TypeError, ValueError) as error:
         return f"Invalid chapter sections: {error}", 400
 
-    os.makedirs(os.path.dirname(sections_fn), exist_ok=True)
-    with open(sections_fn, "w", encoding="utf-8") as section_file:
-        json.dump(sections, section_file, indent=2)
-    return "", 200
+    revision = request.headers.get('If-Match', '').strip('"')
+    try:
+        revision = save_sections(g.chapter, sections, revision)
+    except SectionsChangedError as error:
+        return str(error), 409
+    from .phrase_boundaries import apply_projection
+    try:
+        apply_projection(g.chapter.get_xml(), sections,
+                         lambda ops: t.ops_to_internal_representation(ops).render_tree(mode='latex'))
+    except ValueError:
+        # Wording changes are imported explicitly; formatting-only edits can
+        # immediately refresh the derived timeline metadata without new audio.
+        pass
+    else:
+        g.chapter.save_phrases(g.chapter.get_xml().find_all('phrase'))
+    response = flask.make_response('', 200)
+    response.set_etag(revision)
+    return response
 
 
 @bp.route("/delta", methods=["GET"])
@@ -2817,131 +2906,17 @@ def save_delta():
 
 @bp.post("/phrase_typography")
 def set_phrase_typography():
-    """Apply only font and size to every persisted phrase delta."""
-    selection = request.get_json(silent=True)
-    fonts = {"Helvetica", "Cardo", "Roboto Condensed", "Times New Roman",
-             "Calibri", "Calibri Light", "Sans-Serif", None}
-    sizes = {"10px", "11px", "12px", "14px", "16px", "18px", "24px", "32px", "48px", None}
-    if (not isinstance(selection, dict) or set(selection) != {"font", "size"}
-            or not isinstance(selection["font"], (str, type(None)))
-            or not isinstance(selection["size"], (str, type(None)))
-            or selection["font"] not in fonts or selection["size"] not in sizes):
-        return "Invalid font or font size", 400
+    return "Set rich-text formatting in the Text sections.", 410
 
-    phrases = g.chapter.get_xml().find_all("phrase")
-    updates = []
-    try:
-        for phrase in phrases:
-            raw = phrase.get("delta")
-            delta = json.loads(raw) if raw else [{"insert": phrase.get_text()}]
-            operations = delta["ops"] if isinstance(delta, dict) else delta
-            if not isinstance(operations, list):
-                raise ValueError("Expected delta operations")
-            for operation in operations:
-                if (not isinstance(operation, dict) or not isinstance(operation.get("insert"), str)
-                        or not isinstance(operation.get("attributes", {}), dict)):
-                    raise ValueError("Expected text delta operations")
-                attributes = dict(operation.get("attributes", {}))
-                for name, value in selection.items():
-                    if value is None:
-                        attributes.pop(name, None)
-                    else:
-                        attributes[name] = value
-                if attributes:
-                    operation["attributes"] = attributes
-                else:
-                    operation.pop("attributes", None)
-            updates.append(json.dumps(delta))
-    except (KeyError, TypeError, ValueError) as error:
-        return f"Invalid phrase delta: {error}", 400
-
-    for phrase, delta in zip(phrases, updates):
-        phrase["delta"] = delta
-    g.chapter.save_phrases(phrases)
-    return flask.jsonify(updated=len(phrases))
 
 
 @bp.route("/phrase_delta/<int:phrase_index>/", methods=["POST"])
 def save_phrase_delta(phrase_index: int):
-    """Save the Quill rich text content for one chapter phrase."""
-    phrase_xml = g.chapter.get_phrase(phrase_index)
-    if phrase_xml is None:
-        return "Phrase not found", 404
-
-    try:
-        delta = json.loads(request.form["delta"])
-        operations = delta["ops"] if isinstance(delta, dict) else delta
-        if not isinstance(operations, list):
-            raise ValueError("Delta operations must be a list")
-        plain_text = "".join(
-            operation["insert"]
-            for operation in operations
-            if isinstance(operation, dict) and isinstance(operation.get("insert"), str)
-        )
-        latex = t.ops_to_internal_representation(operations).render_tree(mode="latex")
-        trailing_whitespace = plain_text[len(plain_text.rstrip()) :]
-        latex = latex.rstrip() + trailing_whitespace
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-        return f"Invalid phrase delta: {error}", 400
-
-    text_changed = phrase_xml.get_text().strip() != plain_text.strip()
-    if text_changed:
-        # IPA overrides and generated audio belong to the previous spoken text.
-        # Keep them for formatting-only edits, but never speak stale IPA after
-        # a wording change. A fresh src will be derived from the new text.
-        for attribute in ("pronunciation", "pronunciation_override", "filtered_pronunciation",
-                          "src", "audio_generation_id"):
-            phrase_xml.attrs.pop(attribute, None)
-    phrase_xml.string = plain_text
-    phrase_xml.attrs["delta"] = json.dumps(compress_ops(operations))
-    phrase_xml.attrs["latex"] = html.escape(latex.replace("\n", r"\n"))
-    phrase_xml.attrs.pop("latex_rainbow", None)
-    g.chapter.save_phrase(phrase_xml)
-    _sync_sections_from_phrase_deltas(g.chapter)
-    if text_changed:
-        from artifact_editor.phrases.htmx import pronunciation_textarea
-
-        return pronunciation_textarea(
-            g.chapter, phrase_xml,
-            target=f"#chapter-audio-controls-{phrase_index}", oob=True,
-        ), 200
-    return "", 200
+    return "Edit wording and rich-text formatting in the Text sections; use timeline word boundaries to regroup phrases.", 410
 
 
-def _sync_sections_from_phrase_deltas(chapter):
-    """Refresh saved section text and formatting from the current phrase deltas."""
-    sections = []
-    current_section = None
-    for paragraph in chapter.soup.find_all("paragraph"):
-        if "has-text=false" in paragraph.get("tags", "").replace(" ", "").lower():
-            continue
-        for phrase in paragraph.find_all("phrase"):
-            raw_delta = phrase.get("delta")
-            operations = json.loads(raw_delta) if raw_delta else [{"insert": phrase.get_text()}]
-            if isinstance(operations, dict):
-                operations = operations.get("ops", [])
-            method = phrase.get("typesetting_method", paragraph.get("typesetting_method", "verse"))
-            role = phrase.get("section_type", paragraph.get("section_type", "chapter_text"))
-            section_index = phrase.get("section_index", paragraph.get("section_index"))
-            if (current_section is None or current_section["typesetting_method"] != method
-                    or current_section["section_type"] != role
-                    or current_section.get("section_index") != section_index):
-                current_section = {"typesetting_method": method, "section_type": role,
-                                   "section_index": section_index, "ops": []}
-                sections.append(current_section)
-            current_section["ops"].extend(operations)
 
-    if not sections:
-        return
-    sections_fn = os.path.join(
-        const.LIBRARY_DIR,
-        chapter.get_chapterdir(),
-        chapter.language,
-        "chapter.sections.json",
-    )
-    os.makedirs(os.path.dirname(sections_fn), exist_ok=True)
-    with open(sections_fn, "w", encoding="utf-8") as section_file:
-        json.dump(sections, section_file, indent=2)
+
 
 
 @bp.route("/title_delta", methods=["POST"])

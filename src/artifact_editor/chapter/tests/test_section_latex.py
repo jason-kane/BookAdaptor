@@ -7,7 +7,7 @@ import unittest
 
 
 spec = importlib.util.spec_from_file_location(
-    "chapter_section_latex", Path(__file__).parents[1] / "section_latex.py"
+    "artifact_editor.chapter._section_latex_test", Path(__file__).parents[1] / "section_latex.py"
 )
 renderer = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = renderer
@@ -15,6 +15,41 @@ spec.loader.exec_module(renderer)
 
 
 class SectionLatexTests(unittest.TestCase):
+    def test_pdf_preserves_spaces_across_inline_and_phrase_boundaries(self):
+        import shutil
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from bs4 import BeautifulSoup
+
+        if not all(shutil.which(tool) for tool in ('lualatex', 'pdftotext')):
+            self.skipTest('Requires lualatex and pdftotext')
+        # Standalone spaces, leading spaces, trailing spaces, and an unspaced
+        # formatting boundary must survive in both the text and highlight PDF.
+        ops = [
+            {'insert': 'Day:', 'attributes': {'font': 'Cardo'}},
+            {'insert': ' '},
+            {'insert': 'score;'},
+            {'insert': ' next,', 'attributes': {'font': 'Cardo'}},
+            {'insert': ' '},
+            {'insert': 'last. ', 'attributes': {'italic': True}},
+            {'insert': 'End'},
+            {'insert': 'ing', 'attributes': {'bold': True}},
+            {'insert': '\n'},
+        ]
+        soup = BeautifulSoup('<chapter><paragraph><phrase index="0">Day: score;</phrase>'
+                             '<phrase index="1"> next, last. Ending</phrase></paragraph></chapter>', 'xml')
+        sections = [{'typesetting_method': 'plain', 'ops': ops}]
+        with TemporaryDirectory() as temp:
+            for index, document in enumerate(renderer.render_chapter_xml(soup, 1600, sections)):
+                with self.subTest(rainbow=bool(index)):
+                    path = Path(temp) / 'spacing.tex'
+                    path.write_text(document)
+                    subprocess.run(['lualatex', '-interaction=nonstopmode', '-halt-on-error', path.name],
+                                   cwd=temp, check=True, capture_output=True)
+                    result = subprocess.run(['pdftotext', '-layout', 'spacing.pdf', '-'],
+                                            cwd=temp, check=True, capture_output=True, text=True)
+                    self.assertEqual(result.stdout.strip(), 'Day: score; next, last. Ending')
+
     def test_text_and_rainbow_crop_at_same_alpha_bottom_plus_1080(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -242,8 +277,8 @@ class SectionLatexTests(unittest.TestCase):
             ],
         }])
         self.assertIn(r"\quillRobotoCondensed\fontsize{18bp}{25.56bp}", output)
-        self.assertIn(r"\quillHelvetica\fontsize{12bp}{17.04bp}\selectfont Default", output)
-        self.assertIn(r"\quillTimes\fontsize{7.5bp}{10.65bp}\selectfont \textbf{Small}", output)
+        self.assertIn(r"\quillHelvetica\fontsize{12bp}{17.04bp}\selectfont{}Default", output)
+        self.assertIn(r"\quillTimes\fontsize{7.5bp}{10.65bp}\selectfont{}\textbf{Small}", output)
 
     def test_font_declarations_include_exact_names_and_fallbacks(self):
         preamble = renderer.font_preamble()
