@@ -80,7 +80,7 @@ def test_application_populates_krea_paragraph_inputs(tmp_path):
                      const=SimpleNamespace(FPS=25, IMG_TARGET_WIDTH=1280, IMG_TARGET_HEIGHT=720,
                                            COMFY_DIRS={'artifactserver': dirs, 'comfyui': dirs}))
     exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), namespace)
-    chapter = SimpleNamespace(nice='test', get_image_frames=lambda _: 25,
+    chapter = SimpleNamespace(language='english', get_chapterdir=lambda: str(tmp_path), nice='test', get_image_frames=lambda _: 25,
         get_image_filename=lambda _: None, get_image=lambda _: None,
         get_meta_dict=lambda: {'title': 'A Book', 'author': 'Writer'},
         get_scene=lambda _: {'setting': 'A stone hall'},

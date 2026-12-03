@@ -26,14 +26,15 @@ def test_rerender_exports_edited_prompt_and_new_seed(tmp_path, template_name):
         directory.mkdir()
         dirs[key] = str(directory)
     still = tmp_path / 'still.png'
-    still.write_bytes(b'still')
+    from PIL import Image
+    Image.new('RGB', (32, 32), 'blue').save(still)
     ns = dict(json=json, os=os, shutil=shutil, Tag=object, as_int=int,
               const=SimpleNamespace(FPS=25, COMFY_DIRS={'artifactserver': dirs, 'comfyui': dirs}),
               log=Mock(), styles=SimpleNamespace(Style=lambda _: SimpleNamespace(name='none')))
     exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), ns)
     image = BeautifulSoup('<image index="1" animation_prompt="The bird lifts its head." '
                           'animation_prompt_00="Old motion"/>', 'xml').image
-    chapter = SimpleNamespace(nice='book', get_image_frames=lambda _: 100,
+    chapter = SimpleNamespace(language='english', get_chapterdir=lambda: str(tmp_path), nice='book', get_image_frames=lambda _: 100,
                               get_image_filename=lambda _: str(still), get_image=lambda _: None,
                               get_meta_dict=lambda: {}, get_scene=lambda _: {},
                               get_prompt=lambda _: 'Still image description', get_image_style=lambda _: 'none')

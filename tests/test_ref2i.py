@@ -114,12 +114,12 @@ class Ref2iTests(unittest.TestCase):
         dirs = dict(INPUT_DIR=str(self.root / 'input'), OUTPUT_DIR=str(self.root / 'output'),
                     WORKFLOWS_DIR=str(self.root / 'workflows'))
         ns = dict(json=json, os=os, shutil=shutil, Tag=object, as_int=int,
-                  const=SimpleNamespace(FPS=25, LIBRARY_DIR=str(self.root),
+                  const=SimpleNamespace(FPS=25, IMG_TARGET_WIDTH=1280, IMG_TARGET_HEIGHT=720, LIBRARY_DIR=str(self.root),
                                         COMFY_DIRS={'artifactserver': dirs, 'comfyui': dirs}),
                   log=Mock(), styles=SimpleNamespace(Style=lambda _: SimpleNamespace(name='none')))
         exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), ns)
         image = BeautifulSoup('<image index="0" scene_characters="tip" scene_props="hat"/>', 'xml').image
-        chapter = SimpleNamespace(chapterdir='', nice='book', get_image_frames=lambda _: 1,
+        chapter = SimpleNamespace(language='english', get_chapterdir=lambda: str(self.root), chapterdir='', nice='book', get_image_frames=lambda _: 1,
                                   get_image_filename=lambda _: str(self.scene), get_image=lambda _: None,
                                   get_meta_dict=lambda: {}, get_scene=lambda _: {},
                                   get_prompt=lambda _: 'scene', get_image_style=lambda _: 'none')

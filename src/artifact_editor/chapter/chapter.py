@@ -1812,7 +1812,8 @@ class Chapter:
                         from artifact_editor.chapter.plot_outline import (
                             shot_plot_context,
                         )
-                        prompt += shot_plot_context(self, image_xml, animation=True)
+                        if image_xml.name == 'image' and image_xml.get('styler_sample') != 'true':
+                            prompt += shot_plot_context(self, image_xml, animation=True)
                     node["widgets_values"] = [prompt]
                     node["widgets_values_named"] = {"value": prompt}
 

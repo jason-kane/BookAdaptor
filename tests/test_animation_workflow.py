@@ -60,12 +60,12 @@ class AnimationWorkflowTests(unittest.TestCase):
         source = Path(__file__).parents[1] / 'src/artifact_editor/textoviva/textoviva.py'
         tree = ast.parse(source.read_text())
         assignment = next(node for node in ast.walk(tree) if isinstance(node, ast.Assign)
-                          and any(isinstance(target, ast.Name) and target.id == 'default_animation_frames'
+                          and any(isinstance(target, ast.Name) and target.id == 'attempted_frames'
                                   for target in node.targets))
         for frames in [0, 1, 25, 96, 100, 151]:
             scope = {'audio_frames': frames}
             exec(compile(ast.Module(body=[assignment], type_ignores=[]), str(source), 'exec'), scope)
-            self.assertEqual(scope['default_animation_frames'], max(1, frames))
+            self.assertEqual(scope['attempted_frames'], max(1, frames))
 
     def test_missing_animation_selection_retains_sufficient_clips(self):
         import ast
@@ -80,17 +80,18 @@ class AnimationWorkflowTests(unittest.TestCase):
         selection.body = [node for node in selection.body if not isinstance(node, ast.ImportFrom)]
         loop = ast.For(target=ast.Name(id='image_xml', ctx=ast.Store()),
                        iter=ast.Name(id='items', ctx=ast.Load()),
-                       body=[selection, ast.parse('selected.append(image_xml["index"])').body[0]], orelse=[])
+                       body=[selection, ast.parse('regenerated.append(image_xml["index"])').body[0]], orelse=[])
         soup = BeautifulSoup('<paragraph index="0">' + ''.join(
             f'<image index="{index}" frames="100" animation_oom_success_frames="90"/>'
             for index in range(5)) + '</paragraph>', 'xml')
         counts = [0, 94, 100, 110, None]
-        scope = dict(items=soup.find_all('image'), regenerate_insufficient=True, selected=[],
+        scope = dict(paragraph_dir='/library/paragraph', required=100, selected=None, force_all=False, image_force=False,
+                     items=soup.find_all('image'), regenerate_insufficient=True, regenerated=[],
                      os=os, const=SimpleNamespace(FPS=25, LIBRARY_DIR='/library'),
                      self=SimpleNamespace(chapter=SimpleNamespace(get_paragraph_dir=lambda index: 'paragraph')),
                      animation_frame_count=lambda image, *args: counts[int(image['index'])])
         exec(compile(ast.fix_missing_locations(ast.Module(body=[loop], type_ignores=[])), str(source), 'exec'), scope)
-        self.assertEqual(scope['selected'], ['0', '1', '4'])
+        self.assertEqual(scope['regenerated'], ['0', '1', '4'])
         for index in [0, 1, 4]:
             self.assertNotIn('animation_oom_success_frames', scope['items'][index].attrs)
         self.assertEqual(scope['items'][2]['animation_oom_success_frames'], '90')
