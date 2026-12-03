@@ -58,3 +58,29 @@ def test_bad_reference_catalog_is_reported_before_any_writes(catalog):
     with pytest.raises(ValueError, match='0003'):
         delete(chapter, 'CrookedWizard')
     assert {p: p.read_bytes() for p in root.rglob('*.json')} == before
+
+
+@pytest.mark.parametrize('found', [False, True])
+def test_database_deletion_is_book_scoped_and_unknown_tags_do_not_commit(found):
+    from uuid import uuid4
+    from unittest.mock import MagicMock
+    from sqlalchemy import select
+    from artifact_editor.db.models import Character
+
+    book_id = uuid4()
+    records = [object(), object()] if found else []
+    db = MagicMock()
+    db.scalars.return_value.all.return_value = records
+    factory = MagicMock()
+    factory.return_value.__enter__.return_value = db
+    scope = dict(Session=factory, session=SimpleNamespace(get_engine=lambda: object()),
+                 select=select, Character=Character)
+    node = next(n for n in ast.parse((ROOT / 'deletion.py').read_text()).body
+                if isinstance(n, ast.FunctionDef) and n.name == 'delete_book_character')
+    exec(compile(ast.Module(body=[node], type_ignores=[]), 'deletion.py', 'exec'), scope)
+    result = scope['delete_book_character'](SimpleNamespace(book_id=book_id), 'Hero')
+    assert result is found
+    parameters = db.scalars.call_args.args[0].compile().params
+    assert book_id in parameters.values() and 'Hero' in parameters.values()
+    assert [call.args[0] for call in db.delete.call_args_list] == records
+    assert db.commit.call_count == int(found)
