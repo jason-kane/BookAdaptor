@@ -79,7 +79,7 @@ def test_llama_worker_runs_explicit_tag_job_with_maintenance_off(monkeypatch):
     monkeypatch.setitem(sys.modules, 'styler.jobs', SimpleNamespace(
         pop_engine_sample=Mock(), pop_interactive_job=Mock()))
     monkeypatch.setitem(sys.modules, 'styler.style_scan', SimpleNamespace(pop_scan_job=Mock()))
-    monkeypatch.setitem(sys.modules, 'gpu_service', SimpleNamespace(initialize_active_service=Mock()))
+    monkeypatch.setitem(sys.modules, 'gpu_service', SimpleNamespace(initialize_active_service=Mock(), release_interrupted_worker_lock=Mock()))
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR='/unused'))
     class TaskStarted(BaseException):
         pass

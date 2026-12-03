@@ -45,6 +45,11 @@ def enqueue(action, arguments, *, provider="comfyui", label=None, timeout=3600,
     """Queue one GPU request and return its result handle without waiting."""
     if os.environ.get("VIDEO_WORKER_PROCESS") == "1":
         raise RuntimeError("A GPU worker cannot wait on its own queue")
+    if action in ("gpu_llama", "gpu_llama_tokens"):
+        from llama_inference import _resolve_service
+        service = _resolve_service(arguments.get("image_path"), arguments.get("service"))
+        arguments = {**arguments, "service": service}
+        provider = service
     client = redis.Redis(host=os.environ.get("REDIS_HOST", "redis"), decode_responses=True,
                          socket_timeout=GPU_REDIS_SOCKET_TIMEOUT_SECONDS,
                          maint_notifications_config=MaintNotificationsConfig(enabled=False))
@@ -204,6 +209,48 @@ def submit_many(requests, *, on_complete=None, return_exceptions=False):
     return results
 
 
+def start_worker_session(client):
+    """Set a restart identity and settle calls/leases left by the previous worker."""
+    from gpu_service import release_interrupted_worker_lock
+    previous = client.get('gpu:worker-instance')
+    release_interrupted_worker_lock(client, previous)
+    fail_interrupted_request(client)
+    identity = uuid.uuid4().hex
+    os.environ['GPU_WORKER_INSTANCE'] = identity
+    client.set('gpu:worker-instance', identity)
+    return identity
+
+
+def fail_interrupted_request(client):
+    """Wake a coordinator whose in-flight GPU call died with the last worker."""
+    raw = client.get('styler:worker-running')
+    if not isinstance(raw, (str, bytes)):
+        return False
+    try:
+        task = json.loads(raw)
+    except (ValueError, TypeError):
+        return False
+    if (not isinstance(task, dict) or task.get('action') not in
+            {'gpu_workflow', 'gpu_llama', 'gpu_llama_tokens'}
+            or not isinstance(task.get('job_id'), str) or not task['job_id']):
+        return False
+    message = 'GPU worker restarted during this request. Retry the interrupted task.'
+    response = json.dumps({'error': message})
+    # Preserve a completed result if the worker died after delivering it but
+    # before clearing its running marker.
+    inserted = client.eval("""
+        if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+        redis.call('RPUSH', KEYS[1], ARGV[1])
+        redis.call('EXPIRE', KEYS[1], 86400)
+        return 1
+    """, 1, f"gpu_result:{task['job_id']}", response)
+    if inserted:
+        from styler.queue_history import publish_queue_event
+        public = {k: v for k, v in task.items() if k not in {'arguments', 'deadline'}}
+        publish_queue_event(client, STYLER_EVENTS, {**public, 'state': 'failed', 'message': message})
+    return bool(inserted)
+
+
 def run_job(client, task):
     """Execute a queued workflow or Llama call and persist its outcome for the caller."""
     from comfy import workflow_progress
@@ -235,6 +282,9 @@ def run_job(client, task):
                     response["result"] = comfy.run_workflow(**task["arguments"])
             else:
                 response["result"] = comfy.run_workflow(**task["arguments"])
+        elif task["action"] == "gpu_llama_tokens":
+            from llama_inference import prompt_token_info
+            response["result"] = prompt_token_info(client=client, **task["arguments"])
         elif task["action"] == "gpu_llama":
             from llama_inference import chat_completion
             response["result"] = chat_completion(client, **task["arguments"])

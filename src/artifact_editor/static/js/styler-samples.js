@@ -319,6 +319,11 @@
 
     // Describe worker operations by the work users see in their chapter.
     function workerOperationLabel(job) {
+        if (job.action === 'gpu_workflow' && job.image_index != null
+            && String(job.job_type || '').includes('Generating missing animations')) {
+            const chapter = job.chapter_number != null ? ` · Chapter ${job.chapter_number}` : '';
+            return `Generating animation${chapter} · Image ${job.image_index}`;
+        }
         if (job.action !== 'worker_rpc' || job.operation !== 'sentences') return null;
         const chapter = job.chapter_number != null ? `chapter ${job.chapter_number}` : 'chapter text';
         const progress = job.text_block != null && job.text_blocks != null
@@ -372,7 +377,7 @@
 
     // Return the provider label used in queue-row tooltips and accessible text.
     function queueProvider(job) {
-        if (['comfyui', 'llama', 'training', 'python', 'none'].includes(job.provider)) return job.provider;
+        if (['comfyui', 'llama', 'llama_context', 'training', 'python', 'none'].includes(job.provider)) return job.provider;
         if (job.provider === 'comfy') return 'comfyui';
         return ['styler_tag_sample', 'styler_tag_group', 'styler_scan_image_tags'].includes(job.action)
             ? 'llama' : 'comfyui';
@@ -381,7 +386,7 @@
     // Add or refresh the provider badge centered on the task row's left edge.
     function updateQueueProviderBadge(type, job) {
         const provider = queueProvider(job);
-        const names = {comfyui: 'ComfyUI', llama: 'Llama', python: 'Python', training: 'Training', none: 'No API provider'};
+        const names = {comfyui: 'ComfyUI', llama: 'Llama Vision', llama_context: 'Llama Context', python: 'Python', training: 'Training', none: 'No API provider'};
         let badge = type.querySelector('.styler-queue-provider-badge');
         if (!badge) {
             badge = document.createElement('span');
@@ -398,6 +403,8 @@
             badge.append(image);
         } else if (provider === 'llama') {
             badge.textContent = '🦙';
+        } else if (provider === 'llama_context') {
+            badge.textContent = '🧠';
         } else if (provider === 'python' || provider === 'training') {
             badge.textContent = provider === 'python' ? '🐍' : '🏋️';
         } else {
@@ -1206,13 +1213,13 @@
     ) {
         const control = document.getElementById('styler-gpu-provider');
         if (!control) return;
-        const supportedProviders = ['comfyui', 'llama', 'training', 'python'];
+        const supportedProviders = ['comfyui', 'llama', 'llama_context', 'training', 'python'];
         const active = supportedProviders.includes(provider) ? provider : 'unknown';
         const transitioningTo = supportedProviders.includes(switchingTo) ? switchingTo : null;
         const pendingTarget = supportedProviders.includes(queuedTarget) ? queuedTarget : null;
         const target = transitioningTo || pendingTarget;
         const pending = requestPending || Boolean(target);
-        const label = value => ({comfyui: 'ComfyUI', llama: 'Llama', python: 'Python', training: 'Training'})[value] || value;
+        const label = value => ({comfyui: 'ComfyUI', llama: 'Llama Vision', llama_context: 'Llama Context', python: 'Python', training: 'Training'})[value] || value;
         control.dataset.provider = active;
         control.dataset.pending = String(pending);
         if (target) control.dataset.transitionTo = target;
@@ -2111,6 +2118,9 @@
             return;
         }
         event = window.TaskTiming?.enrich(event) || event;
+        document.dispatchEvent(new CustomEvent(
+            ['queue_snapshot', 'queue_plan'].includes(event.state) ? 'task:queue-plan' : 'task:progress',
+            {detail: event}));
         if (['cpu_job_reordered', 'cpu_reorder_rejected'].includes(event.state)) {
             document.dispatchEvent(new CustomEvent('cpu:reorder-result', {detail: event}));
             return;

@@ -370,10 +370,10 @@ def run_task(client, payload, worker_id, chapters, processing_key=PROCESSING):
             def write_outcome(pipe):
                 if task.get('track_status'):
                     pipe.set(f"cpu_job:{task['job_id']}", json.dumps(public), ex=86400)
-                    if not error:
-                        pipe.lpush(RECENT, json.dumps({**public, 'completed_at': time.time()}))
-                        pipe.ltrim(RECENT, 0, 9)
-                        pipe.expire(RECENT, 90)
+                if not error and (task.get('track_status') or task['action'] == 'encode_video' or elapsed > 300):
+                    pipe.lpush(RECENT, json.dumps(public))
+                    pipe.ltrim(RECENT, 0, 9)
+                    pipe.expire(RECENT, 90)
                 pipe.hincrby(key, "failed" if error else "completed", 1)
                 if error:
                     pipe.hset(key, "error", error)
@@ -631,7 +631,7 @@ def snapshot(client, capacity=12):
     renders = [estimator.attach(task) for task in renders]
     # Never send frame arguments or complete chapter/workflow data to the browser.
     fields = ("job_id", "batch_id", "parent_job_id", "label", "action", "worker_id", "pid",
-              "state", "message", "started_at", "duration_seconds", "chapter",
+              "state", "message", "started_at", "queue_started_at", "completed_at", "duration_seconds", "chapter",
               "author", "title", "chapter_number", "language", "image_index",
               "thumbnail_image_index",
               "debug_details",

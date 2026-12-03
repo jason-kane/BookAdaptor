@@ -83,6 +83,8 @@ def test_render_commands_leave_gpu_worker_available_for_dependencies():
                  dict(action='textoviva_regenerate_animation', job_id='two'),
                  dict(action='chapter_missing_images', job_id='images'),
                  dict(action='chapter_missing_animations', job_id='animations'),
+                 dict(action='timeline_redraw_extensions', job_id='extensions'),
+                 dict(action='chapter_director_rebuild', job_id='director-rebuild'),
                  dict(job_id='three', aspect='widescreen')]:
         client = Mock()
         enqueue_task(client, VIDEO_QUEUE, task)
@@ -93,7 +95,7 @@ def test_render_commands_leave_gpu_worker_available_for_dependencies():
 
 
 @pytest.mark.parametrize('action', ['chapter_missing_images', 'chapter_missing_animations',
-                                  'textoviva_rerender', 'gpu_workflow'])
+                                  'textoviva_rerender', 'timeline_redraw_extensions', 'gpu_workflow'])
 def test_retry_routes_coordinators_away_from_gpu_consumer(action, monkeypatch):
     import worker_startup
     from task_queue import PRIORITY_QUEUE, TAG_QUEUE, IDLE_QUEUE, RENDER_ACTIONS
@@ -185,6 +187,16 @@ def test_gpu_queue_exposes_parent_identity_for_dependency_connectors():
     })
     assert entry['parent_job_id'] == 'cpu-render'
     assert 'arguments' not in entry
+
+
+def test_audio_assembly_ignores_textless_noise_even_with_a_cached_audio_source(tmp_path):
+    ns = load_functions('src/artifact_editor/chapter/timeline.py', {'chapter_audio_tracks'}, {'Path': Path})
+    soup = BeautifulSoup('<chapter><paragraph index="0"><phrase index="0" src="first.wav">'
+        'First</phrase><phrase index="1" src="empty-noise.wav"/>'
+        '<phrase index="2" src="punctuation-noise.wav">. —</phrase></paragraph></chapter>', 'xml')
+    wav(tmp_path / '0' / 'first.wav', 1000)
+    chapter = SimpleNamespace(get_xml=lambda: soup, get_paragraph_dir=lambda index: str(index))
+    assert ns['chapter_audio_tracks'](chapter, str(tmp_path), Mock()) == [str(tmp_path / '0/first.wav')]
 
 
 def test_missing_phrase_audio_fails_instead_of_silently_shortening_chapter(tmp_path):

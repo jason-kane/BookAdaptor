@@ -4,6 +4,7 @@ import os
 import multiprocessing as mp
 import signal
 import time
+import threading
 
 from filelock import FileLock
 
@@ -79,7 +80,12 @@ def main():
     os.environ["RENDER_WORKER_PROCESS"] = "1"
     client = connection()
     from websocket.server import publish_progress
-    client.set("render_worker:character_audio_ready", "1")
+    def heartbeat():
+        while True:
+            client.set("render_worker:character_audio_ready", "1", ex=30)
+            time.sleep(10)
+    client.set("render_worker:character_audio_ready", "1", ex=30)
+    threading.Thread(target=heartbeat, daemon=True).start()
 
     # Recover an interrupted coordinator before accepting another chapter.
     while client.rpoplpush(PROCESSING, RENDER_QUEUE):

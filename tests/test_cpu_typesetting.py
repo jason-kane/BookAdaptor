@@ -84,6 +84,25 @@ def test_worker_retains_typesetting_outcome_and_records_timing(monkeypatch, erro
     pipe.lrem.assert_called_once_with('claim:1', 1, json.dumps(job))
 
 
+@pytest.mark.parametrize('action,duration,retained', [
+    ('encode_video', 10, True), ('draw_frame', 301, True), ('draw_frame', 10, False),
+])
+def test_untracked_completion_notifications_keep_encodes_and_long_tasks_only(monkeypatch, action, duration, retained):
+    client = MagicMock()
+    client.hget.return_value = None
+    now = [1000.0]
+    monkeypatch.setattr(cpu_queue.time, 'time', lambda: now[0])
+    monkeypatch.setattr(cpu_queue, 'execute', lambda *_: now.__setitem__(0, now[0] + duration))
+    job = dict(job_id='notify', batch_id='batch', action=action, chapter={}, arguments={}, label='Task')
+    cpu_queue.run_task(client, json.dumps(job), '1', {}, 'claim:1')
+    pipe = client.pipeline.return_value.__enter__.return_value
+    assert pipe.lpush.called is retained
+    if retained:
+        key, raw = pipe.lpush.call_args.args
+        assert key == cpu_queue.RECENT
+        assert json.loads(raw)['duration_seconds'] == duration
+
+
 def status_app(monkeypatch, state='queued'):
     app = flask.Flask(__name__, template_folder=str(ROOT / 'src/artifact_editor/chapter/templates'))
     scope = dict(flask=flask, g=flask.g, json=json, render_template=flask.render_template,

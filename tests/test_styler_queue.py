@@ -38,6 +38,15 @@ def job(identity, action='styler_sample', **extra):
     return dict(job_id=identity, action=action, **extra)
 
 
+def test_active_animation_entry_recovers_image_number_from_saved_workflow():
+    entry = queue_functions()['styler_queue_entry'](job('animation', 'gpu_workflow',
+        job_type='Step 11/12: Generating missing animations', chapter_number=32,
+        arguments={'workflow': {'nodes': [{'title': 'FILENAME_PREFIX',
+                    'widgets_values': ['aeso-fabl-032_img_12_h3turbo_00']}]}}))
+    assert entry['image_index'] == 12
+    assert entry['job_type'].endswith(' · Image 12')
+
+
 def test_snapshot_worker_order_priority_model_interactive_scan_background():
     # Video work is LPUSH/BRPOP FIFO; priority tags and background tags use LPOP.
     client = client_with_queues(

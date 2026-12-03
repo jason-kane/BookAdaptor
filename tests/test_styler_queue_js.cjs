@@ -331,3 +331,12 @@ console.log('Styler queue layout, chronology, priority, progress, expiry, loadin
         'The server chooses the next eligible task; it need not be the first pending row');
     h.close();
 }
+
+{
+    const h = setup(800);
+    h.plan('context-llama', [], {running: {...h.job('context-llama'), action: 'gpu_llama', provider: 'llama_context'}});
+    const badge = h.rows('[data-job-id="context-llama"]')[0].querySelector('.styler-queue-provider-badge');
+    assert.equal(badge.dataset.provider, 'llama_context');
+    assert.equal(badge.textContent, '🧠');
+    h.close();
+}

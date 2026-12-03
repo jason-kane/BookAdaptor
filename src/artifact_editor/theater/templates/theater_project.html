@@ -3,12 +3,12 @@
 {% block styles %}
 <link rel="stylesheet" href="/static/styles/image-leaves.css?v=1">
 <link rel="stylesheet" href="/static/styles/theater.css?v=shared-image-leaves-1">
-<link rel="stylesheet" href="/static/styles/gpu-queue.css?v=python-provider-1">
+<link rel="stylesheet" href="/static/styles/gpu-queue.css?v=dual-llama-1">
 {% endblock %}
 {% block scripts %}
 <script defer src="/static/js/image-leaves.js?v=1"></script>
 <script defer src="/static/js/theater.js?v=shared-image-leaves-1"></script>
-<script defer src="/static/js/styler-samples.js?v=queue-destination-8" data-styler-websocket="{{ websocket_url().replace('/ws', '/styler-ws') }}"></script>
+<script defer src="/static/js/styler-samples.js?v=completion-audio-2" data-styler-websocket="{{ websocket_url().replace('/ws', '/styler-ws') }}"></script>
 {% endblock %}
 {% block body %}
 <main class="theater-shell" id="theater-project" data-project-id="{{ project.project_id }}"

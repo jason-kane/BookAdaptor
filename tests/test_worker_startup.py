@@ -62,3 +62,15 @@ def test_cpu_startup_does_not_start_model_workers_or_providers():
     with patch('home.programs.start_services') as start:
         assert client.post('/programs/workers/start', json={'cpu_only': True, 'comfyui': True}).status_code == 200
     assert start.call_args.args[0] == ['cpu_worker', 'websocket']
+
+
+def test_recording_extraction_starts_only_the_render_coordinator():
+    with patch.object(startup.httpx, 'post') as post, patch.object(startup.httpx, 'get') as get:
+        startup.ensure_worker_services(render_only=True, comfyui=True)
+    assert post.call_args.kwargs['json'] == {'render_only': True}
+    get.assert_not_called()
+    client = create_app({'TESTING': True}).test_client()
+    with patch('home.programs.start_services') as start:
+        response = client.post('/programs/workers/start', json={'render_only': True, 'comfyui': True})
+    assert response.status_code == 200
+    assert start.call_args.args[0] == ['render_worker']

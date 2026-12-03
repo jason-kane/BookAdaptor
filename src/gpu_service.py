@@ -11,7 +11,7 @@ import uuid
 
 import httpx
 
-GPUService = Literal["comfy", "llama", "training", "python"]
+GPUService = Literal["comfy", "llama", "llama_context", "training", "python"]
 _active_service: ContextVar[GPUService | None] = ContextVar(
     "active_gpu_service", default=None
 )
@@ -37,9 +37,9 @@ def queue_manual_switch(client, target_provider: str) -> dict:
     """Queue an explicit user mode selection through the serial GPU worker."""
     from task_queue import PRIORITY_QUEUE, enqueue_task
 
-    services = {"comfyui": "ComfyUI", "llama": "Llama", "training": "Training · Clear VRAM", "python": "Python"}
+    services = {"comfyui": "ComfyUI", "llama": "Llama", "llama_context": "Llama Context", "training": "Training · Clear VRAM", "python": "Python"}
     if target_provider not in services:
-        raise ValueError("Choose ComfyUI, Llama, Training, or Python")
+        raise ValueError("Choose ComfyUI, Llama, Llama Context, Training, or Python")
     existing = client.get(GPU_SWITCH_REQUEST_KEY)
     if existing:
         return {"job_id": existing.decode() if isinstance(existing, bytes) else str(existing),
@@ -84,10 +84,10 @@ def initialize_active_service(client) -> GPUService | None:
     previous = client.get("gpu:active-service")
     if isinstance(previous, bytes):
         previous = previous.decode()
-    if len(providers) == 1 or (previous in ("comfy", "llama") and
-                               {"comfy": "comfyui", "llama": "llama"}[previous] in providers):
-        service = previous if previous in ("comfy", "llama") and len(providers) > 1 else {
-            "comfyui": "comfy", "llama": "llama"
+    if len(providers) == 1 or (previous in ("comfy", "llama", "llama_context") and
+                               {"comfy": "comfyui", "llama": "llama", "llama_context": "llama_context"}[previous] in providers):
+        service = previous if previous in ("comfy", "llama", "llama_context") and len(providers) > 1 else {
+            "comfyui": "comfy", "llama": "llama", "llama_context": "llama_context"
         }.get(providers[0])
         if service is None:
             client.delete("gpu:active-service")
@@ -105,10 +105,15 @@ def initialize_active_service(client) -> GPUService | None:
     client.delete("gpu:active-service")
     if len(providers) > 1:
         logging.getLogger(__name__).error(
-            "Both ComfyUI and Llama are running; GPU provider state is ambiguous"
+            "Multiple GPU providers are running; GPU provider state is ambiguous"
         )
     client.publish(STYLER_EVENTS, json.dumps({"state": "queue_changed"}))
     return None
+
+
+def current_gpu_service():
+    """Return this workload's admitted provider, if any."""
+    return _active_service.get()
 
 
 def _enabled() -> bool:
@@ -174,8 +179,22 @@ def _lock_owner_info(client) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def release_interrupted_worker_lock(client, worker_instance):
+    """Reclaim only a lease tagged with the GPU worker instance being replaced."""
+    if not isinstance(worker_instance, str) or not worker_instance:
+        return False
+    return bool(client.eval("""
+        local raw=redis.call('GET',KEYS[2])
+        if not raw then return 0 end
+        local ok,info=pcall(cjson.decode,raw)
+        if not ok or info.worker_instance ~= ARGV[1] then return 0 end
+        if redis.call('GET',KEYS[1]) ~= info.owner then return 0 end
+        redis.call('DEL',KEYS[1],KEYS[2]); return 1
+    """, 2, LOCK_NAME, LOCK_INFO_KEY, worker_instance))
+
+
 def _provider_is_active(client, service: GPUService) -> bool:
-    """Allow shared workloads on the active provider while no handoff is running."""
+    """Check whether the lock holder can reuse the active provider."""
     active = client.get("gpu:active-service")
     if isinstance(active, bytes):
         active = active.decode()
@@ -250,11 +269,13 @@ def _api_url(service: GPUService) -> str:
         import const
 
         return const.COMFYUI_API_URL.rstrip("/")
+    if service == "llama_context":
+        return os.environ.get("LLAMA_CONTEXT_API_URL", "http://llama_context:8080").rstrip("/")
     return os.environ.get("LLAMA_API_URL", "http://llama:8080").rstrip("/")
 
 
 def _ready(service: GPUService, client: httpx.Client) -> bool:
-    endpoint = "/health" if service == "llama" else "/system_stats"
+    endpoint = "/health" if service in ("llama", "llama_context") else "/system_stats"
     response = client.get(f"{_api_url(service)}{endpoint}")
     return response.status_code == 200
 
@@ -297,11 +318,29 @@ def _log_switch_vram(job_id: str, previous: str | None, service: GPUService, sta
         )
 
 
+def _sibling_is_stopped(service: str) -> bool:
+    """Only an explicit Home inventory can establish that a provider is stopped."""
+    try:
+        status = _home_provider_status()
+    except (httpx.HTTPError, OSError, ValueError):
+        return False
+    running = status.get("running_providers") if isinstance(status, dict) else None
+    if not isinstance(running, list) or not all(isinstance(item, str) for item in running):
+        return False
+    provider = {"comfy": "comfyui", "llama": "llama", "llama_context": "llama_context"}[service]
+    return provider not in running
+
+
 def _release_sibling_vram(previous: str, progress: Callable[[str], None] | None = None) -> None:
     """Unload the previous provider's models and verify memory is available."""
-    if previous not in ("comfy", "llama"):
+    if previous not in ("comfy", "llama", "llama_context"):
         return
     name = "ComfyUI" if previous == "comfy" else "Llama"
+    if _sibling_is_stopped(previous):
+        log.info("%s is already stopped; skipping model unload", name)
+        if progress:
+            progress(f"{name} is already stopped; no models to unload")
+        return
     deadline = time.monotonic() + SIBLING_UNLOAD_TIMEOUT_SECONDS
     with httpx.Client(timeout=httpx.Timeout(connect=5, read=10, write=10, pool=5)) as probe:
         if previous == "comfy":
@@ -316,8 +355,8 @@ def _release_sibling_vram(previous: str, progress: Callable[[str], None] | None 
 
         while time.monotonic() < deadline:
             try:
-                if previous == "llama" and not unloaded:
-                    response = probe.get(f"{_api_url('llama')}/props")
+                if previous in ("llama", "llama_context") and not unloaded:
+                    response = probe.get(f"{_api_url(previous)}/props")
                     response.raise_for_status()
                     unloaded = response.json().get("is_sleeping") is True
                 free_gib = _gpu_free_vram_gib()
@@ -325,6 +364,11 @@ def _release_sibling_vram(previous: str, progress: Callable[[str], None] | None 
                     log.info("%s released GPU models (%.2f GiB free)", name, free_gib)
                     return
             except (httpx.HTTPError, OSError, ValueError, TypeError) as exc:
+                # DNS failure alone is not proof of shutdown. Home can confirm
+                # that the container stopped while this handoff was in progress.
+                if _sibling_is_stopped(previous):
+                    log.info("%s stopped during model unload; continuing handoff", name)
+                    return
                 log.debug("Waiting for %s to release GPU memory: %s", name, exc)
             if progress:
                 progress(f"Unloading {name} models ({_remaining(deadline)}s)")
@@ -389,13 +433,14 @@ def _switch(
     service: GPUService,
     progress: Callable[[str], None] | None = None,
 ) -> None:
-    provider = {"comfy": "comfyui", "llama": "llama", "training": "training", "python": "python"}[service]
-    name = {"comfy": "ComfyUI", "llama": "Llama", "training": "Training", "python": "Python"}[service]
+    provider = {"comfy": "comfyui", "llama": "llama", "llama_context": "llama_context", "training": "training", "python": "python"}[service]
+    name = {"comfy": "ComfyUI", "llama": "Llama", "llama_context": "Llama Context", "training": "Training", "python": "Python"}[service]
     previous = client.get("gpu:active-service")
     if isinstance(previous, bytes):
         previous = previous.decode()
-    stop_sibling = False
-    if service in ("comfy", "llama") and previous in ("comfy", "llama") and previous != service:
+    # Two Llama configurations cannot retain loaded models concurrently.
+    stop_sibling = service == "llama_context" or previous == "llama_context"
+    if service in ("comfy", "llama", "llama_context") and previous in ("comfy", "llama", "llama_context") and previous != service:
         if progress:
             progress(f"Releasing GPU memory held by {'ComfyUI' if previous == 'comfy' else 'Llama'}")
         try:
@@ -466,8 +511,8 @@ def _switch_with_task(
     """Run a service handoff as a visible, timed Styler queue task."""
     from styler.queue_history import publish_queue_event
 
-    names = {"comfy": "ComfyUI", "llama": "Llama", "training": "Training", "python": "Python"}
-    providers = {"comfy": "comfyui", "llama": "llama", "training": "training", "python": "python"}
+    names = {"comfy": "ComfyUI", "llama": "Llama", "llama_context": "Llama Context", "training": "Training", "python": "Python"}
+    providers = {"comfy": "comfyui", "llama": "llama", "llama_context": "llama_context", "training": "training", "python": "python"}
     task = {
         **(transition_task or {}),
         "job_id": (transition_task or {}).get("job_id")
@@ -532,7 +577,7 @@ def use_gpu_service(
     *,
     transition_task: dict | None = None,
 ) -> Iterator[None]:
-    """Reuse the active provider, taking exclusive ownership only for handoffs."""
+    """Hold exclusive GPU ownership across a workload or provider handoff."""
     if not _enabled():
         yield
         return
@@ -578,14 +623,6 @@ def use_gpu_service(
         stopped_owner_since = None
         forced_switch_attempted = False
         while True:
-            # Same-provider work reuses the active provider. GPU tasks execute
-            # through the serial video worker, so they cannot overlap while
-            # another provider transition is in progress. Recheck after waits
-            # in case a handoff completed while we waited.
-            if transition_task is None and _provider_is_active(redis_client, service):
-                log.debug("Reusing active GPU provider %s without taking its lock", service)
-                yield
-                return
             remaining = wait_deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("Could not acquire exclusive GPU-service ownership")
@@ -612,16 +649,16 @@ def use_gpu_service(
             if now - last_status_probe >= LOCK_STATUS_POLL_SECONDS:
                 last_status_probe = now
                 owner_service = owner_info.get("service")
-                if owner_service in ("comfy", "llama"):
+                if owner_service in ("comfy", "llama", "llama_context"):
                     try:
-                        service_name = "comfyui" if owner_service == "comfy" else "llama"
+                        service_name = "comfyui" if owner_service == "comfy" else owner_service
                         if owner_service == "comfy":
                             ready = _home_program_ready("comfy")
                         else:
                             with httpx.Client(
                                 timeout=httpx.Timeout(5, connect=2)
                             ) as probe:
-                                ready = _ready("llama", probe)
+                                ready = _ready(owner_service, probe)
                         running = service_name in _home_provider_status().get(
                             "running_providers", []
                         )
@@ -673,6 +710,7 @@ def use_gpu_service(
                     owner_service = "comfy"
             if (
                 transition_task
+                and transition_task.get("manual_override")
                 and not forced_switch_attempted
                 and waited >= MANUAL_SWITCH_LOCK_WAIT_SECONDS
                 and owner_service != service
@@ -726,13 +764,21 @@ def use_gpu_service(
                         "service": service,
                         "job_id": transition_task.get("job_id") if transition_task else None,
                         "acquired_at": time.time(),
+                        "worker_instance": os.environ.get("GPU_WORKER_INSTANCE"),
                     }
                 ),
                 ex=LOCK_TIMEOUT_SECONDS,
             )
+            # Web requests and the video worker share providers across
+            # processes. Keep the lock even when no handoff is needed.
+            if transition_task is None and _provider_is_active(redis_client, service):
+                yield
+                return
             previous = redis_client.get("gpu:active-service")
             if isinstance(previous, bytes):
                 previous = previous.decode()
+            if previous == "training" and service != "training" and transition_task is None:
+                raise RuntimeError("Training mode is active; leave Training manually before starting this GPU task")
             log.info("GPU switch request: active=%s target=%s", previous, service)
             if previous != service:
                 _switch_with_task(
@@ -742,7 +788,7 @@ def use_gpu_service(
                     transition_task=transition_task,
                 )
             else:
-                target_provider = {"comfy": "comfyui", "llama": "llama", "training": "training", "python": "python"}[service]
+                target_provider = {"comfy": "comfyui", "llama": "llama", "llama_context": "llama_context", "training": "training", "python": "python"}[service]
                 running_providers = _home_provider_status().get(
                     "running_providers", []
                 )
@@ -765,7 +811,7 @@ def use_gpu_service(
                         STYLER_EVENTS,
                         {
                             **transition_task,
-                            "provider": {"comfy": "comfyui", "llama": "llama", "training": "training", "python": "python"}[service],
+                            "provider": {"comfy": "comfyui", "llama": "llama", "llama_context": "llama_context", "training": "training", "python": "python"}[service],
                             "state": "complete",
                             "queue_started_at": transition_task.get(
                                 "queue_started_at", time.time()

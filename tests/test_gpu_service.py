@@ -1,4 +1,5 @@
 """GPU provider admission without live Redis, Home, or container operations."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -10,18 +11,22 @@ import gpu_service
 
 
 class GPUServiceAdmissionTests(unittest.TestCase):
-    def test_active_provider_requests_do_not_acquire_another_workload_lock(self):
+    def test_active_provider_holds_lock_until_workload_finishes(self):
         for service in ('llama', 'comfy', 'python'):
             for stored in (service, service.encode()):
                 with self.subTest(service=service, stored=stored):
                     client = Mock()
                     client.get.return_value = stored
                     client.exists.return_value = False
+                    lock = client.lock.return_value
+                    lock.local.token = 'test-token'
                     with patch.dict(os.environ, GPU_SERVICE_SWITCHING='1'), patch(
                             'gpu_service._switch_with_task') as switch:
                         with gpu_service.use_gpu_service(client, service):
                             self.assertEqual(gpu_service._active_service.get(), service)
-                    client.lock.return_value.acquire.assert_not_called()
+                            lock.acquire.assert_called_once()
+                            lock.release.assert_not_called()
+                    lock.release.assert_called_once()
                     switch.assert_not_called()
                     self.assertIsNone(gpu_service._active_service.get())
 
@@ -51,12 +56,13 @@ class GPUServiceAdmissionTests(unittest.TestCase):
         client = Mock()
         client.get.return_value = 'llama'
         client.exists.return_value = False
+        client.lock.return_value.local.token = 'test-token'
         with patch.dict(os.environ, GPU_SERVICE_SWITCHING='1'):
             with self.assertRaisesRegex(ValueError, 'request failed'):
                 with gpu_service.use_gpu_service(client, 'llama'):
                     raise ValueError('request failed')
         self.assertIsNone(gpu_service._active_service.get())
-        client.lock.return_value.release.assert_not_called()
+        client.lock.return_value.release.assert_called_once()
 
     def test_provider_handoff_still_acquires_exclusive_lock(self):
         client = Mock()
@@ -73,6 +79,28 @@ class GPUServiceAdmissionTests(unittest.TestCase):
             client, 'comfy', 'llama', transition_task=None,
         )
         client.lock.return_value.release.assert_called_once()
+
+    def test_automatic_handoff_waits_for_running_workload(self):
+        client = Mock()
+        task = {'job_id': 'auto-switch'}
+        values = {
+            'gpu:active-service': 'comfy',
+            gpu_service.TRANSITION_KEY: json.dumps(task),
+        }
+        client.get.side_effect = values.get
+        lock = client.lock.return_value
+        lock.acquire.side_effect = [False, True]
+        lock.local.token = 'test-token'
+
+        def switch_after_acquiring(*args, **kwargs):
+            self.assertEqual(lock.acquire.call_count, 2)
+
+        with patch.dict(os.environ, GPU_SERVICE_SWITCHING='1'), patch.multiple(
+            gpu_service, MANUAL_SWITCH_LOCK_WAIT_SECONDS=0,
+            LOCK_STATUS_POLL_SECONDS=float('inf'),
+        ), patch('gpu_service._switch_with_task', side_effect=switch_after_acquiring) as switch:
+            with gpu_service.use_gpu_service(client, 'llama_context', transition_task=task):
+                switch.assert_called_once_with(client, 'comfy', 'llama_context', transition_task=task)
 
     def test_transition_in_progress_prevents_active_provider_fast_path(self):
         client = Mock()

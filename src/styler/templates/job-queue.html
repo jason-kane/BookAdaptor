@@ -18,11 +18,13 @@
                 <img src="/static/images/comfyui.svg" alt="" aria-hidden="true">
             </button>
             <button class="styler-gpu-provider-option" type="button" data-provider-option="llama"
-                aria-label="Switch GPU to Llama" title="Switch GPU to Llama">🦙</button>
+                aria-label="Switch GPU to Llama Vision" title="Switch GPU to Llama Vision">🦙</button>
+            <button class="styler-gpu-provider-option" type="button" data-provider-option="llama_context"
+                aria-label="Switch GPU to Llama Context" title="Switch GPU to Llama Context (text-only, 192K)">🧠</button>
             <button class="styler-gpu-provider-option" type="button" data-provider-option="python"
                 aria-label="Enter Python mode" title="Exclusive GPU for Python ML tasks">🐍</button>
             <button class="styler-gpu-provider-option" type="button" data-provider-option="training"
-                aria-label="Enter Training mode" title="Stop ComfyUI and Llama, then clear GPU memory for training">🏋️</button>
+                aria-label="Enter Training mode" title="Stop ComfyUI and both Llama services, then clear GPU memory for training">🏋️</button>
         </div>
         <span id="styler-worker-reset-status" role="status" aria-live="polite"></span>
         <wa-button id="styler-queue-toggle" size="small" appearance="plain"
