@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en" class="wa-dark wa-theme-glossy wa-palette-elegant wa-brand-indigo">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Tests · BookAdaptor{% endblock %}</title>
+  <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/styles/themes/glossy.css">
+  <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/styles/color/palettes/elegant.css">
+  <script type="module" src="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/webawesome.loader.js"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tests.css', v='1') }}">
+  {% block scripts %}{% endblock %}
+</head>
+<body>
+  <nav><a href="{{ url_for('home.<lambda>') }}">← Home</a><a href="{{ url_for('tests.index') }}">Tests</a></nav>
+  <main>{% block body %}{% endblock %}</main>
+</body>
+</html>

@@ -13,7 +13,7 @@ PANEL_SERVICES = {
     "styles": ("artifactserver", "redis"),
     "glances": ("glances",),
     "comfyui": ("comfyui",),
-    "tests": ("test", "redis", "nginx"),
+    "tests": ("test_unit", "test_ui"),
     "workflows": ("artifactserver", "redis"),
 }
 
@@ -30,7 +30,7 @@ TABLE_ROWS = (
     {"panel": "redis", "name": "Redis Insight", "service": "redisinsight", "program": "redisinsight"},
     {"panel": "postgres", "name": "PostgreSQL", "service": "postgres"},
     {"panel": "postgres", "name": "pgAdmin 4", "service": "pgadmin", "program": "pgadmin"},
-    {"panel": "tests", "name": "Test Coverage", "service": "test", "path": "/htmlcov/", "port": 80},
+    {"panel": "tests", "name": "Tests", "service": "test_unit", "path": "/tests/", "port": 8080},
     {"panel": "workflows", "name": "Comfy Workflow Templates", "service": "artifactserver", "path": "/workflow_templates", "port": 8082},
 )
 

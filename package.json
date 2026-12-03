@@ -2,9 +2,14 @@
   "name": "bookadaptor",
   "private": true,
   "scripts": {
-    "test:js": "node --test tests/*_js.cjs tests/test_props_events.cjs"
+    "test:js": "node --test tests/*_js.cjs tests/test_props_events.cjs",
+    "test:e2e": "playwright test",
+    "test:e2e:editing": "BOOKADAPTOR_E2E_PROFILE=editing playwright test",
+    "test:e2e:report": "playwright show-report",
+    "test:e2e:coverage": "node tests/e2e/coverage.cjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "jsdom": "31.0.1"
   },
   "engines": {

@@ -196,6 +196,47 @@ services:
     networks:
       - home-network
 
+  test_unit:
+    profiles: ["test"]
+    image: bookadaptor-test-unit:latest
+    build:
+      context: .
+      dockerfile: docker/test-unit.Dockerfile
+    working_dir: /workspace
+    network_mode: none
+    init: true
+    volumes:
+      - .:/workspace:ro
+      - ./src:/app:ro
+      - ./configuration.toml:/app/configuration.toml:ro
+      - ./test-runs:/results
+    tmpfs:
+      - /active
+      - /workspace/active
+      - /workspace/active-test
+      - /workspace/node_modules
+    environment:
+      - NODE_PATH=/opt/test-runner/node_modules
+      - OMP_NUM_THREADS=1
+      - OPENBLAS_NUM_THREADS=1
+
+  test_ui:
+    profiles: ["test"]
+    image: bookadaptor-test-ui:latest
+    build:
+      context: .
+      dockerfile: docker/test-ui.Dockerfile
+    working_dir: /workspace
+    # Browser-visible app and WebSocket URLs use the host's localhost ports.
+    network_mode: host
+    init: true
+    shm_size: '1gb'
+    volumes:
+      - .:/workspace:ro
+      - ./test-runs:/results
+    tmpfs:
+      - /workspace/node_modules
+
   artifactserver:
     profiles: ["on-demand"]
     image: bookadaptor-app:latest

@@ -184,8 +184,11 @@ Profile frontmatter is validated before application; old jobs retain their
 original profile snapshots. No service restart is needed for prompt-file edits
 because each new search loads and snapshots the current profile.
 
-To enable OpenAI models, set `OPENAI_API_KEY` in the environment used by Compose,
-then recreate only the worker:
+To enable OpenAI models, put your project API key in the repository-root `.env`
+file as `OPENAI_API_KEY=…`. The `.env` file is local-only, mode 600, and ignored
+by Git; `.env.example` is a blank template. Keep the key out of chat, source
+files, and browser configuration. Compose passes it only to the Polish worker.
+Then recreate that worker so it receives the new value:
 
 ```sh
 docker compose up -d --no-build --no-deps --force-recreate polish_worker
@@ -219,8 +222,49 @@ landing page is not `/`. Configure dependencies in `docker-compose.yaml`.
 ComfyUI, WebSocket, and video worker launchers can follow this same pattern.
 
 Home mounts the Docker socket and Compose configuration for program controls
-and the test runner. Test runs use the existing `bookadaptor-app:latest` image.
+and the test runners.
 TODO data persists in `src/todo/home.json`.
+
+### Run tests from Home
+
+Open **Tests** from Home's table, card or icon. The Tests page has independent
+**Run unit tests** and **Run UI tests** controls, live output and links to each
+suite's latest completed result. Starting another run preserves the preceding
+completed report until the new run finishes. Results include failures as well
+as successes. Unit results link to Python coverage; UI results link to the
+Playwright report with screenshots and traces.
+
+Build the two runners once, and rebuild after changing their dependencies:
+
+```sh
+BUILDX_BUILDER=default docker compose --profile test build test_unit test_ui
+```
+
+The unit image extends the existing `bookadaptor-app:latest` image and adds Node
+and the pinned JavaScript test packages. It runs the isolated Python tests in
+`tests/`, then the JavaScript unit tests. Legacy tests embedded under
+`src/artifact_editor/` require a full service deployment and are not part of
+this unit run. Its network is disabled
+and `/active` is temporary; it does not mount the production library writable.
+The UI image pins the same Playwright version as `package-lock.json` and uses
+host networking so the browser's normal localhost app/WebSocket links work.
+Both read the checkout and use their own installed Node packages, not a host
+`node_modules` directory.
+
+For UI tests, choose **Full journey** (real generation and video jobs) or
+**Editing checks** (generation/video tests explicitly skipped). Both reuse
+Test Author / Test Book / Test Chapter. Publishing controls are tested without
+uploading anything. See [browser suite details](../docs/browser-integration-tests.md).
+
+Home submits a detached container and returns immediately. Duplicate requests
+reuse an active run of the same suite. Runs and reports survive page closes and
+Home restarts in ignored `test-runs/<suite>/<run-id>/` directories. Fixed runner
+commands accept only the unit/UI suite and supported profile; the endpoint
+does not accept shell commands, arbitrary test paths or environment variables.
+Home reconciles an interrupted runner into a failed result on refresh.
+Report links use run IDs, so an open report remains stable when another run
+starts. `/tests/unit/latest` and `/tests/ui/latest` always select the latest
+completed run for that suite; `/tests/` shows live status and output.
 
 The video worker delegates GPU provider handoffs to Home through
 `POST /api/gpu/provider/switch`. Before a sibling handoff, the worker asks the
@@ -247,3 +291,14 @@ The DataTables integration check uses jsdom with the actual vendored libraries:
 npm install --prefix /tmp/bookadaptor-datatable-tests --cache /tmp/bookadaptor-npm-cache jsdom
 NODE_PATH=/tmp/bookadaptor-datatable-tests/node_modules node tests/test_service_table_js.cjs
 ```
+
+
+The shared GPU now has two Llama providers: `llama` (vision, container
+`llama-vision`) and `llama_context` (text-only, container `llama-context`).
+The latter uses Q8 KV caches, Flash Attention, and a 192K context by default.
+GPU queue controls label them Llama Vision and Llama Context. Home starts the
+selected Compose service through the existing handoff endpoint and stops all
+inactive GPU siblings when a context-provider switch requests exclusivity.
+Do not start both Llama models as concurrent GPU owners. Worker API URLs are
+`LLAMA_API_URL` and `LLAMA_CONTEXT_API_URL`; `LLAMA_CONTEXT_SIZE` sets the text
+server's allocation when recreating its container.

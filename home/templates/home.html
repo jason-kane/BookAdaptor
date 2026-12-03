@@ -710,12 +710,11 @@
       {{ home_panels.redis.render() }}
       {{ home_panels.postgres.render() }}
 
-      {% call service_panel('tests', 'Test Coverage', 'pytest.png', version_service='test') %}
-        <a href="http://localhost/htmlcov/" target="_blank" rel="noopener">
-
-          <p>Open Test Coverage</p>
-        </a>
-        <wa-button hx-post="{{ url_for('home.rerun_tests') }}" hx-trigger="click" hx-swap="none">Rerun Tests</wa-button>
+      {% call service_panel('tests', 'Tests', 'pytest.png', version_service='test_unit', managed=false) %}
+        <p>Run unit or browser UI tests and review their separate latest results.</p>
+        <wa-button href="{{ url_for('tests.index') }}" variant="brand">Open Tests</wa-button>
+        <p><a href="{{ url_for('tests.latest', kind='unit') }}">Latest unit results</a> ·
+        <a href="{{ url_for('tests.latest', kind='ui') }}">Latest UI results</a></p>
       {% endcall %}
 
       {% call service_panel('workflows', 'Comfy Workflow Templates', 'comfyui.png', version_service='artifactserver') %}

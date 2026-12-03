@@ -1,5 +1,10 @@
 # UI-first test audit
 
+For the live browser journey using Test Author / Test Book / Test Chapter, see
+[Browser integration suite](browser-integration-tests.md). Its workflow ledger
+distinguishes browser assertions from unimplemented or unverified workflows;
+the isolated tests below do not substitute for that coverage.
+
 Scope starts at Library, Styler, Theater, and Comfy Workflow Templates. The
 chapter Workshops trigger is disabled in **both** shared layouts and its menu
 links are Jinja comments, so they neither render nor evaluate `url_for`.

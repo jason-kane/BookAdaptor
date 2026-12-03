@@ -1,0 +1,29 @@
+{% extends 'tests_base.html' %}
+{% block title %}{{ kind|title }} test results · BookAdaptor{% endblock %}
+{% block body %}
+<header><p class="eyebrow">TEST RESULTS</p><h1>{{ 'Unit' if kind == 'unit' else 'UI' }} tests</h1></header>
+{% if not record %}
+<section class="test-card"><h2>No completed run yet</h2><p>Run this suite from the Tests page to save its first result.</p><a href="{{ url_for('tests.index') }}">Open Tests →</a></section>
+{% else %}
+<section class="test-card" data-result-state="{{ record.state }}">
+  <div class="card-heading"><h2>{{ record.state|title }}</h2><span class="quiet">{{ record.profile|title }} suite</span></div>
+  <p>Started <time datetime="{{ record.started_at }}">{{ record.started_at }}</time>{% if record.finished_at %} · Finished <time datetime="{{ record.finished_at }}">{{ record.finished_at }}</time>{% endif %}</p>
+  {% if record.error %}<p role="alert">{{ record.error }}</p>{% endif %}
+  {% if record.counts %}{% if kind == 'unit' %}<h3>Python test counts</h3>{% endif %}<div class="test-counts">{% for key, value in record.counts.items() if key in ['passed', 'failure', 'error', 'skipped', 'expected', 'unexpected', 'flaky'] %}<span><strong>{{ value }}</strong> {{ {'expected':'passed', 'unexpected':'failed', 'failure':'failed', 'error':'errors'}.get(key, key) }}</span>{% endfor %}</div>{% endif %}
+  {% if record.profile == 'editing' %}<p class="quiet">Generation and video checks were explicitly skipped in this run.</p>{% endif %}
+  <div class="test-actions">
+    {% if report %}<wa-button variant="brand" href="{{ url_for('tests.files', kind=kind, run_id=record.id, filename='report/index.html') }}">Open browser report</wa-button>{% endif %}
+    {% if coverage %}<wa-button href="{{ url_for('tests.files', kind=kind, run_id=record.id, filename='coverage/index.html') }}">Open unit coverage</wa-button>{% endif %}
+    {% if cases %}<a href="{{ url_for('tests.files', kind=kind, run_id=record.id, filename='junit.xml') }}">Python test results (XML)</a>{% endif %}
+    <a href="{{ url_for('tests.files', kind=kind, run_id=record.id, filename='console.log') }}">Full console output</a>
+    <a href="{{ url_for('tests.files', kind=kind, run_id=record.id, filename='run.json') }}">Run summary</a>
+  </div>
+  {% for component in record.components|default([]) %}<p>{{ component.name }}: {{ 'passed' if component.exit_code == 0 else 'failed (exit ' ~ component.exit_code ~ ')' }}</p>{% endfor %}
+</section>
+{% if cases %}<section><h2>Failures and skips</h2>
+{% for case in cases if case.state != 'passed' %}<details class="test-case"><summary><span class="state">{{ case.state }}</span> {{ case.name }}</summary><pre>{{ case.message }}</pre></details>{% else %}<p>No failures or skips in the Python test report.</p>{% endfor %}
+</section>{% endif %}
+<section><h2>Recent console output</h2><pre>{{ log or 'No output yet.' }}</pre></section>
+<script>document.querySelectorAll('time[datetime]').forEach(el => { el.textContent = new Date(el.dateTime).toLocaleString(); });</script>
+{% endif %}
+{% endblock %}

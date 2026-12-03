@@ -1,0 +1,26 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #14151b; color: #ebedf5; }
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.6; }
+a { color: #bbb6ff; text-underline-offset: .2em; }
+nav { display: flex; gap: 2rem; padding: 1rem 3vw; border-bottom: 1px solid #333641; }
+main { max-width: 1280px; margin: 0 auto; padding: 2rem 3vw 5rem; }
+h1 { font-size: clamp(2rem, 4vw, 3rem); margin: .2rem 0; letter-spacing: -.04em; }
+h2 { margin: 0; font-size: 1.35rem; }
+header { margin-bottom: 2rem; }
+.eyebrow { color: #b3addf; font-size: .75rem; letter-spacing: .15em; }
+.test-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; align-items: start; }
+.test-card { background: #1d1f29; padding: 1.5rem; border: 1px solid #3a3d4a; border-radius: 1rem; margin-bottom: 1.5rem; min-width: 0; }
+.card-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: center; }
+.state { font-size: .8rem; font-weight: 650; border: 1px solid #505366; border-radius: 99px; padding: .15rem .7rem; white-space: nowrap; }
+[data-state="passed"] .state, [data-result-state="passed"] h2 { color: #a7e8bb; }
+[data-state="failed"] .state, [data-result-state="failed"] h2, [role="alert"] { color: #ffb7b7; }
+[data-state="running"] .state, [data-state="starting"] .state { color: #e9d19b; }
+.quiet { color: #aeb2c3; font-size: .88rem; }
+.test-actions, .test-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; margin: 1.25rem 0; }
+.test-counts strong { font-size: 1.35rem; }
+wa-select { width: 100%; }
+details summary { cursor: pointer; }
+.test-case { margin: .75rem 0; border-bottom: 1px solid #3a3d4a; padding: .75rem 0; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .8rem/1.6 ui-monospace, monospace; background: #101117; padding: 1rem; border-radius: .5rem; max-height: 32rem; overflow: auto; }
+[data-log] { max-height: 20rem; }
+@media (max-width: 780px) { .test-grid { grid-template-columns: 1fr; } .test-card { padding: 1rem; } }

@@ -34,6 +34,22 @@ def test_add_author_persists_and_rejects_duplicate_or_missing_name(library_ui):
     assert client.post('/library/author/add', data={'author_name': 'New Writer'}).status_code == 400
 
 
+def test_add_author_form_opens_new_or_existing_author(library_ui):
+    client = library_ui.client
+    client.application.add_url_rule(
+        '/library/<author>/', endpoint='library.author.author_base',
+        view_func=lambda author: author,
+    )
+    headers = {'HX-Request': 'true'}
+    for message in ('created', 'already exists'):
+        response = client.post('/library/author/add',
+                               data={'author_name': ' New Writer '}, headers=headers)
+        assert response.status_code == 200
+        assert response.get_data(as_text=True) == f'Author New Writer {message}'
+        assert response.headers['HX-Redirect'] == '/library/New%20Writer/'
+    assert (library_ui.root / 'New Writer').is_dir()
+
+
 @pytest.mark.parametrize('fallback', [False, True])
 def test_book_cover_serves_existing_or_copies_first_chapter_cover(library_ui, fallback):
     folder = library_ui.root / 'Writer/Book'

@@ -1,0 +1,27 @@
+{% extends 'tests_base.html' %}
+{% block scripts %}<script defer src="{{ url_for('static', filename='js/tests.js', v='2') }}"></script>{% endblock %}
+{% block body %}
+<header><p class="eyebrow">BOOKADAPTOR / VERIFICATION</p><h1>Tests</h1>
+<p>Run a suite, follow its progress, and return to the latest results.</p></header>
+<div class="test-grid">
+{% for kind, title, description in [('unit', 'Unit tests', 'Python and JavaScript tests, including isolated HTTP checks.'), ('ui', 'UI tests', 'Real browser workflows using Test Author, Test Book, and Test Chapter.')] %}
+<section class="test-card" data-suite="{{ kind }}" data-status-url="{{ url_for('tests.status', kind=kind) }}" data-run-url="{{ url_for('tests.run', kind=kind) }}" aria-labelledby="{{ kind }}-heading">
+  <div class="card-heading"><h2 id="{{ kind }}-heading">{{ title }}</h2><span class="state" data-state>Checking…</span></div>
+  <p>{{ description }}</p>
+  {% if kind == 'ui' %}
+  <wa-select label="UI workflow" data-profile value="full">
+    <wa-option value="full">Full journey · includes generation and video</wa-option>
+    <wa-option value="editing">Editing checks · skips generation and video</wa-option>
+  </wa-select>
+  <p class="quiet">Full runs use the configured generation providers and normal queues. Publishing checks do not upload or publish.</p>
+  {% else %}<p class="quiet">Runs in a separate test environment with a temporary library.</p>{% endif %}
+  <div class="test-actions"><wa-button variant="brand" data-run disabled>Run {{ 'unit tests' if kind == 'unit' else 'UI tests' }}</wa-button>
+    <a href="{{ url_for('tests.latest', kind=kind) }}" data-latest>Latest results</a></div>
+  <p data-current role="status" aria-live="polite">Loading run status…</p>
+  <p data-completed class="quiet"></p>
+  <p data-error role="alert" hidden></p>
+  <details data-log-details><summary>Current run output</summary><pre data-log>No output yet.</pre></details>
+</section>
+{% endfor %}
+</div>
+{% endblock %}

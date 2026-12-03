@@ -428,3 +428,39 @@ def test_book_merge_form_targets_book_panel(book_ui):
     assert form['hx-target'] == '#book-characters-panel'
     assert not form.has_attr('hx-select')
     assert form.select_one('wa-option')['value'] == 'Jack_Pumpkinhead'
+
+
+def test_book_character_delete_uses_book_scope_and_refreshes_tabs(book_ui, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    delete = Mock(return_value=True)
+    book_ui.store.book_audio_durations = Mock(return_value={})
+    monkeypatch.setitem(sys.modules, 'artifact_editor.characters.deletion', SimpleNamespace(delete_book_character=delete))
+    ui = book_ui
+    response = ui.client.delete(ui.url + '/characters/CrookedWizard')
+    assert response.status_code == 200
+    delete.assert_called_once_with(ui.scope['Chapter'].return_value, 'CrookedWizard')
+    assert 'id="book-characters-panel"' in response.text
+    assert 'Character deleted.' in response.text
+    delete.return_value = False
+    assert ui.client.delete(ui.url + '/characters/Missing').status_code == 404
+    delete.side_effect = ValueError('Cannot read chapter character catalog: 0002')
+    response = ui.client.delete(ui.url + '/characters/CrookedWizard')
+    assert response.status_code == 409
+    assert 'Cannot read chapter' in response.text
+
+
+def test_book_character_tabs_sort_by_total_audio_seconds(book_ui):
+    from unittest.mock import Mock
+    ui = book_ui
+    ui.store.get_all_characters.return_value = {
+        'many_short': {'name': 'Many short lines', 'audio_appearances': 100},
+        'long': {'name': 'Long speech', 'audio_appearances': 1},
+        'zero_z': {'name': 'Zed'}, 'zero_a': {'name': 'Alice'},
+    }
+    ui.store.book_audio_durations = Mock(return_value={'many_short': 10, 'long': 120})
+    soup = BeautifulSoup(ui.client.get(ui.url + '/characters').text, 'html.parser')
+    assert [tab['data-character-tag'] for tab in soup.select('wa-tab[data-character-tag]')] == [
+        'long', 'many_short', 'zero_a', 'zero_z',
+    ]

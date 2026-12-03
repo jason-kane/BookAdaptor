@@ -175,34 +175,9 @@ def program_status(service_name):
 
 @bp.route("/rerun_tests", methods=["POST"])
 def rerun_tests():
-    """
-    We want to poke docker compose to trigger a rerun of the tests.
-
-    we have the docker.socket mounted specifically to allow this flavor of mischief.
-    """
-    # this blocks until the tests are done, but that's fine for now.  We can
-    # make it async later if we want.
-
-    out = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "--file", "/docker-compose.yaml",
-            "--profile", "test",
-            "--project-name", "bookadaptor",
-            "run",
-            "--rm",
-            "--no-build",
-            "test"
-        ],
-        capture_output=True,
-        text=True,
-    )
-
-    log.info(f"Rerun tests completed with return code {out.returncode}")
-    log.info(f"Rerun tests stdout: {out.stdout}")
-    log.info(f"Rerun tests stderr: {out.stderr}")
-    return "", 204
+    # Keep the old route as a JSON alias for the asynchronous unit runner.
+    from .test_views import run
+    return run('unit')
 
 
 @bp.get("/programs/panels/<panel_id>/info")

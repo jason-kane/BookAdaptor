@@ -6,6 +6,7 @@ from pathlib import Path
 from flask import Flask, request
 
 from home.views import bp
+from home.test_views import bp as tests_bp
 from home.polish import bp as polish_bp
 from home.service_info import PANEL_SERVICES, TABLE_ROWS
 from home.service_members import MEMBER_METADATA
@@ -22,6 +23,7 @@ def create_app(config=None):
     if config:
         app.config.update(config)
     app.register_blueprint(bp)
+    app.register_blueprint(tests_bp)
     app.register_blueprint(polish_bp)
     app.extensions["home_panels"] = {"redis": home_panel(app), "postgres": postgres_home_panel(app)}
     app.extensions["home_panel_services"] = {

@@ -50,7 +50,7 @@ def make_app(views, prefix):
         FileSystemLoader(str(ROOT / 'src/artifact_editor/templates')),
         FileSystemLoader(str(ROOT / 'src/styler/templates')),
     ])
-    app.jinja_env.globals['websocket_url'] = lambda: 'ws://test/ws'
+    app.jinja_env.globals['websocket_url'] = lambda path='': 'ws://test/ws' + path
     return app
 
 
@@ -191,6 +191,8 @@ def chapter_ui(tmp_path, monkeypatch):
 @pytest.fixture
 def book_ui(tmp_path, monkeypatch):
     from artifact_editor import loras
+    from artifact_editor.book import librivox
+    monkeypatch.setattr(librivox, 'import_status', lambda *args: {})
     from html import escape
     author = SimpleNamespace(name='Writer', pretty_name='Writer')
     book = SimpleNamespace(bookdir=str(tmp_path), config={}, title='Book', subtitle='',
@@ -198,6 +200,7 @@ def book_ui(tmp_path, monkeypatch):
         input_field=lambda label, name, value: f'<input name="{name}" value="{value}">',
         choice_field=lambda label, name, value, choices: f'<select name="{name}"></select>')
     store = SimpleNamespace(get_all_characters=Mock(return_value={}), save_characters=Mock(),
+                            book_audio_durations=Mock(return_value={}),
                             name_to_tag=lambda s: s.lower().replace(' ', '_'))
     constants = SimpleNamespace(LIBRARY_DIR=str(tmp_path), DEFAULT_IMAGE_TEMPLATE='t2i.zit-paragraph',
         COMFY_DIRS={'artifactserver': {'WORKFLOW_TEMPLATES_DIR': str(ROOT / 'templates')}})
