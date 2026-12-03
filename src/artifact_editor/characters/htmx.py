@@ -109,7 +109,7 @@ def gender_selection(chapter, character_dict, tag):
     """
 
 
-def headshot(character_dict, chapter, tag):
+def headshot(character: Character, chapter, tag):
     import uuid
     from markupsafe import escape
 
@@ -119,13 +119,13 @@ def headshot(character_dict, chapter, tag):
         "author": chapter.author.name, "title": chapter.title,
         "chapter_number": chapter.number, "language": chapter.language,
         "character_tag": tag,
-        "description": character_dict.get("description", ""),
+        "description": character.description,
     }))
     src = url_for("library.book.chapter.characters.headshot", **chapter.kwargs, character_tag=tag)
     image = (f'<img src="{escape(src)}?v={job_id}" alt="Full-body character image" '
-             'style="max-width:100%;max-height:600px;object-fit:contain">'
-             if character_dict.get("headshot") else '<span>No Image</span>')
-    label = "Regenerate Image" if character_dict.get("headshot") else "Generate Image"
+             'style="display:block;width:100%;max-height:600px;object-fit:contain;object-position:left top">'
+             if character.reference_asset_id else '<span>No Image</span>')
+    label = "Regenerate Image" if character.reference_asset_id else "Generate Image"
     return f"""<div class="wa-stack" id="headshot_{escape(tag)}" hx-ext="ws"
         ws-connect="{websocket_url()}" data-character-image="{job_id}"
         data-character-tag="{escape(tag)}" data-image-src="{escape(src)}">
@@ -187,12 +187,13 @@ def character_image_description_picker(chapter, character_tag):
                     <small>Open to load source images.</small>
                 </div>
             </details>
-            <wa-button
+            <wa-button type="button" data-character-image-augment
                 hx-post="{url_for('library.book.chapter.characters.describe_from_image', **chapter.kwargs, character_tag=character_tag)}"
-                hx-include="closest .character-image-description-picker"
+                hx-include="closest .character-image-description-picker, #{character_tag}_description"
                 hx-target="#{character_tag}_description"
                 hx-swap="outerHTML transition:true"
                 hx-disabled-elt="this">Augment from Image</wa-button>
+            <small id="{character_tag}_image_description_status" data-image-description-status role="status" aria-live="polite"></small>
         </div>
     """
 

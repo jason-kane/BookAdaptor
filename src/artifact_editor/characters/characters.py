@@ -1290,6 +1290,13 @@ def generate_description(chapter, character_tag):
             ),
         )
 
+    if only_missing:
+        current = get_character(chapter, character_tag)
+        if current is None:
+            raise ValueError('Character was removed while its description was being generated.')
+        if _appearance_description(current.get('description')):
+            return current['description']
+        character_dict = current
     character_dict["description"] = description
     if character_dict.get("is_global"):
         # Chapter entries are references; update the canonical book record only.
@@ -1304,7 +1311,7 @@ def generate_description(chapter, character_tag):
     return description
 
 
-def augment_description_from_image(chapter, character_tag, filename):
+def augment_description_from_image(chapter, character_tag, filename, description=None):
     """Append new visible character details from a selected source illustration."""
     import hashlib
 
@@ -1314,13 +1321,19 @@ def augment_description_from_image(chapter, character_tag, filename):
     if not character:
         raise ValueError("Character not found")
     image_path = source_image_path(chapter, filename)
-    existing = str(character.get("description", "")).strip()
+    original = character.get("description", "")
+    existing = str(description if description is not None else original).strip()
     name = character.get("name", character_tag)
     image_digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
     image_evidence = character.get("description_image_evidence", {})
     if not isinstance(image_evidence, dict):
         image_evidence = {}
-    if image_digest in image_evidence:
+    description_digest = hashlib.sha256(existing.encode()).hexdigest()
+    cached = image_evidence.get(image_digest)
+    if isinstance(cached, dict) and cached.get("description_sha256") == description_digest:
+        if existing != str(original).strip():
+            character["description"] = existing
+            save_character(chapter, character_tag, character)
         return existing
     prompt = (
         f"Target character: {name}\n\n"
@@ -1362,22 +1375,32 @@ def augment_description_from_image(chapter, character_tag, filename):
         )
     description = str(description or "").strip()
     if not description:
-        raise ValueError("Vision model returned an empty character description")
-    if description.casefold() == "no additional visible details.":
-        image_evidence[image_digest] = {"filename": filename, "details": ""}
-        character["description_image_evidence"] = image_evidence
-        save_character(chapter, character_tag, character)
-        return existing
-    if existing and description.casefold() in existing.casefold():
-        image_evidence[image_digest] = {"filename": filename, "details": ""}
-        character["description_image_evidence"] = image_evidence
-        save_character(chapter, character_tag, character)
-        return existing
-    character["description"] = f"{existing} {description}".strip()
-    image_evidence[image_digest] = {"filename": filename, "details": description}
-    character["description_image_evidence"] = image_evidence
-    save_character(chapter, character_tag, character)
-    return character["description"]
+        raise RuntimeError("Vision model returned an empty character description")
+    # The source image alone is not a permanent skip marker: Simplify, manual
+    # corrections, or clearing the field can make the same image useful again.
+    no_details = description.casefold().rstrip(". !") == "no additional visible details"
+    if no_details or (existing and description.casefold() in existing.casefold()):
+        additions = ""
+        result = existing
+    else:
+        additions = description
+        result = f"{existing} {description}".strip()
+    current = get_character(chapter, character_tag)
+    if not current:
+        raise ValueError("Character not found")
+    if current.get("description", "") not in (original, existing):
+        raise ValueError("The description changed while the image was being inspected. Please try again.")
+    evidence = current.get("description_image_evidence", {})
+    if not isinstance(evidence, dict):
+        evidence = {}
+    evidence[image_digest] = {
+        "filename": filename, "details": additions,
+        "description_sha256": hashlib.sha256(result.encode()).hexdigest(),
+    }
+    current["description"] = result
+    current["description_image_evidence"] = evidence
+    save_character(chapter, character_tag, current)
+    return result
 
 
 def condense_description(existing_description):

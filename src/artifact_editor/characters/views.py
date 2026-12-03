@@ -348,6 +348,34 @@ def htmx_pronunciation_filter(character_name):
     )
 
 
+@bp.post("<character_tag>/actions/simplify_description")
+def simplify_description(character_tag):
+    from .description_cleanup import simplify_description as clean_description
+
+    character = characters.get_character(g.chapter, character_tag)
+    if not character:
+        return "Character not found.", 404
+    original = character.get("description", "")
+    source = request.form.get("description", original)
+    if not isinstance(source, str) or not source.strip():
+        return "Enter a character description to simplify.", 400
+    try:
+        description = clean_description(character.get("name", character_tag), source)
+    except Exception:
+        log.exception("Character description simplification failed", character_tag=character_tag)
+        return "Unable to simplify the description. The existing description was kept.", 502
+    # Reload after the model call so voice, aliases, and other concurrent edits
+    # cannot be replaced by the earlier snapshot of the character record.
+    current = characters.get_character(g.chapter, character_tag)
+    if not current:
+        return "Character not found.", 404
+    if current.get("description", "") not in (original, source):
+        return "The description changed while Simplify was running. Please try again.", 409
+    current["description"] = description
+    characters.save_character(g.chapter, character_tag, current)
+    return htmx.character_description_response(g.chapter, character_tag, description)
+
+
 @bp.route("<character_name>/actions/condense_description", methods=["POST"])
 def condense_description(character_name):
     """
@@ -383,19 +411,34 @@ def generate_description(character_tag):
 
 @bp.route("<character_tag>/actions/describe_from_image", methods=["POST"])
 def describe_from_image(character_tag):
-    """Augment the character's text description with a selected source image."""
+    """Augment the current field with visible details from the selected source."""
+    from markupsafe import escape
+
     filename = request.form.get("source_image", "")
     if not filename:
         return "Choose a source image", 400
+    existing = request.form.get("description")
+    if existing is None:
+        character = characters.get_character(g.chapter, character_tag)
+        if not character:
+            return "Character not found", 404
+        existing = character.get("description", "")
     try:
         description = characters.augment_description_from_image(
-            g.chapter, character_tag, filename,
+            g.chapter, character_tag, filename, description=existing,
         )
-    except (ValueError, FileNotFoundError):
+    except FileNotFoundError:
         return "The selected source image is unavailable", 400
-    return htmx.character_description_response(
-        g.chapter, character_tag, description,
-    )
+    except ValueError as error:
+        return str(error), 400
+    except (RuntimeError, TimeoutError) as error:
+        return str(error), 502
+    message = ("Description updated from the selected image." if description != existing.strip()
+               else "No additional details to add from this image.")
+    status = (f'<small id="{escape(character_tag)}_image_description_status" '
+              f'data-image-description-status role="status" aria-live="polite" '
+              f'hx-swap-oob="outerHTML">{message}</small>')
+    return htmx.character_description_response(g.chapter, character_tag, description) + status
 
 
 @bp.route("source_image/<path:filename>", methods=["GET"])
@@ -1144,9 +1187,12 @@ def regenerate_headshot(character_tag):
 # R.%20M.%20Kane/Nessie%20vs%20Navy/characters/Nessie vs Navy/characters/Jim.png
 @bp.route("<character_tag>/headshot.png")
 def headshot(character_tag):
+    from .references import reference_image_file
+    path = reference_image_file(os.path.join(const.LIBRARY_DIR, g.chapter.chapterdir), character_tag)
+    if path is None:
+        abort(404)
     return send_from_directory(
-        os.path.join(const.LIBRARY_DIR, g.chapter.chapterdir, "characters"),
-        f"{character_tag}.png",
+        str(path.parent), path.name,
     )
 
 
@@ -1200,8 +1246,7 @@ def regenerate_audio(character_tag):
     """Queue all of this book character's speech with the current voice."""
     import uuid
     import redis
-    from task_queue import VIDEO_QUEUE, enqueue_task
-    from worker_startup import ensure_worker_services
+    from artifact_editor.characters.jobs import enqueue_audio_regeneration
 
     chapter = g.chapter
     record = characters.get_character(chapter, character_tag)
@@ -1212,19 +1257,12 @@ def regenerate_audio(character_tag):
     except (ValueError, AttributeError):
         return "Invalid submission nonce", 400
     tag = record['tag']
-    task = {"action": "character_regenerate_audio", "job_id": nonce,
-            "author": chapter.author.name, "title": chapter.title,
-            "chapter_number": chapter.number, "language": chapter.language,
-            "character_tag": tag,
-            "label": f"Regenerate audio · {record.get('name', tag)} · whole book",
-            "job_type": f"Regenerate audio · {record.get('name', tag)} · whole book"}
     client = redis.Redis(host=os.environ.get("REDIS_HOST", "redis"), decode_responses=True)
     try:
-        ensure_worker_services()
-        if client.get("render_worker:character_audio_ready") != "1":
-            return htmx.regenerate_audio_control(chapter, tag,
-                "Waiting for the current chapter to finish and workers to reload. Please try again when the queue is idle.")
-        enqueue_task(client, VIDEO_QUEUE, task, submission_nonce=nonce)
+        try:
+            enqueue_audio_regeneration(client, chapter, record, nonce)
+        except RuntimeError as exc:
+            return htmx.regenerate_audio_control(chapter, tag, str(exc))
     finally:
         client.close()
     return htmx.regenerate_audio_control(chapter, tag,
