@@ -545,6 +545,36 @@ def voice_blender(
     return out
 
 
+def sample_textarea(character_tag, text='It makes me uncomfortable when you look at me like that.', hint=''):
+    return f'''<wa-textarea id="{escape(character_tag)}_sample" name="sample_sentence"
+        value="{escape(text)}" hint="{escape(hint)}"
+        aria-label="Voice sample text" placeholder="Type a sample sentence to test the voice."></wa-textarea>'''
+
+
+def tts_engine_selector(chapter, character, tag):
+    from artifact_editor.tts.source_audio import sources
+    from artifact_editor.characters.voice_usage import assignments, usage_label
+    usage = assignments(chapter)
+    options = ''.join(
+        f'<wa-option value="source:{escape(name)}">{escape(name + usage_label(usage, "source:" + name, tag))}</wa-option>'
+        for name in sources(chapter, tag)
+    )
+    refresh = url_for('library.book.chapter.characters.tts_engine_options',
+                      **chapter.kwargs, character_tag=tag)
+    update = url_for('library.book.chapter.characters.update_tts_engine',
+                     **chapter.kwargs, character_tag=tag)
+    return f'''<div hx-get="{refresh}" hx-trigger="voiceAssignmentsChanged from:body"
+        hx-swap="outerHTML" class="wa-cluster">
+        <wa-select label="TTS Engine" value="{escape(character.get('tts_engine') or 'kokoro')}"
+            hx-post="{update}" hx-trigger="change delay:500ms"
+            hx-target="#character_{tag}" hx-swap="outerHTML" name="tts_engine">
+            <wa-option value="kokoro">Kokoro</wa-option>
+            <wa-option value="elevenlabs">Eleven Labs</wa-option>
+            {options}
+        </wa-select>
+    </div>'''
+
+
 def all_character_cards(chapter, characters: dict[str, dict[str, Any]]):
     out = ""
     for character_tag, character in characters.items():

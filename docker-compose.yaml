@@ -18,6 +18,31 @@ x-library-locks: &library-locks
   target: /library-locks
 
 services:
+  source_aligner:
+    profiles: ["on-demand"]
+    build:
+      context: .
+      dockerfile: docker/source-aligner.Dockerfile
+    image: bookadaptor-source-aligner:latest
+    restart: unless-stopped
+    init: true
+    volumes:
+      - ./src:/app:ro
+      - ./scripts:/scripts:ro
+      - ./active:/active
+      - *book-storage
+      - *book-shelf
+      - source_aligner_cache:/home/mambauser
+    environment:
+      - REDIS_HOST=redis
+      - PYTHONPATH=/app
+      - MFA_ROOT_DIR=/home/mambauser/mfa
+      - OMP_NUM_THREADS=4
+      - OPENBLAS_NUM_THREADS=1
+    depends_on:
+      - redis
+    networks:
+      - home-network
   home:
     image: bookadaptor-home:latest
     build:
@@ -592,6 +617,7 @@ services:
       - home-network
 
 volumes:
+  source_aligner_cache:
   library_locks:
   ai_toolkit_cache:
   postgres_data:

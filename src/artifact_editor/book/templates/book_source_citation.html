@@ -1,0 +1,22 @@
+<details class="source-citation" {% if citation_message %}open{% endif %}>
+    <summary>Citation</summary>
+    <form class="wa-stack" style="margin-top: .75rem"
+          aria-label="Citation for {{ citation_file }}"
+          hx-post="{{ url_for('library.book.source_citation', author=author.name, title=title) }}"
+          hx-target="closest .source-citation" hx-swap="outerHTML" hx-disabled-elt="find wa-button">
+        <input type="hidden" name="file" value="{{ citation_file }}">
+        {% for key, label in citation_fields(citation_file) %}
+        <wa-input label="{{ label }}" name="{{ key }}" value="{{ citation_values.get(key, '') }}" maxlength="2000"></wa-input>
+        {% endfor %}
+        {% if citation_file.lower().endswith(('.jpg', '.jpeg', '.png', '.webp', '.gif', '.tif', '.tiff', '.bmp')) %}
+        <wa-checkbox name="show_citation" value="true" {% if citation_values.get('show_citation') %}checked{% endif %}>Show citation tag in bottom-right corner</wa-checkbox>
+        {% else %}
+        <wa-textarea label="Cast attributions" name="cast" rows="8" maxlength="20000"
+                     hint="One credit per line: Character: Performer. Production-wide credits may include characters from other chapters."
+                     value="{{ citation_values.get('cast_text', '') }}"></wa-textarea>
+        <p>Audio citation credits will be used in the published video's Cast list.</p>
+        {% endif %}
+        <wa-button type="submit" variant="brand">Save citation</wa-button>
+        {% if citation_message %}<p role="{{ 'alert' if citation_error else 'status' }}">{{ citation_message }}</p>{% endif %}
+    </form>
+</details>

@@ -1,0 +1,59 @@
+{% for entry in entries %}
+{% set voice_id = timing_panel_id(entry.voice) %}
+<div id="source-timing-controls-{{ voice_id }}" class="wa-cluster">
+    <strong>{{ entry.voice }}</strong>
+    <wa-button hx-post="{{ timings_url }}"
+               hx-vals='{{ {"voice": entry.voice}|tojson }}' hx-target="#{{ timings_id }}" hx-swap="outerHTML"
+               hx-disabled-elt="this" {% if not worker_ready or entry.job.state in ('queued', 'running') %}disabled{% endif %}>
+        Generate / regenerate word timings
+    </wa-button>
+    <wa-button hx-post="{{ timings_url }}"
+               hx-vals='{{ {"voice": entry.voice, "mode": "retry_gaps"}|tojson }}' hx-target="#{{ timings_id }}" hx-swap="outerHTML"
+               hx-disabled-elt="this" {% if not worker_ready or entry.job.state in ('queued', 'running') %}disabled{% endif %}>Retry uncertain segments</wa-button>
+</div>
+<p id="source-timing-job-{{ voice_id }}" role="status" aria-live="polite">{% if entry.job.message %}{{ entry.job.state|capitalize }} · {{ entry.job.message }}{% endif %}</p>
+<p id="source-timing-worker-{{ voice_id }}" role="status">{% if not worker_ready %}Timing worker is starting or unavailable.{% endif %}</p>
+<p id="source-timing-log-{{ voice_id }}">{% if entry.job.state in ('complete', 'failed') %}<a href="{{ source_file_url('audio/' ~ entry.voice ~ '/alignment/worker.log') }}" target="_blank" rel="noopener">Processing log</a>{% endif %}</p>
+<p id="source-timing-summary-{{ voice_id }}" role="status">
+    Chapter timings: {{ entry.chapters|selectattr('ready')|list|length }} / {{ entry.chapters|length }} processed · Needs review ({{ entry.chapters|selectattr('ready')|map(attribute='review')|map('length')|sum }})
+</p>
+{% if include_chapter_timings|default(true) %}
+{% for chapter in entry.chapters %}
+{% set chapter_id = 'source-timing-chapter-' ~ voice_id ~ '-' ~ (chapter.chapter or loop.index) %}
+<div class="source-timing-chapter" id="{{ chapter_id }}" data-review-count="{{ chapter.review|length }}" role="status" aria-live="polite">
+    <strong>{% if chapter.chapter %}Chapter {{ chapter.chapter }} word timings{% else %}Chapter number missing{% endif %}</strong>
+    {% if chapter.ready %}
+    <span>{{ chapter.words }} words timed · {{ chapter.usable }} / {{ chapter.total }} passages available</span>
+    {% if chapter.estimated %}<small>{{ chapter.estimated }} passages with approximate boundaries</small>{% endif %}
+    {% if chapter.focused %}<small>{{ chapter.focused }} passages recovered by focused retry</small>{% endif %}
+    {% if chapter.assigned %}<small>{{ chapter.assigned }} passages assigned from centered gap audio</small>{% endif %}
+    {% if chapter.reused %}<details><summary>{{ chapter.reused|length }} reused headings</summary>
+        <ul>{% for item in chapter.reused %}<li><q>{{ item.text }}</q> — from chapter {{ item.chapter }}</li>{% endfor %}</ul>
+    </details>{% endif %}
+    {% if chapter.review %}<details><summary>Needs review ({{ chapter.review|length }})</summary>
+        <ul>{% for item in chapter.review %}<li><q>{{ item.text }}</q> — {{ item.error }}
+            {% if item.coverage is not none %}<small>Sentence word coverage: {{ (item.coverage * 100)|round(1) }}%; required: {{ (item.required * 100)|round(1) }}%.</small>{% endif %}
+        </li>{% endfor %}</ul>
+    </details>{% else %}<span>Needs review (0)</span>{% endif %}
+    {% else %}<span>Timings not generated.</span>{% endif %}
+    <wa-cluster class="source-timing-actions">
+    {% if chapter.ready %}<a href="{{ source_file_url(chapter.manifest) }}" target="_blank" rel="noopener">Timing JSON</a>{% endif %}
+    {% if chapter.chapter %}
+    <wa-button size="small" hx-post="{{ timings_url }}"
+               hx-vals='{{ {"voice": entry.voice, "chapter": chapter.chapter}|tojson }}' hx-target="#{{ timings_id }}" hx-swap="outerHTML"
+               hx-disabled-elt="this" {% if not worker_ready or entry.job.state in ('queued', 'running') %}disabled{% endif %}>Regenerate timings</wa-button>
+    <wa-button size="small" hx-post="{{ timings_url }}"
+               hx-vals='{{ {"voice": entry.voice, "chapter": chapter.chapter, "mode": "retry_gaps"}|tojson }}' hx-target="#{{ timings_id }}" hx-swap="outerHTML"
+               hx-disabled-elt="this" {% if not worker_ready or entry.job.state in ('queued', 'running') %}disabled{% endif %}>Retry gaps</wa-button>
+    {% endif %}
+    </wa-cluster>
+    {% if chapter.chapter and chapter.timing_progress %}
+    <div class="source-chapter-timing-progress" role="status" aria-live="polite">
+        <wa-progress-bar aria-label="Chapter {{ chapter.chapter }} timing generation progress" {% if chapter.timing_progress.percent is not none %}value="{{ chapter.timing_progress.percent }}"{% else %}indeterminate{% endif %}></wa-progress-bar>
+        <small>{{ chapter.timing_progress.message }}</small>
+    </div>
+    {% endif %}
+</div>
+{% endfor %}
+{% endif %}
+{% endfor %}

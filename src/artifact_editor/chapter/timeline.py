@@ -243,13 +243,23 @@ def add_phrase_below(chapter, phrase_index, position="below"):
     return phrase
 
 
+def phrase_requires_audio(phrase):
+    """Include timed narration even when its displayed text is empty."""
+    from artifact_editor.tts.source_audio import tokens
+
+    return (phrase.get('type') == 'dinkus'
+            or int(phrase.get('frames', 0) or 0) > 0
+            or bool(tokens(phrase.get_text(' '))))
+
+
 def chapter_audio_tracks(chapter, library_dir, make_silence):
     """Collect narration and generated silence WAVs in XML document order."""
     import wave
     from contextlib import closing
 
     soup = chapter.get_xml()
-    items = soup.find_all(["phrase", "silence"])
+    items = soup.find_all(["phrase", "silence", "sound"])
+    items = [tag for tag in items if tag.name != 'phrase' or phrase_requires_audio(tag)]
 
     def paragraph_dir(tag):
         paragraph = tag.find_parent("paragraph")
@@ -274,10 +284,11 @@ def chapter_audio_tracks(chapter, library_dir, make_silence):
                 raise ValueError(f"Phrase {tag.get('index', '?')} is missing narration audio")
             tracks.append(str(phrase_path(tag)))
             continue
-        duration = silence_duration(tag.get("duration", "0"))
+        duration = (Decimal(tag.get("duration", "0")) if tag.name == "sound"
+                    else silence_duration(tag.get("duration", "0")))
         if duration == 0:
             continue
-        filename = paragraph_dir(tag) / f"silence_{tag['index']}.wav"
+        filename = paragraph_dir(tag) / f"{tag.name}_{tag['index']}.wav"
         filename.parent.mkdir(parents=True, exist_ok=True)
         # Start empty each time: wav_append_delay appends to an existing WAV.
         with closing(wave.open(str(filename), "wb")) as target:
@@ -285,6 +296,10 @@ def chapter_audio_tracks(chapter, library_dir, make_silence):
             target.writeframes(b"")
         make_silence(str(filename), float(duration), outfile=None)
         tracks.append(str(filename))
+    if soup.find("sound") is not None:
+        import const
+        from .sound_effects import mix_sound_tracks
+        return mix_sound_tracks(chapter, tracks, library_dir, const.SOUND_DIR)
     return tracks
 
 

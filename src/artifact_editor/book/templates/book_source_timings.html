@@ -1,0 +1,14 @@
+<section id="{{ timings_id }}" class="wa-stack"
+         data-source-timings-websocket="{{ websocket_url('/source-timings-ws?' ~ {'author': author.name, 'title': title, 'voice': selected_voice}|urlencode) }}">
+    <h4>Word timings</h4>
+    <p>Align chapter recordings to the book, then choose the narrator in a character’s TTS Engine selector. Generation runs in the background. Existing generated speech is preserved.</p>
+    <p>Passages follow sentence order. Small wording differences use approximate boundaries between nearby anchors; introductory material outside those anchors is skipped.</p>
+    {% if timing_message %}<p role="alert">{{ timing_message }}</p>{% endif %}
+    <div id="source-timing-content-{{ selected_voice_id }}">
+        {% if entries %}
+        {% include 'book_source_timing_content.html' %}
+        {% else %}
+        <p role="status">Connecting to timing updates…</p>
+        {% endif %}
+    </div>
+</section>

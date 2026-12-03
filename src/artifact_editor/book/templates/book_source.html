@@ -1,0 +1,102 @@
+<section id="book-source-loader" class="wa-stack" aria-label="Book source files"
+    {% if librivox_job.get('state') in ('queued', 'running') %}
+    hx-get="{{ url_for('library.book.source_panel', author=author.name, title=title) }}" hx-trigger="every 5s" hx-swap="outerHTML"
+    {% endif %}>
+    {% if librivox_job %}
+    <p role="{{ 'alert' if librivox_job.get('state') == 'failed' else 'status' }}">LibriVox import: {{ librivox_job.get('state') }}{% if librivox_job.get('message') %} · {{ librivox_job.message }}{% endif %}</p>
+    {% endif %}
+    <h3>Source</h3>
+    {% if message %}<p role="{{ 'alert' if error else 'status' }}">{{ message }}</p>{% endif %}
+    <details {% if error %}open{% endif %}>
+    <summary>Upload source files</summary>
+    <form data-source-upload class="wa-stack" style="margin-top: 1rem" hx-post="{{ url_for('library.book.source_panel', author=author.name, title=title) }}"
+          hx-encoding="multipart/form-data" hx-target="#book-source-loader" hx-swap="outerHTML"
+          hx-disabled-elt="find wa-button" hx-indicator="#source-upload-progress">
+        <div class="wa-cluster">
+            <wa-select label="File type" name="kind" value="{{ request.form.get('kind', 'images') }}">
+                <wa-option value="images">Images</wa-option>
+                <wa-option value="audio">Audio</wa-option>
+            </wa-select>
+            <wa-input label="Narrator / voice source" name="voice" value="{{ request.form.get('voice', '') }}" hint="For audio files, e.g. Paul Harvey"></wa-input>
+            <wa-input label="Chapter number" name="chapter" type="number" min="1" hint="Optional for one audio file; otherwise read from filenames"></wa-input>
+        </div>
+        <wa-input data-librivox-url label="LibriVox URL" name="librivox_url" type="url"
+                  value="{{ request.form.get('librivox_url', '') }}"
+                  placeholder="https://librivox.org/a-connecticut-yankee-in-king-arthurs-court-by-mark-twain/"
+                  hint="Import a complete edition into existing chapters, or choose local files below. Leave narrator blank to use the edition’s readers."
+                  {% if request.form.get('kind') != 'audio' %}hidden disabled{% endif %}></wa-input>
+        <label>Files <input type="file" name="files" multiple required accept="image/*,audio/*"></label>
+        <div class="wa-cluster">
+            <wa-button data-source-submit type="submit" variant="brand">Upload files</wa-button>
+            <span id="source-upload-progress" class="htmx-indicator" role="status">Uploading…</span>
+        </div>
+    </form>
+    </details>
+    <wa-tab-group active="{{ 'images' if request.form.get('kind') == 'images' or not voices else 'audio' }}" aria-label="Source file types">
+        <wa-tab panel="audio">Audio · {{ voices.values()|map('length')|sum }}</wa-tab>
+        <wa-tab panel="images">Images · {{ images|length }}</wa-tab>
+        <wa-tab-panel name="audio">
+        {% if voices %}
+        {% set audio_selection = namespace(index=0) %}
+        {% for voice in voices %}
+            {% if voice == request.form.get('voice') %}{% set audio_selection.index = loop.index0 %}{% endif %}
+        {% endfor %}
+        <wa-tab-group active="audio-source-{{ audio_selection.index }}" aria-label="Audio sources">
+        {% for voice in voices %}
+            <wa-tab panel="audio-source-{{ loop.index0 }}" {% if loop.index0 == audio_selection.index %}active{% endif %}>{{ voice }}</wa-tab>
+        {% endfor %}
+        {% for voice, files in voices.items() %}
+        <wa-tab-panel id="book-audio-source-panel-{{ loop.index0 }}" name="audio-source-{{ loop.index0 }}" {% if loop.index0 == audio_selection.index %}active{% endif %}>
+        <form class="wa-stack" hx-post="{{ url_for('library.book.source_panel', author=author.name, title=title) }}" hx-target="#book-source-loader" hx-swap="outerHTML">
+            <input type="hidden" name="action" value="source_exclusions">
+            <input type="hidden" name="voice" value="{{ voice }}">
+            <p>Excluded characters: {{ source_exclusions[voice]|join(', ') or 'None' }}</p>
+            <wa-textarea label="Excluded character tags" name="excluded_characters" rows="2" hint="One character tag per line. This source will be unavailable to these characters." value="{{ source_exclusions[voice]|join('\n') }}"></wa-textarea>
+            <wa-button type="submit" size="small">Save exclusions</wa-button>
+        </form>
+        {% set selected_voice = voice %}
+        {% set timings_id = timing_panel_id(voice) %}
+        {% set selected_voice_id = timings_id %}
+        {% set entries = [] %}
+        {% set timing_message = '' %}
+        {% set worker_ready = false %}
+        {% include 'book_source_timings.html' %}
+        <div class="wa-stack">
+            {% for file in files %}
+            {% set source_timing_chapter_id = 'source-timing-chapter-' ~ timings_id ~ '-' ~ (file.chapter or loop.index) %}
+            <div class="wa-stack source-audio-file" data-source-voice-id="{{ timings_id }}" data-needs-review="false">
+                <div class="wa-cluster" style="justify-content: space-between">
+                <div>{% if file.chapter %}Chapter {{ file.chapter }} · {% endif %}<a href="{{ url_for('library.book.source_file', author=author.name, title=title, file=file.path) }}" target="_blank" rel="noopener">{{ file.name }}</a></div>
+                <audio controls preload="none" aria-label="{{ voice }}, {{ file.name }}" src="{{ url_for('library.book.source_file', author=author.name, title=title, file=file.path) }}"></audio>
+                </div>
+                {% with citation_file=file.path, citation_values=citations[file.path] %}
+                {% include 'book_source_citation.html' %}
+                {% endwith %}
+                <div class="source-timing-chapter" id="{{ source_timing_chapter_id }}" role="status" aria-live="polite">
+                    {% if file.chapter %}Loading chapter {{ file.chapter }} timing results…{% else %}Add a chapter number to this filename to align its recording.{% endif %}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        </wa-tab-panel>
+        {% endfor %}
+        </wa-tab-group>
+        {% else %}<p>No chapter recordings uploaded.</p>{% endif %}
+        </wa-tab-panel>
+        <wa-tab-panel name="images">
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 1rem; margin-top: 1rem">
+            {% for image in images %}
+            <figure style="margin: 0; min-width: 0">
+                <a href="{{ url_for('library.book.source_file', author=author.name, title=title, file=image) }}" target="_blank" rel="noopener">
+                    <img loading="lazy" src="{{ url_for('library.book.source_file', author=author.name, title=title, file=image) }}" alt="{{ image }}" style="width: 100%; height: 180px; object-fit: contain; background: var(--wa-color-surface-lowered)">
+                </a>
+                <figcaption style="overflow-wrap: anywhere">{{ image }}</figcaption>
+                {% with citation_file=image, citation_values=citations[image] %}
+                {% include 'book_source_citation.html' %}
+                {% endwith %}
+            </figure>
+            {% else %}<p>No source images uploaded.</p>{% endfor %}
+        </div>
+        </wa-tab-panel>
+    </wa-tab-group>
+</section>

@@ -25,6 +25,7 @@ from artifact_editor import (
     llm,
 )
 from artifact_editor.author.author import Author
+from artifact_editor.tts.source_audio import sources as recorded_sources
 from artifact_editor.chapter.chapter import (
     Chapter,
     chapter_url_defaults_helper,

@@ -5,10 +5,14 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/characters.js"></script>
+<script defer src="{{ url_for('static', filename='js/book-source-upload.js', v='1') }}"></script>
+<script defer src="{{ url_for('static', filename='js/book-tabs.js', v='2') }}"></script>
+<script defer src="{{ url_for('static', filename='js/book-character-references.js', v='1') }}"></script>
+<script src="{{ url_for('static', filename='js/characters.js', v='4') }}"></script>
 <script defer src="{{ url_for('static', filename='js/library-storage.js', v='5') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-lora-training.js', v='websocket-1') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/book-pages.js', v='5') }}"></script>
+<script defer src="{{ url_for('static', filename='js/book-source-timings.js', v='websocket-3') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/book-pages.js', v='6') }}"></script>
 {% endblock %}
 
 {% block styles %}
@@ -57,6 +61,14 @@
     .book-page-editor { box-sizing: border-box; width: 100%; min-width: 0; }
     #book-video { display: block; width: min(100%, 70rem); max-height: 70vh; }
     #book-video[hidden] { display: none; }
+    .source-audio-file { border: 1px solid var(--wa-color-surface-border); border-radius: var(--wa-border-radius-m, .5rem); padding: .85rem; transition: background-color .15s ease, border-color .15s ease; }
+    .source-audio-file[data-needs-review="true"] { background-color: rgb(190 35 45 / 9%); border-color: rgb(190 35 45 / 48%); }
+    .source-audio-file > .source-timing-chapter { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; border-top: 1px solid var(--wa-color-surface-border); padding-top: .75rem; }
+    .source-chapter-timing-progress { flex-basis: 100%; display: grid; gap: .25rem; }
+    .source-chapter-timing-progress wa-progress-bar { display: block; width: 100%; --track-height: .35rem; }
+    .source-timing-chapter > .source-timing-actions { flex-basis: 100%; }
+    .source-timing-chapter details { flex-basis: 100%; }
+    .source-timing-chapter small { color: var(--wa-color-text-quiet); }
     .book-page-template .ql-picker.ql-font [data-value]::before,
     .book-page-template .ql-picker.ql-size [data-value]::before { content: attr(data-value) !important; }
     .book-page-template .ql-picker.ql-font [data-value="Cardo"]::before { font-family: "Cardo", serif; }
@@ -93,6 +105,7 @@
     <wa-tab panel="chapter-page">Chapter Template</wa-tab>
     <wa-tab panel="textoviva" id="book-textoviva-tab" {% if not textoviva_status.enabled %}disabled{% endif %}>Textoviva</wa-tab>
     <wa-tab panel="characters">Characters</wa-tab>
+    <wa-tab panel="source">Source</wa-tab>
 
     <wa-tab-panel name="meta">
         <div class="wa-cluster">
@@ -138,6 +151,11 @@
         <div id="book-characters-loader"
             hx-get="{{ url_for('library.book.characters_panel', author=author.name, title=title) }}"
             hx-trigger="load, book-characters:load" hx-swap="outerHTML"></div>
+    </wa-tab-panel>
+    <wa-tab-panel name="source">
+        <div id="book-source-loader"
+             hx-get="{{ url_for('library.book.source_panel', author=author.name, title=title) }}"
+             hx-trigger="load" hx-swap="outerHTML">Loading source files…</div>
     </wa-tab-panel>
 </wa-tab-group>
 {% endblock %}

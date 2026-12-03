@@ -1937,6 +1937,94 @@ def chapter_workflow_websocket(ws):
         client.close()
 
 
+@sock.route('/source-timings-ws')
+def source_timings_websocket(ws):
+    from flask import render_template, request
+    from simple_websocket import ConnectionClosed
+    from artifact_editor.author.author import Author
+    from artifact_editor.book.book import Book
+    from artifact_editor.book import source
+    from bs4 import BeautifulSoup
+    from urllib.parse import quote
+
+    author = request.args.get('author', '')
+    title = request.args.get('title', '')
+    voice = request.args.get('voice', '')
+    if not author or not title or not voice:
+        return
+    book = Book(Author(author), title)
+    if not book.bookdir or voice not in source.inventory(book)[1]:
+        return
+    client = redis_connection()
+    pubsub = client.pubsub()
+    channel = source.events_channel(author, title, voice)
+    key = source.job_key(author, title, voice)
+    patch_selector = ', '.join(
+        f'[id^="{prefix}"]' for prefix in (
+            'source-timing-controls-', 'source-timing-job-', 'source-timing-worker-',
+            'source-timing-summary-', 'source-timing-log-', 'source-timing-chapter-'))
+
+    def content(worker_ready):
+        entries = source.timing_status(client, book, selected_voice=voice)
+        return render_template('book_source_timing_content.html', author=book.author,
+                               title=title, entries=entries, selected_voice=voice,
+                               timings_id=source.timing_panel_id(voice),
+                               worker_ready=worker_ready,
+                               timings_url=(f'/library/{quote(author, safe="")}/{quote(title, safe="")}'
+                                            '/source/timings'),
+                               source_file_url=lambda file: (
+                                   f'/library/{quote(author, safe="")}/{quote(title, safe="")}'
+                                   f'/source/file?file={quote(file, safe="")}'),
+                               timing_panel_id=source.timing_panel_id), entries
+
+    def nodes(markup):
+        soup = BeautifulSoup(markup, 'html.parser')
+        found = {}
+        for element in soup.select(patch_selector):
+            attrs = {}
+            for name, value in element.attrs.items():
+                attrs[name] = (' '.join(value) if isinstance(value, list)
+                               else '' if value is None else str(value))
+            found[element['id']] = {'tag': element.name, 'attributes': attrs,
+                                    'html': element.decode_contents()}
+        return found
+
+    try:
+        pubsub.subscribe(channel)
+        ready = bool(client.exists('source_audio:worker'))
+        markup, entries = content(ready)
+        previous = nodes(markup)
+        ws.send(json.dumps({'type': 'snapshot', 'html': markup}))
+        job = json.loads(client.get(key) or '{}')
+        next_poll = time.monotonic() + (2 if job.get('state') in {'queued', 'running'} else 10)
+        while True:
+            ws.receive(timeout=0.1)
+            event = pubsub.get_message(ignore_subscribe_messages=True, timeout=0)
+            now = time.monotonic()
+            active = job.get('state') in {'queued', 'running'}
+            should_refresh = bool(event) or now >= next_poll
+            if not should_refresh:
+                continue
+            ready = bool(client.exists('source_audio:worker'))
+            markup, entries = content(ready)
+            current = nodes(markup)
+            patches = [{'id': identity, **value} for identity, value in current.items()
+                       if previous.get(identity) != value]
+            if patches:
+                ws.send(json.dumps({'type': 'patches', 'items': patches}))
+            previous = current
+            job = json.loads(client.get(key) or '{}')
+            active = job.get('state') in {'queued', 'running'}
+            next_poll = now + (2 if active else 10 if not ready else 3600)
+    except ConnectionClosed as error:
+        log.debug('Source timing WebSocket disconnected', reason=error.reason)
+    except Exception:
+        log.exception('Source timing WebSocket failed', author=author, title=title, voice=voice)
+    finally:
+        pubsub.close()
+        client.close()
+
+
 @sock.route('/lora-training-ws')
 def lora_training_websocket(ws):
     from flask import request

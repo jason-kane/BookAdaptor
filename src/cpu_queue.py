@@ -292,6 +292,9 @@ def execute(task, chapters):
     if task["action"] == "move_book":
         from artifact_editor.library.storage import execute_transfer
         execute_transfer(task)
+    elif task["action"] == "import_librivox":
+        from artifact_editor.book.librivox import execute_import
+        execute_import(task)
     elif task["action"] == "assemble_book":
         from artifact_editor.book.textoviva import execute as assemble_book
         assemble_book(task)
