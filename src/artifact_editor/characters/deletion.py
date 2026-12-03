@@ -7,13 +7,13 @@ from sqlalchemy import select
 
 
 def delete_book_character(chapter, character_tag):
-    
+
     with Session(session.get_engine(), expire_on_commit=False) as db:
         book = db.scalar(select(Book).where(Book.id == chapter.book_id))
         character = db.scalar(select(Character).where(Character.tag == character_tag, Character.book_id == book.id))
         db.delete(character)
         db.commit()
-    
+
     # # Read affected references before writing, so a malformed catalog cannot
     # # silently leave a dangling reference or cause unrelated records to be lost.
     # updates = []

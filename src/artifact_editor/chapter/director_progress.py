@@ -70,7 +70,7 @@ def inputs(chapter, production=True):
 
     return dict(
         guidance=guidance,
-        plot_analysis=analysis, 
+        plot_analysis=analysis,
         characters=characters,
         props=get_all_props(chapter)
     )
@@ -299,7 +299,7 @@ class DirectorProgress:
 
             if key not in allow_updates and current[key] != self.expected_inputs[key]:
                 raise ValueError(f'{key} not in {allow_updates}, data changed during preparation; run the review again')
-            
+
         self.expected_inputs = current
         self.record.update(inputs=digest(current), live_identity=xml_identity(original),
                            original=original, draft_xml=str(draft.get_xml()), report=deepcopy(report))

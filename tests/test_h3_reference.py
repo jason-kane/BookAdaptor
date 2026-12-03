@@ -219,5 +219,3 @@ def test_chapter_export_keeps_structured_prompt_and_local_seed(shot, tmp_path, m
     node = next(n for n in workflow['nodes'] if n['type'] == 'RandomNoise')
     assert node['widgets_values_named']['noise_seed'] == 2**63 - 1
     assert node['widgets_values'][0] == 2**63 - 1
-
-

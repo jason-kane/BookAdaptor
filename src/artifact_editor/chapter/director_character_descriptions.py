@@ -79,7 +79,7 @@ def _director_data_for_tag(tag, character, analysis_records, catalog):
     aliases = [aliases] if isinstance(aliases, str) else list(aliases or [])
     return {
         'character': {
-            'tag': tag, 
+            'tag': tag,
             'primary_name': character.name or tag,
             'aliases': aliases
         },

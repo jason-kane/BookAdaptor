@@ -1108,7 +1108,7 @@ def _direct_chapter(chapter, progress, *, reviewer, max_passes, continuity_revie
                 'description': record.description,
                 'aliases': record.aliases,
             }
-        
+
         props = get_all_props(chapter)
         if not checkpoint.done('prompts'):
             checkpoint.start('prompts', 'Complete still and animation directions', report)

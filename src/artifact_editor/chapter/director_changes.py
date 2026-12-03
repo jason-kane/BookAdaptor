@@ -240,7 +240,7 @@ def generate(chapter, identity, progress=None, *, reviewer=None, fits=None, cata
             rows = narration(chapter)
             guidance = load_director_guidance(chapter)
             feedback = previous_feedback(chapter)
-            
+
             characters = {}
             for tag, value in catalog.items():
                 def character_value(field, default=None):
