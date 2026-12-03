@@ -100,8 +100,15 @@ def get_all_character_names(chapter) -> list:
 
 
 def add_character(chapter: Chapter, character_name: str, chardict=None) -> Character:
-    from artifact_editor.db.voices import VOICE_KEYS
+    """Create one chapter character, reusing known names and concurrent inserts."""
+    from sqlalchemy.dialects.postgresql import insert
+    from artifact_editor.db.voices import write_voice
+
     characters = get_all_characters(chapter)
+    existing_tag = resolve_character_tag(characters, (chardict or {}).get("tag") or character_name)
+    if existing_tag is not None:
+        return characters[existing_tag]
+
     if chardict is None:
         # we only have a name, choose sensible defaults
         chardict = dict(const.NARRATOR) if character_name == "Narrator" else {
@@ -112,21 +119,36 @@ def add_character(chapter: Chapter, character_name: str, chardict=None) -> Chara
             "description": "",
         }
 
-    characters[character_name] = Character(
+    character_tag = chardict.get("tag") or name_to_tag(character_name)
+    if not character_tag or '(' in character_tag:
+        raise ValueError('Invalid character name')
+
+    # Merge matches primary keys, not the unique chapter/tag identity. Insert
+    # only this record and let the unique index arbitrate concurrent creators.
+    statement = insert(Character).values(
         book_id=chapter.book_id,
         chapter_id=chapter.id,
-        tag=chardict.get("tag"),
+        tag=character_tag,
         name=chardict.get("name"),
         description=chardict.get("description", ""),
         aliases=chardict.get("alias", []),
         reference_asset_id=chardict.get("reference_asset_id"),
         attributes=chardict.get("attributes", {}),
-    )
-    characters[character_name]._voice_pending = {
-        key: value for key, value in chardict.items()
-        if key in VOICE_KEYS}
-    save_characters(chapter, characters)
-    return characters[character_name]
+    ).on_conflict_do_nothing(
+        index_elements=[Character.chapter_id, Character.tag],
+        index_where=Character.chapter_id.is_not(None),
+    ).returning(Character.id)
+    with Session(session.get_engine(), expire_on_commit=False) as db:
+        created_id = db.scalar(statement)
+        character = db.scalars(select(Character).where(
+            Character.book_id == chapter.book_id,
+            Character.chapter_id == chapter.id,
+            Character.tag == character_tag,
+        )).one()
+        if created_id is not None:
+            write_voice(character, chardict, db)
+        db.commit()
+        return character
 
 
 def get_global_character(chapter, character_name) -> dict:
@@ -144,9 +166,11 @@ def get_character(chapter: Chapter, character_name: str) -> Character | None:
         return None
 
     characters = get_all_characters(chapter)
-    character = characters.get(character_name)
-    if character is None:
-        character = get_all_characters(chapter, is_global=True).get(character_name)
+    character_tag = resolve_character_tag(characters, character_name)
+    if character_tag is None:
+        characters = get_all_characters(chapter, is_global=True)
+        character_tag = resolve_character_tag(characters, character_name)
+    character = characters[character_tag] if character_tag is not None else None
 
     if character is None:
         log.error(f"Unknown character: {character_name=} {chapter=}")
