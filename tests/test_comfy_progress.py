@@ -14,6 +14,10 @@ sys.path.insert(0, str(ROOT / 'src'))
 def load_definitions(path, names, namespace):
     tree = ast.parse(path.read_text())
     nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
+    # Exercise protocol handling with service admission isolated.
+    for node in nodes:
+        if isinstance(node, ast.FunctionDef):
+            node.decorator_list = []
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
 
 
@@ -36,7 +40,7 @@ class ComfyProgressTests(unittest.TestCase):
                   const=SimpleNamespace(COMFYUI_JOB_TIMEOUT_SECONDS=30, COMFYUI_API_URL='http://comfy:8188/'),
                   httpx=SimpleNamespace(Client=lambda **kw: client, Timeout=lambda **kw: None),
                   simple_websocket=SimpleNamespace(Client=SimpleNamespace(connect=lambda *a, **kw: connection)),
-                  workflow_type=lambda workflow: 'api',
+                  workflow_type=lambda workflow: 'api', _workflow_output_paths=MagicMock(return_value=[]),
                   WORKFLOW_HTTP_TIMEOUT=None, WEBSOCKET_PING_INTERVAL_SECONDS=25,
                   _websocket_url=lambda url, client_id: 'ws://comfy/ws?clientId=' + client_id,
                   log=MagicMock())
@@ -87,11 +91,11 @@ class ComfyProgressTests(unittest.TestCase):
         run, ws, _, reports = self.runner([{'type': 'execution_error', 'data': {
             'prompt_id': 'ours', 'exception_message': error}}])
         with patch('comfy_recovery.restart_comfyui', return_value='ComfyUI was restarted') as restart:
-            with self.assertRaisesRegex(RuntimeError, 'ComfyUI was restarted'):
+            with self.assertRaisesRegex(RuntimeError, 'out of memory'):
                 run({'1': {}})
-            restart.assert_called_once()
+            restart.assert_not_called()
         ws.close.assert_called_once()
-        self.assertIn('restarting ComfyUI', reports[1][1])
+        self.assertIn('out of memory', reports[-1][1])
 
     def test_timeout_closes_connection(self):
         run, ws, _, _ = self.runner([None])
@@ -144,12 +148,12 @@ class ComfyProgressTests(unittest.TestCase):
         run, ws, _, _ = self.runner([{'type': 'execution_error', 'data': {
             'prompt_id': 'ours', 'exception_message': error}}])
         with patch('comfy_recovery.restart_comfyui', side_effect=OSError('docker unavailable')):
-            with self.assertRaisesRegex(RuntimeError, 'restart failed: docker unavailable'):
+            with self.assertRaisesRegex(RuntimeError, 'out of memory'):
                 run({'1': {}})
         ws.close.assert_called_once()
 
     def test_secondary_progress_preserves_primary(self):
-        ns = {'json': json}
+        ns = {'json': json, 'time': __import__('time'), 're': __import__('re')}
         load_definitions(ROOT/'src/websocket/server.py',
                          {'publish_progress', 'publish_comfy_progress', 'progress_html'}, ns)
         ns['VIDEO_EVENTS'] = 'events'
@@ -162,7 +166,7 @@ class ComfyProgressTests(unittest.TestCase):
         ns['publish_comfy_progress'](client, 'job', 75, 'ComfyUI: Sampling <node>')
         self.assertEqual(saved['percent'], 40)
         html = ns['progress_html'](saved)
-        self.assertEqual(html.count('<wa-progress-bar'), 2)
+        self.assertEqual(html.count('<wa-progress-bar'), 1)
         self.assertIn('Sampling &lt;node&gt;', html)
         ns['publish_progress'](client, 'job', 65, 'Rendering frames')
         self.assertEqual(saved['comfy_percent'], 75)

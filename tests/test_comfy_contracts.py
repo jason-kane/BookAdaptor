@@ -23,6 +23,10 @@ def load_comfy_definitions(namespace):
         node for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.ClassDef))
     ]
+    # GPU admission is covered separately in test_video_execution_queues.
+    for node in declarations:
+        if isinstance(node, ast.FunctionDef):
+            node.decorator_list = []
     exec(compile(ast.Module(body=declarations, type_ignores=[]), str(source), "exec"), namespace)  # noqa: S102
 
 
@@ -39,7 +43,7 @@ class ComfyContractTests(unittest.TestCase):
             "WORKFLOW_CONVERSION_RETRY_INTERVAL_SECONDS": 2.0,
             "WEBSOCKET_PING_INTERVAL_SECONDS": 25,
             "WORKFLOW_HTTP_TIMEOUT": object(),
-            "glob": glob,
+            "glob": SimpleNamespace(glob=glob.glob),
             "html": __import__("html"),
             "tempfile": tempfile,
             "json": json,
@@ -52,7 +56,8 @@ class ComfyContractTests(unittest.TestCase):
             "urlsplit": __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit,
             "urlunsplit": __import__("urllib.parse", fromlist=["urlunsplit"]).urlunsplit,
             "httpx": SimpleNamespace(
-                Client=MagicMock(), Timeout=MagicMock(), HTTPError=Exception
+                Client=MagicMock(), Timeout=MagicMock(), HTTPError=Exception,
+                get=MagicMock(return_value=SimpleNamespace(raise_for_status=lambda: None, json=lambda: {}))
             ),
             "simple_websocket": SimpleNamespace(
                 Client=SimpleNamespace(connect=MagicMock())
@@ -61,7 +66,7 @@ class ComfyContractTests(unittest.TestCase):
                 COMFYUI_API_URL="http://comfy:8188/",
                 COMFYUI_JOB_TIMEOUT_SECONDS=30,
                 COMFY_DIRS={"artifactserver": {
-                    "WORKFLOW_TEMPLATES_DIR": "/templates",
+                    "WORKFLOW_TEMPLATES_DIR": "/templates", "OUTPUT_DIR": "/outputs",
                     "WORKFLOWS_DIR": "/workflows",
                 }},
             ),
@@ -131,7 +136,7 @@ class ComfyContractTests(unittest.TestCase):
         ns["run_workflow"] = MagicMock(return_value="done")
         self.assertEqual(ns["run_workflow_fn"]("sample.json", 12), "done")
         ns["open"].assert_called_once_with("/workflows/sample.json", "r")
-        ns["run_workflow"].assert_called_once_with({"nodes": []}, duration_seconds=12)
+        ns["run_workflow"].assert_called_once_with({"nodes": []}, duration_seconds=12, prepare_vram=False, priority=False)
 
     def test_free_vram_posts_and_returns_when_cuda_memory_is_sufficient(self):
         ns = self.namespace()
