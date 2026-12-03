@@ -27,6 +27,8 @@ def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch
             'extract_all_description_timelines': operation('appearances')},
         'artifact_editor.props.props': {'extract_props': operation('props')},
         'artifact_editor.images.images': {'generate_missing_metadata': operation('metadata')},
+        'artifact_editor.chapter.director': {'direct_chapter': operation('director')},
+        'artifact_editor.images.source_layout': {'prepare_chapter_sources': Mock()},
         'artifact_editor.phrases.phrases': {'generate_all_audio': operation('audio')},
         'artifact_editor.chapter.timeline': {'place_image_slots': operation('slots')},
         'artifact_editor.chapter.workflow': {'complete_step': lambda chapter, action: completed.append(action)},
@@ -50,7 +52,7 @@ def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch
                          'chapter_place_image_slots', 'chapter_missing_props',
                          'chapter_missing_metadata', 'chapter_missing_images',
                          'chapter_missing_animations']
-    assert calls[-3:] == ['animations', 'images', 'animations']
+    assert calls[-3:] == ['director', 'images', 'animations']
     assert calls.index('speakers') < calls.index('audio')
     updates = [call.args for call in report.call_args_list]
     assert updates[0] == (0, 'Step 2/12: Adding missing characters')

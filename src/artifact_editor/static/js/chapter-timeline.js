@@ -647,9 +647,29 @@ document.addEventListener('click', event => {
 
 function initializeChapterAnimationPlayers() {
     if (!window.videojs) return;
+    document.querySelectorAll('.chapter-timeline-image-preview').forEach(preview => {
+        if (preview.dataset.videoControlsInitialized) return;
+        preview.dataset.videoControlsInitialized = 'true';
+        preview.addEventListener('click', event => {
+            if (!event.target.closest('.chapter-animation-video')) return;
+            // Let player controls handle the click before stopping the summary toggle.
+            event.stopPropagation();
+            event.preventDefault();
+        });
+    });
     document.querySelectorAll('video.chapter-animation-video').forEach(video => {
-        if (videojs.getPlayer(video.id)) return;
-        videojs(video, { controls: true, fluid: true, responsive: true, preload: 'metadata' });
+        const existing = videojs.getPlayer(video.id);
+        if (existing && !existing.isDisposed()) {
+            if (existing.el().contains(video)) return;
+            // A completion refresh can replace the preview before HTMX sees
+            // it. Release the detached player before reusing its DOM id.
+            existing.dispose();
+        }
+        const panel = video.closest('details.chapter-timeline-image');
+        const player = videojs(video, { controls: true, fluid: true, responsive: true, preload: 'metadata' });
+        if (panel) player.on('play', () => {
+            if (!panel.open) player.pause();
+        });
     });
 }
 document.addEventListener('DOMContentLoaded', initializeChapterAnimationPlayers);
@@ -669,6 +689,60 @@ document.addEventListener('htmx:beforeCleanupElement', event => {
 
 // Websocket progress replaces the status node; refresh only the completed image's editor.
 const completedTimelineImages = new Set();
+const completedChapterAnimations = new Set();
+let chapterAnimationNoticeTimer;
+async function refreshCompletedChapterAnimation(panel, imageIndex, jobId) {
+    const response = await fetch(panel.dataset.animationRefreshUrl);
+    if (!response.ok) throw new Error('Could not refresh the completed animation panel');
+    const updated = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const preview = updated.getElementById(`timeline-image-preview-${imageIndex}`);
+    const timing = updated.getElementById(`chapter-image-timing-${imageIndex}`);
+    const currentPreview = document.getElementById(`timeline-image-preview-${imageIndex}`);
+    const currentTiming = document.getElementById(`chapter-image-timing-${imageIndex}`);
+    if (!preview || !timing || !currentPreview || !currentTiming) {
+        throw new Error('The timeline image panel is not ready to refresh');
+    }
+    const previousPlayer = window.videojs?.getPlayer(`timeline-animation-player-${imageIndex}`);
+    if (previousPlayer && !previousPlayer.isDisposed() && currentPreview.contains(previousPlayer.el())) {
+        previousPlayer.dispose();
+    }
+    preview.removeAttribute('hx-swap-oob');
+    timing.removeAttribute('hx-swap-oob');
+    currentPreview.replaceWith(preview);
+    currentTiming.replaceWith(timing);
+    panel.classList.add('animation-just-completed');
+    window.setTimeout(() => panel.classList.remove('animation-just-completed'), 5000);
+    panel.parentElement?._timelineBackgroundUpdate?.();
+    initializeChapterAnimationPlayers();
+    completedChapterAnimations.add(`${jobId}:${imageIndex}`);
+}
+function refreshCompletedChapterAnimations() {
+    document.querySelectorAll('[data-video-action="chapter_missing_animations"][data-animation-completed-indices]')
+        .forEach(status => {
+            let indices;
+            try { indices = JSON.parse(status.dataset.animationCompletedIndices); } catch (_) { return; }
+            if (!Array.isArray(indices)) return;
+            for (const value of indices) {
+                const imageIndex = Number(value);
+                if (!Number.isInteger(imageIndex)) continue;
+                const key = `${status.dataset.videoJob}:${imageIndex}`;
+                if (completedChapterAnimations.has(key)) continue;
+                const panel = document.getElementById(`timeline-image-${imageIndex}`);
+                if (!panel) continue;
+                const notice = document.getElementById('chapter-timeline-status');
+                if (notice) {
+                    notice.hidden = false;
+                    notice.textContent = `Animation complete for image ${imageIndex}.`;
+                    window.clearTimeout(chapterAnimationNoticeTimer);
+                    chapterAnimationNoticeTimer = window.setTimeout(() => {
+                        if (notice.textContent === `Animation complete for image ${imageIndex}.`) notice.hidden = true;
+                    }, 6000);
+                }
+                refreshCompletedChapterAnimation(panel, imageIndex, status.dataset.videoJob)
+                    .catch(error => console.error(error));
+            }
+        });
+}
 async function refreshTimelineScene(panel) {
     const response = await fetch(panel.dataset.imageEditorUrl);
     if (!response.ok) throw new Error('Could not refresh the scene editor');
@@ -712,6 +786,9 @@ function refreshCompletedTimelineImages() {
     });
     document.querySelectorAll('[data-image-editor-url] [data-video-job]').forEach(status => {
         if (status.closest('[data-animation-description-status]')) return;
+        const editor = status.closest('.chapter-mini-image-editor');
+        const redrawButton = editor?.querySelector('[data-redraw-extensions-button]');
+        if (redrawButton) redrawButton.disabled = ['queued', 'running'].includes(status.dataset.videoState);
         if (status.dataset.videoState !== 'complete') {
             completedTimelineImages.delete(status.dataset.videoJob);
             return;
@@ -732,9 +809,15 @@ function refreshCompletedTimelineImages() {
         }).then(async () => {
             if (imageIndex === undefined) return;
             const panel = document.getElementById(`timeline-image-${imageIndex}`);
-            if (!panel) return;
+            const viewport = document.getElementById('chapter-timeline-scroll');
+            if (!panel || !viewport) return;
             requestAnimationFrame(() => {
-                if (panel.isConnected) panel.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+                if (!panel.isConnected || !viewport.isConnected) return;
+                const panelTop = panel.getBoundingClientRect().top;
+                const viewportTop = viewport.getBoundingClientRect().top;
+                const target = viewport.scrollTop + panelTop - viewportTop
+                    - Math.max(0, (viewport.clientHeight - panel.offsetHeight) / 2);
+                viewport.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
             });
         }).catch(error => {
             completedTimelineImages.delete(status.dataset.videoJob);
@@ -743,9 +826,11 @@ function refreshCompletedTimelineImages() {
     });
 }
 document.addEventListener('htmx:wsAfterMessage', refreshCompletedTimelineImages);
+document.addEventListener('htmx:wsAfterMessage', refreshCompletedChapterAnimations);
 // HTMX may fire wsAfterMessage before the OOB progress swap is settled. Check
 // again after settling so a final completion message cannot be missed.
 document.addEventListener('htmx:afterSettle', refreshCompletedTimelineImages);
+document.addEventListener('htmx:afterSettle', refreshCompletedChapterAnimations);
 
 // Read the current timeline each time so newly generated and reordered images participate.
 let viewedChapterImage = null;

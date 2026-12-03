@@ -4,9 +4,10 @@
     </div>
     <div id="chapter-timeline-status" role="status" aria-live="polite" hidden></div>
     <div class="chapter-timeline-scroll-area" data-custom-scrollbar data-scrollbar-label="Scroll chapter timeline">
-        <nav class="chapter-timeline-image-nav" aria-label="Jump to timeline image"></nav>
+        <nav class="chapter-timeline-image-nav" aria-label="Jump to timeline image or scene"></nav>
         <div id="chapter-timeline-scroll" data-scroll-viewport tabindex="0" aria-label="Chapter timeline">
-            <div id="chapter-phrase-list" data-move-url="{{ url_for('library.book.chapter.move_timeline_image', **chapter.kwargs) }}">
+            <div id="chapter-phrase-list" data-move-url="{{ url_for('library.book.chapter.move_timeline_image', **chapter.kwargs) }}"
+                data-assign-phrase-url="{{ url_for('library.book.chapter.assign_timeline_phrase', **chapter.kwargs) }}">
                 {% include "chapter_phrase_list.html" %}
             </div>
         </div>

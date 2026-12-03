@@ -1,0 +1,8 @@
+{% with animation_available=entry.animation_available %}
+{% include "chapter_timeline_image_preview.html" %}
+{% endwith %}
+{% with timing_id='chapter-image-timing-' ~ image['index'], missing_audio=false,
+        missing_image=entry.missing_image, animation_disabled=image.get('do_not_animate') == '1',
+        animation_ready=entry.animation_ready %}
+{% include "chapter_phrase_timing.html" %}
+{% endwith %}

@@ -642,34 +642,54 @@ class Chapter:
             image_times = image_timings(self.soup)
             from .readiness import animation_is_complete
             image_animation_ready = {}
-            from artifact_editor.images.animation_source import animation_frame_count
+            image_animation_available = {}
+            from artifact_editor.images.animation_source import (
+                animation_filename,
+                animation_frame_count,
+            )
             for image in self.soup.find_all("image"):
                 timing = image_times.get(str(image["index"]))
                 directory = Path(const.LIBRARY_DIR) / self.get_paragraph_dir(
                     int(image.find_parent("paragraph")["index"]))
+                image_animation_available[str(image["index"])] = bool(animation_filename(image, directory))
                 count = animation_frame_count(image, directory, const.FPS)
                 required = int(timing["frames"] if timing is not None else image.get("frames", 0))
                 image_animation_ready[str(image["index"])] = animation_is_complete(image, count, required)
+                if image.has_attr('sequence_parent'):
+                    from artifact_editor.images.extensions import is_stale
+                    if is_stale(self, image):
+                        image_animation_ready[str(image['index'])] = False
                 if timing is not None:
                     timing["animation_frames"] = count
                     timing["animation_shortfall"] = count is not None and count < timing["frames"]
 
-            for tag in self.soup.find_all(["phrase", "image", "silence", "scene"]):
+            for tag in self.soup.find_all(["phrase", "image", "silence", "scene", "sound"]):
                 if tag.name == "phrase":
+                    if tag.get('type') == 'dinkus':
+                        from artifact_editor.dinkus import STYLES
+                        yield {"type": "dinkus", "dinkus": tag, "dinkus_styles": STYLES,
+                               "timing": timings.get(str(tag["index"]))}
+                        continue
                     yield {"type": "phrase", "phrase": Phrase(self, tag),
                            "missing_audio": phrase_audio_missing(self, tag, const.LIBRARY_DIR),
                            "timing": timings.get(str(tag["index"]))}
                 elif tag.name == "scene":
                     from .scenes import LIGHTING_CHOICES
                     yield {"type": "scene", "scene": tag, "lighting_choices": LIGHTING_CHOICES}
+                elif tag.name == "sound":
+                    from artifact_editor.phrases.sound.sound import list_sounds
+                    yield {"type": "sound", "sound": tag, "sound_choices": sorted(list_sounds()),
+                           "timing": phrase_timings(self.soup, item_type="sound").get(str(tag["index"]))}
                 elif tag.name == "silence":
                     yield {"type": "silence", "silence": tag,
                            "timing": silence_times.get(str(tag["index"]))}
                 else:
                     image_filename = self.get_image_filename(tag)
+                    from artifact_editor.images.extensions import is_stale
                     yield {"type": "image", "image": tag,
                            "animation_ready": image_animation_ready.get(str(tag["index"]), False),
-                           "missing_image": not image_filename or not os.path.isfile(image_filename),
+                           "animation_available": image_animation_available.get(str(tag["index"]), False),
+                           "missing_image": not image_filename or not os.path.isfile(image_filename) or is_stale(self, tag),
                            "timing": image_times.get(str(tag["index"]))}
 
     def speakers(self) -> list[Speaker]:
@@ -681,8 +701,11 @@ class Chapter:
         speakers = []
         ordered_characters = sorted(
             all_characters.items(),
-            key=lambda item: (-appearance_counts.get(item[0], 0),
-                              item[1].get("name", item[0]).casefold(), item[0]),
+            key=lambda item: (
+                -appearance_counts.get(item[0], 0),
+                item[1].name.casefold(),
+                item[0]
+            ),
         )
         for _, character in ordered_characters:
             speakers.append(character)

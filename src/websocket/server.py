@@ -102,7 +102,8 @@ def publish_progress(client, job_id, percent, message, state="running", action=N
     previous = client.hgetall(f"video_job:{job_id}")
     event.update({key: previous[key] for key in ("execution_queue", "parent_job_id", "queue_started_at",
                   "timing_key", "timing_units", "timing_unit", "theater_project_id", "theater_stage",
-                  "author", "title", "chapter_number", "language")
+                  "author", "title", "chapter_number", "language",
+                  "completed_image_indices")
                   if key in previous})
     if state == 'running' and 'queue_started_at' not in event:
         event['queue_started_at'] = time.time()
@@ -122,6 +123,16 @@ def publish_progress(client, job_id, percent, message, state="running", action=N
         image_match = re.search(r"(?:image|shot)\s+(\d+)", message, re.IGNORECASE)
         if image_match:
             event["image_index"] = int(image_match.group(1))
+    if action == "chapter_missing_animations":
+        try:
+            completed = json.loads(previous.get("completed_image_indices", "[]"))
+        except (TypeError, ValueError):
+            completed = []
+        if (str(message).endswith("· Complete")
+                and isinstance(event.get("image_index"), int)
+                and event["image_index"] not in completed):
+            completed.append(event["image_index"])
+        event["completed_image_indices"] = json.dumps(completed)
     if debug_details:
         event["debug_details"] = debug_details
     client.hset(f"video_job:{job_id}", mapping=event)
@@ -161,6 +172,11 @@ def progress_html(event):
     status = 'success' if state == 'complete' else 'danger' if state == 'failed' else 'neutral' if state == 'cancelled' else 'brand'
     payload = {key: event[key] for key in ('job_id', 'state', 'action', 'image_index', 'timing', 'queue_started_at', 'duration_seconds') if key in event}
     metadata = escape(json.dumps(payload), quote=True)
+    completed_images = event.get('completed_image_indices', '[]')
+    try:
+        completed_images = json.dumps(json.loads(completed_images))
+    except (TypeError, ValueError):
+        completed_images = '[]'
     bar = 'value="100"' if state == 'complete' else 'value="0"' if state == 'cancelled' else 'indeterminate'
     detail = escape(str(event.get('comfy_message', '')))
     return (
@@ -168,7 +184,8 @@ def progress_html(event):
         f'hx-swap-oob="outerHTML:#video-progress-{job_id}" class="wa-stack" '
         f'data-video-job="{job_id}" data-video-state="{state}" '
         f'data-video-action="{escape(str(event.get("action", "")), quote=True)}" '
-        f'data-image-index="{escape(str(event.get("image_index", "")), quote=True)}">'
+        f'data-image-index="{escape(str(event.get("image_index", "")), quote=True)}" '
+        f'data-animation-completed-indices="{escape(completed_images, quote=True)}">'
         f'<wa-progress-bar {bar} data-task-timing="{metadata}" variant="{status}"></wa-progress-bar>'
         f'<span data-task-eta class="task-timing-label">{escape(eta_label(event))}</span>'
         f'<small data-task-timing-stats class="task-timing-stats"></small>'

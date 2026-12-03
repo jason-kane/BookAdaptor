@@ -561,7 +561,7 @@ def playback_timeline():
     # Building a render masterplan here rejects unfinished slots and writes XML.
     phrases, images = [], []
     frame = 0
-    for tag in g.chapter.get_xml().find_all(["phrase", "image", "silence"]):
+    for tag in g.chapter.get_xml().find_all(["phrase", "image", "silence", "sound"]):
         if tag.name == "image":
             if images:
                 images[-1]["end"] = frame - 1
@@ -570,7 +570,7 @@ def playback_timeline():
         frames = int(tag.get("frames", 0))
         if tag.name == "phrase" and frames > 0:
             phrases.append({"index": str(tag["index"]), "start": frame, "end": frame + frames - 1})
-        elif tag.name == "silence" and phrases:
+        elif tag.name in ("silence", "sound") and phrases:
             phrases[-1]["end"] = frame + frames - 1
         frame += frames
     if images:

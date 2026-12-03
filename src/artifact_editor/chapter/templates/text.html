@@ -439,8 +439,8 @@
         display: none;
         position: absolute;
         inset-block: 0;
-        inset-inline-start: -82px;
-        width: 76px;
+        inset-inline-start: -92px;
+        width: 86px;
         overflow-y: auto;
         overscroll-behavior: contain;
         scrollbar-width: thin;
@@ -458,12 +458,35 @@
         position: relative;
         flex: none;
         width: 100%;
+        height: auto;
         padding: 0;
         border: 2px solid transparent;
         border-radius: 5px;
         overflow: hidden;
         background: #181818;
         cursor: pointer;
+    }
+    .chapter-timeline-image-group {
+        display: flex;
+        flex-direction: column;
+        flex: none;
+        gap: 3px;
+        padding: 3px;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        box-sizing: border-box;
+        width: 100%;
+    }
+    .chapter-timeline-image-group[data-timeline-type="image"] {
+        width: calc(100% - 10px);
+        align-self: center;
+    }
+    .chapter-timeline-image-group[data-timeline-type="scene"],
+    .chapter-timeline-image-nav button[data-jump-type="scene"] {
+        border-radius: 2px;
+    }
+    .chapter-timeline-image-group:has(> button:nth-child(2)) {
+        border-color: #c8c8c8;
     }
     .chapter-timeline-image-nav button:hover,
     .chapter-timeline-image-nav button:focus-visible,
@@ -780,6 +803,10 @@
     .chapter-timeline-image:hover {
         border-color: #613737;
     }
+    .chapter-timeline-image.animation-just-completed {
+        outline: 3px solid var(--wa-color-success-border-normal, #3b9b64);
+        outline-offset: 2px;
+    }
     #chapter-phrase-list > [data-timeline-type]:nth-child(odd of [data-timeline-type]) {
         --timeline-entry-background: #000;
         background-color: #000;
@@ -991,12 +1018,48 @@
     }
     [data-timeline-type].drop-before { box-shadow: 0 -3px var(--wa-color-brand-50, #7560ca); }
     [data-timeline-type].drop-after { box-shadow: 0 3px var(--wa-color-brand-50, #7560ca); }
-    .chapter-timeline-image > summary > img {
-        width: 6rem;
-        height: 4.5rem;
-        object-fit: contain;
-        flex-shrink: 0;
+    [data-timeline-type].drop-inside { outline: 3px solid var(--wa-color-brand-50, #7560ca); outline-offset: 2px; }
+    .chapter-timeline-image-preview {
+        position: relative;
+        display: block;
+        flex: 0 0 100%;
+        min-width: 0;
+        line-height: 0;
     }
+    .chapter-timeline-image-preview > img { display: block; }
+    .chapter-timeline-image:not([open]) .chapter-timeline-image-preview > .chapter-animation-video {
+        display: none;
+    }
+    .chapter-timeline-image[open] .chapter-timeline-image-preview:has(.chapter-animation-video) > :is(img, button) {
+        display: none;
+    }
+    .chapter-timeline-image-preview > .chapter-animation-video {
+        width: 100%;
+        text-shadow: none;
+    }
+    .chapter-timeline-image .chapter-timeline-image-preview > .chapter-animation-video.video-js {
+        height: 13.5rem;
+        padding-top: 0;
+    }
+    .chapter-timeline-image-preview .vjs-tech { object-fit: contain; }
+    .chapter-timeline-play {
+        position: absolute;
+        inset: 50% auto auto 50%;
+        transform: translate(-50%, -50%);
+        display: grid;
+        place-items: center;
+        width: 3rem;
+        height: 3rem;
+        padding: 0;
+        border: 1px solid #fff;
+        border-radius: 50%;
+        background: rgb(0 0 0 / 70%);
+        color: #fff;
+        font-size: 1.4rem;
+        cursor: pointer;
+    }
+    .chapter-timeline-play:hover { background: rgb(0 0 0 / 90%); }
+    .chapter-timeline-play:focus-visible { outline: 3px solid #8acbff; outline-offset: 3px; }
     .chapter-timeline-image .chapter-image-thumbnail img {
         display: block;
         width: auto;
@@ -1104,19 +1167,22 @@
 <script defer src="/static/js/library-image-leaves.js?v=2"></script>
 <script defer src="/static/js/frame-image-leaves.js?v=1"></script>
 <script src="https://vjs.zencdn.net/8.23.8/video.min.js" defer></script>
-<script src="{{ url_for('static', filename='js/textoviva-player.js', v='one-shot-import-timeline-1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/one-shot-timeline.js', v='2') }}" defer></script>
+<script src="{{ url_for('static', filename='js/textoviva-player.js', v='one-shot-live-timeline-2') }}" defer></script>
 {% if chapter.get_aspect() != 'portrait' %}
-<script src="{{ url_for('static', filename='js/chapter-thumbnail.js', v='2') }}" defer></script>
+<script src="{{ url_for('static', filename='js/chapter-thumbnail.js', v='3') }}" defer></script>
 {% endif %}
 <script src="{{ url_for('static', filename='js/chapter-columns.js', v='8') }}" defer></script>
-<script src="{{ url_for('static', filename='js/chapter-import.js', v='workflow-attributions-2') }}"
+<script src="{{ url_for('static', filename='js/chapter-import.js', v='phrase-stages-5') }}"
+    data-workflow-status="{{ url_for('library.book.chapter.chapter_workflow_status', **chapter.kwargs) }}"
     data-workflow-websocket="{{ websocket_url('/chapter-workflow-ws?' ~ {'author': chapter.author.name, 'title': chapter.title, 'chapter_number': chapter.number, 'language': chapter.language}|urlencode) }}" defer></script>
 <script src="{{ url_for('static', filename='js/custom-scrollbar.js', v='6') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-image-delete.js', v='1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='live-image-completions-2') }}" defer></script>
+<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='timeline-dinkus-1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/injection-sources.js', v='1') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-typesetting.js', v='3') }}" defer></script>
 <script src="/static/js/chapter-preview-scroll.js?v=7" defer></script>
-<script defer src="/static/js/styler-samples.js?v=queue-destination-8" data-styler-websocket="{{ websocket_url().replace('/ws', '/styler-ws') }}"></script>
+<script defer src="/static/js/styler-samples.js?v=completion-audio-2" data-styler-websocket="{{ websocket_url().replace('/ws', '/styler-ws') }}"></script>
 <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>
 <script>
     // Quill's false option represents unformatted text and resets to CSS defaults.

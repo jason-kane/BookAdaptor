@@ -1,0 +1,21 @@
+<span id="timeline-image-preview-{{ image['index'] }}" class="chapter-timeline-image-preview"{% if preview_oob %} hx-swap-oob="outerHTML"{% endif %}>
+    <img class="chapter-mini-image-preview" draggable="false" loading="lazy" decoding="async"
+        src="{{ url_for('library.book.chapter.images.show_image_by_index', height=360, image_index=image['index'], v=preview_version|default(image.get('src')), **chapter.kwargs) if image.get('src') else url_for('static', filename='images/x.png') }}"
+        alt="{{ image.get('alt') or image.get('prompt') or 'Chapter image' }}">
+    {% if animation_available %}
+    <button type="button" class="chapter-timeline-play" data-timeline-play
+        data-editor-url="{{ url_for('library.book.chapter.timeline_image_editor', image_index=image['index'], tab='animation', **chapter.kwargs) }}"
+        aria-label="Play animation for image {{ image['index'] }}">
+        <wa-icon name="play" aria-hidden="true"></wa-icon>
+    </button>
+    {% endif %}
+    {% if animation_url %}
+            <video id="timeline-animation-player-{{ image['index'] }}"
+                class="video-js chapter-animation-video vjs-big-play-centered"
+                controls preload="metadata" playsinline
+                poster="{{ url_for('library.book.chapter.images.show_image_by_index', height=360, image_index=image['index'], v=preview_version, **chapter.kwargs) }}"
+                aria-label="Animation for image {{ image['index'] }}">
+                {% if animation_url %}<source src="{{ animation_url }}" type="video/mp4">{% endif %}
+            </video>
+    {% endif %}
+</span>

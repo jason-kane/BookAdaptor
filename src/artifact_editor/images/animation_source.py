@@ -4,7 +4,13 @@ import json
 import time
 
 
+def animation_reuse_allowed(image):
+    return str(image.get('do_not_animate', '')).strip().lower() not in {'1', 'true', 'yes', 'on'}
+
+
 def animation_filename(image, paragraph_dir):
+    if not animation_reuse_allowed(image):
+        return None
     from artifact_editor.images.source_motion import active_motion
 
     paragraph_dir = Path(paragraph_dir)
@@ -39,6 +45,8 @@ def animation_filename(image, paragraph_dir):
 
 def animation_frame_count(image, paragraph_dir, fps=None):
     """Measure the selected video at output FPS; use PNGs only without a video."""
+    if not animation_reuse_allowed(image):
+        return 0
     from artifact_editor.images.source_motion import active_motion
 
     paragraph_dir = Path(paragraph_dir)

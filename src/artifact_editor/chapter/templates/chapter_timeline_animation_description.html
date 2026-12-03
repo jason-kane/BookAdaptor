@@ -1,5 +1,6 @@
 <wa-textarea id="timeline-animation-description-{{ image['index'] }}" label="Description" name="animation_prompt" cols="70" rows="3"
     value="{{ image.get('animation_prompt', '') }}"
+    hint="{% if 'h3ref' in image.get('workflow_i2v_template', '') %}H3 Ref2VA: preserve all six sections and the assigned &lt;Picture N&gt; and &lt;Audio N&gt; reference labels.{% else %}Use [MOMBI] or another character name to insert their current description when sending to ComfyUI.{% endif %}"
     hx-post="{{ editor_url }}" hx-vals='{"action":"animation_description"}'
     hx-trigger="change" hx-swap="none"
 ></wa-textarea>

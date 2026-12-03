@@ -1013,11 +1013,17 @@ class Textoviva:
 
                     progress_token = workflow_progress.set(report_workflow_progress)
                     try:
-                        workflow_outputs = comfy.run_workflow_fn(
-                            workflow_fn,
-                            duration_seconds=attempted_duration,
-                            prepare_vram=workflow_template == "h3turbo",
-                        )
+                        from gpu_tasks import task_label
+
+                        with task_label(
+                            f"{workflow_label} · {self.chapter.title} · "
+                            f"Chapter {self.chapter.number} · Image {image_xml['index']} · {quality} quality"
+                        ):
+                            workflow_outputs = comfy.run_workflow_fn(
+                                workflow_fn,
+                                duration_seconds=attempted_duration,
+                                prepare_vram=workflow_template == "h3turbo",
+                            )
                     finally:
                         workflow_progress.reset(progress_token)
                     break

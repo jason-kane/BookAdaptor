@@ -17,10 +17,11 @@ function setup() {
         },
     };
     const players = {};
-    const videos = [{id: 'timeline-animation-player-2'}];
+    const videos = [{id: 'timeline-animation-player-2', closest: () => null}];
     let disposed = 0;
     function videojs(video) {
-        const element = {classList: {contains: name => name === 'chapter-animation-video'}};
+        const element = {classList: {contains: name => name === 'chapter-animation-video'},
+            contains: candidate => candidate === video};
         const player = {el: () => element, isDisposed: () => false,
             dispose() { disposed++; delete players[video.id]; }};
         players[video.id] = player;
@@ -86,4 +87,18 @@ test('failed animation does not reload its player', () => {
     s.status.dataset.videoState = 'failed';
     s.dispatch('htmx:wsAfterMessage');
     assert.equal(s.requests.length, 0);
+});
+
+test('replacing a preview outside HTMX releases the old player id before initializing the new video', () => {
+    const s = setup();
+    s.dispatch('htmx:afterSettle');
+    const previous = s.players[s.videos[0].id];
+    s.videos[0] = {id: 'timeline-animation-player-2', closest: () => null};
+    s.dispatch('htmx:afterSettle');
+    assert.equal(s.disposed(), 1);
+    assert.notEqual(s.players[s.videos[0].id], previous);
+    const replacement = s.players[s.videos[0].id];
+    s.dispatch('htmx:afterSettle');
+    assert.equal(s.disposed(), 1);
+    assert.equal(s.players[s.videos[0].id], replacement);
 });

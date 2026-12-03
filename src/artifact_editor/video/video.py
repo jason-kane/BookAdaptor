@@ -38,7 +38,11 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
     phrases.assemble(audio_tracks, audio_fn)
     audio_duration = phrases.get_wav_duration(audio_fn)
     if abs(float(audio_duration) - total_frames / const.FPS) > 1 / const.FPS:
-        raise ValueError("Audio duration does not match the complete chapter timeline")
+        raise ValueError(
+            f"Audio duration does not match the complete chapter timeline: "
+            f"audio {float(audio_duration):.3f}s, timeline {total_frames / const.FPS:.3f}s "
+            f"({total_frames} frames at {const.FPS} fps)"
+        )
 
     if progress:
         progress(5, "Preparing frame timeline")
