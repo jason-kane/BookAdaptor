@@ -1,0 +1,39 @@
+<div class="phrase-container wa-stack wa-gap-s{% if sound_expanded %} selected{% endif %}" id="timeline-sound-{{ sound['index'] }}"
+     data-timeline-type="sound" data-timeline-index="{{ sound['index'] }}" data-sound-ready="{{ 'true' if sound.get('src') else 'false' }}">
+    <div class="chapter-sound-heading wa-cluster wa-gap-s">
+        <span draggable="true" aria-label="Drag to move sound effect" title="Drag to move sound effect">⠿</span>
+        <strong>Sound Effect {{ sound['index'] }}</strong>
+        {% with timing_id='chapter-sound-timing-' ~ sound['index'] %}{% include "chapter_phrase_timing.html" %}{% endwith %}
+    </div>
+    {% with item_type='sound', item_index=sound['index'] %}{% include "chapter_timeline_delete.html" %}{% endwith %}
+    <p data-sound-error role="alert" hidden></p>
+    <form class="wa-stack wa-gap-s" hx-post="{{ url_for('library.book.chapter.update_timeline_sound', sound_index=sound['index'], **chapter.kwargs) }}"
+          hx-target="#timeline-sound-{{ sound['index'] }}" hx-swap="outerHTML" hx-sync="this:queue last">
+        <wa-select label="Downloaded effect" name="sound_file" value="{{ sound.get('src', '') }}">
+            <wa-option value="">Choose a sound effect</wa-option>
+            {% for filename in sound_choices %}<wa-option value="{{ filename }}">{{ filename }}</wa-option>{% endfor %}
+        </wa-select>
+        <wa-input type="url" label="Or import a Freesound URL" name="freesound_url" placeholder="https://freesound.org/people/creator/sounds/123/"
+                  hint="Imports the public MP3 preview with its description and license credits."></wa-input>
+        {% if sound.get('src') %}
+        <strong>{{ sound.get('title', sound['src']) }}</strong>
+        <audio controls preload="none" data-sound-preview data-start="{{ sound.get('start', 0) }}" data-stop="{{ sound.get('stop', 0) }}"
+               src="{{ url_for('library.sounds_src', src=sound['src']) }}#t={{ sound.get('start', 0) }},{{ sound.get('stop', 0) }}"></audio>
+        <div class="wa-cluster wa-gap-s">
+            <wa-input type="number" label="Start (seconds)" name="start" min="0" max="{{ sound.get('source_duration', '') }}" step="0.001" value="{{ sound.get('start', 0) }}" required></wa-input>
+            <wa-input type="number" label="Stop (seconds)" name="stop" min="0" max="{{ sound.get('source_duration', '') }}" step="0.001" value="{{ sound.get('stop', '') }}" required></wa-input>
+        </div>
+        {% endif %}
+        <wa-checkbox name="blocking" value="1" {% if sound.get('blocking') == '1' %}checked{% endif %}>Block narration until this effect finishes</wa-checkbox>
+        <small>Unchecked: play alongside narration from this position. Parallel effects stop at the chapter end.</small>
+        <wa-button type="submit" size="small" hx-disabled-elt="this">Save sound effect</wa-button>
+        <span class="htmx-indicator" role="status">Saving sound effect…</span>
+    </form>
+    {% if sound.get('description') %}<p style="white-space:pre-line">{{ sound['description'] }}</p>{% endif %}
+    {% if sound.get('source_url') %}
+    <p><a href="{{ sound['source_url'] }}" target="_blank" rel="noopener noreferrer">{{ sound.get('title', 'Sound effect') }}</a>
+        by {{ sound.get('creator', '') }} · <a href="{{ sound['license_url'] }}" target="_blank" rel="noopener noreferrer">{{ sound.get('license', '') }}</a>
+        · Excerpt {{ sound.get('start', 0) }}–{{ sound.get('stop', '') }} seconds; mixed with narration.</p>
+    <a href="{{ url_for('library.book.chapter.timeline_sound_credits', **chapter.kwargs) }}" target="_blank">Sound effect credits for publication</a>
+    {% endif %}
+</div>

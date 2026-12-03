@@ -485,6 +485,7 @@ def add_import_images(soup):
             target.replace_with(image)
         else:
             target.insert_before(image)
+    ensure_opening_image(soup)
     update_image_frames(soup)
 
 
@@ -582,6 +583,42 @@ def remove_image_animation(chapter, image):
     for video in comfy_output.glob(f"{chapter.nice}_img_{image_index}_*.mp4"):
         if video.is_file():
             video.unlink()
+
+
+def remove_all_audio(chapter):
+    """Remove chapter-local generated speech, preserving source recordings and text."""
+    import const
+    from .media_invalidation import invalidate_chapter_video, _invalidate_steps
+
+    chapter_dir = (Path(const.LIBRARY_DIR) / chapter.chapterdir).resolve()
+    soup = chapter.get_xml()
+    files = set()
+    for paragraph in soup.find_all('paragraph'):
+        directory = (Path(const.LIBRARY_DIR) / chapter.get_paragraph_dir(int(paragraph['index']))).resolve()
+        if not directory.is_relative_to(chapter_dir):
+            raise ValueError('Paragraph audio must be inside this chapter')
+        files.update(directory.glob('ph_*.wav'))
+        for phrase in paragraph.find_all('phrase'):
+            if phrase.get('src'):
+                files.add(directory / Path(phrase['src']).name)
+    for audio in files:
+        if audio.is_file():
+            audio.unlink()
+        for sidecar in (Path(str(audio) + '.pronunciation'), Path(str(audio) + '.pronunciation.txt'),
+                        audio.with_suffix('.pronunciation.txt')):
+            sidecar.unlink(missing_ok=True)
+    for filename in ('audio.wav', 'audio_cache.json'):
+        (chapter_dir / filename).unlink(missing_ok=True)
+    for phrase in soup.find_all('phrase'):
+        phrase.attrs.pop('src', None)
+        phrase.attrs.pop('audio_generation_id', None)
+        if phrase.get('type') != 'dinkus':
+            phrase.attrs.pop('duration', None)
+            phrase['frames'] = '0'
+        phrase.attrs.pop('latex_rainbow', None)
+    chapter.save_phrases()
+    invalidate_chapter_video(chapter)
+    _invalidate_steps(chapter, {'chapter_missing_audio'})
 
 
 def remove_all_animations(chapter):

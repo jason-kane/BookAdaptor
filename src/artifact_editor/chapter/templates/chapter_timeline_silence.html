@@ -1,12 +1,17 @@
+{% set silence_owner = silence.find_previous('image') if silence.find_previous is defined else none %}
 <div class="phrase-container wa-stack wa-gap-s" id="timeline-silence-{{ silence['index'] }}"
+    {% if silence_owner %}data-image-segment="{{ silence_owner['index'] }}" data-sequence-root="{{ silence_owner.get('sequence_parent', silence_owner['index']) }}"{% if silence_owner.get('sequence_parent') is not none %} data-sequence-extension{% endif %}{% endif %}
      data-timeline-type="silence" data-timeline-index="{{ silence['index'] }}">
+    <div class="chapter-silence-heading">
     <span class="chapter-silence-drag-handle" draggable="true" title="Drag to move silence"
           aria-label="Drag to move silence">⠿</span>
     {% with timing=entry.timing if entry is defined else timing, timing_id='chapter-silence-timing-' ~ silence['index'] %}
     {% include "chapter_phrase_timing.html" %}
     {% endwith %}
+    </div>
     {% with item_type='silence', item_index=silence['index'] %}{% include "chapter_timeline_delete.html" %}{% endwith %}
-    <div class="chapter-silence-control wa-cluster wa-align-items-end wa-gap-s">
+    <button type="button" class="chapter-silence-summary" aria-controls="silence-controls-{{ silence['index'] }}">{{ '%.3f'|format(silence['duration']|float) }} Seconds of Silence</button>
+    <div id="silence-controls-{{ silence['index'] }}" class="chapter-silence-control wa-cluster wa-align-items-end wa-gap-s">
         <wa-slider class="silence" id="silence-slider-{{ silence['index'] }}" label="Added Silence (seconds)"
                    min="0" max="5" step="0.001" value="{{ silence['duration'] }}"
                    oninput="this.parentElement.querySelector('input[name=duration]').value = Number(this.value).toFixed(3)"

@@ -585,40 +585,23 @@ def timeline_image_editor(image_index):
 
 @bp.post("/timeline/add-phrase-below/<int:phrase_index>")
 def add_timeline_phrase_below(phrase_index):
-    from .timeline import add_phrase_below
+    return "Select a word and split its phrase to add a phrase boundary.", 400
 
-    try:
-        add_phrase_below(g.chapter, phrase_index)
-    except ValueError as error:
-        return str(error), 400
-    return render_template(
-        "chapter_phrase_list.html",
-        chapter=g.chapter,
-        speakers=g.chapter.speakers(),
-    )
 
 
 @bp.post("/timeline/insert/<int:phrase_index>")
 def insert_timeline_item(phrase_index):
-    from .timeline import add_image_below, add_phrase_below, add_silence, image_timings, phrase_timings
+    from .timeline import add_image_below, add_silence, image_timings, phrase_timings
     from artifact_editor.phrases.htmx import chapter_timing_updates
 
     item_type = request.form.get("item_type")
     location = request.form.get("location")
-    if item_type not in {"silence", "phrase", "image"}:
+    if item_type not in {"silence", "image", "scene", "sound"}:
         return "Invalid timeline item type", 400
     if location not in {"above", "below"}:
         return "Invalid timeline insertion location", 400
 
     try:
-        if item_type == "phrase":
-            add_phrase_below(g.chapter, phrase_index, position=location)
-            return render_template(
-                "chapter_phrase_list.html",
-                chapter=g.chapter,
-                speakers=g.chapter.speakers(),
-            )
-
         if item_type == "image":
             image = add_image_below(g.chapter, phrase_index, position=location)
             timing = image_timings(g.chapter.get_xml()).get(str(image["index"]))
@@ -626,6 +609,18 @@ def insert_timeline_item(phrase_index):
                 "chapter_timeline_image.html", chapter=g.chapter, image=image,
                 timing=timing,
             ) + chapter_timing_updates(g.chapter)
+        elif item_type == "scene":
+            from .scenes import add_scene, LIGHTING_CHOICES
+            scene = add_scene(g.chapter, phrase_index, target_type="phrase", position=location)
+            fragment = render_template("chapter_timeline_scene.html", chapter=g.chapter,
+                                       scene=scene, lighting_choices=LIGHTING_CHOICES)
+        elif item_type == "sound":
+            from .sound_effects import add_sound
+            from artifact_editor.phrases.sound.sound import list_sounds
+            sound = add_sound(g.chapter, phrase_index, position=location)
+            fragment = render_template("chapter_timeline_sound.html", chapter=g.chapter,
+                                       sound=sound, sound_choices=sorted(list_sounds()),
+                                       timing=phrase_timings(g.chapter.get_xml(), item_type="sound").get(str(sound["index"])))
         else:
             silence = add_silence(
                 g.chapter, "phrase", phrase_index, const.FPS, position=location
@@ -1061,9 +1056,13 @@ def move_timeline_image():
 
     try:
         item_type = request.form.get("item_type", "image")
-        if item_type not in ("image", "scene", "silence"):
+        if item_type not in ("image", "scene", "silence", "sound"):
             raise ValueError("Invalid draggable timeline item")
-        if item_type == "silence":
+        if item_type == "sound":
+            from .sound_effects import move_sound
+            move_sound(g.chapter, int(request.form["image_index"]), request.form["target_type"],
+                       int(request.form["target_index"]), request.form["position"])
+        elif item_type == "silence":
             move_silence(
                 g.chapter,
                 int(request.form["image_index"]),
@@ -1164,6 +1163,78 @@ def remove_all_animations():
         chapter=g.chapter,
         speakers=g.chapter.speakers(),
     )
+
+
+@bp.post("/timeline/remove-all-audio")
+def remove_all_audio():
+    from .timeline import remove_all_audio as remove_audio
+    from artifact_editor.phrases.htmx import chapter_timing_updates
+
+    remove_audio(g.chapter)
+    return render_template(
+        "chapter_phrase_list.html",
+        chapter=g.chapter,
+        speakers=g.chapter.speakers(),
+    ) + chapter_timing_updates(g.chapter)
+
+
+@bp.post('/timeline/remove-all-phrases')
+def remove_all_phrases():
+    from .import_state import remove_all_phrases as remove_phrases
+    from cpu_queue import connection, RENDER_RUNNING
+    from task_queue import RENDER_QUEUE
+
+    client = connection()
+    try:
+        pending = [*client.lrange(RENDER_QUEUE, 0, -1),
+                   *client.lrange(RENDER_QUEUE + ':processing', 0, -1)]
+        active = client.get(RENDER_RUNNING)
+        if active:
+            pending.append(active)
+        for raw in pending:
+            task = json.loads(raw)
+            if (task.get('author') == g.chapter.author.name and task.get('title') == g.chapter.title
+                    and str(task.get('chapter_number')) == str(g.chapter.number)
+                    and task.get('language', 'english') == g.chapter.language):
+                return 'Wait for this chapter’s active or queued task before removing phrases.', 409
+    finally:
+        client.close()
+    remove_phrases(g.chapter)
+    return '', 200, {'HX-Refresh': 'true'}
+
+
+@bp.post("/timeline/dinkus/<int:phrase_index>")
+def update_timeline_dinkus(phrase_index):
+    from artifact_editor.dinkus import source_dinkuses, validate_style
+    from artifact_editor.book.pages import load_sections
+    ornament = g.chapter.get_xml().find('phrase', index=str(phrase_index), type='dinkus')
+    if ornament is None:
+        return 'Dinkus no longer exists; reload the chapter.', 404
+    try:
+        style = validate_style(request.form.get('style'))
+        if ornament.has_attr('source_dinkus'):
+            from .phrase_boundaries import phrase_projection
+            sections = load_sections(g.chapter)
+            try:
+                phrase_projection(g.chapter.get_xml(), sections)
+            except ValueError as error:
+                return str(error), 409
+            point = 0
+            for phrase in g.chapter.get_xml().find_all('phrase'):
+                if phrase is ornament:
+                    break
+                if phrase.get('type') != 'dinkus':
+                    point += sum(not c.isspace() for c in phrase.get_text())
+            source = list(source_dinkuses(sections))
+            if not any(offset == point and s == style and str(section) == ornament.get('section_index')
+                       and str(position) == ornament['source_dinkus']
+                       for offset, s, section, position in source):
+                return 'Text changed. Import the current Text sections before changing this dinkus.', 409
+    except ValueError as error:
+        return str(error), 400
+    ornament['style'] = style
+    g.chapter.save_phrase(ornament)
+    return '', 204
 
 
 @bp.get("/timeline")

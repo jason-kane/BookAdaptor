@@ -48,6 +48,17 @@
             <div class="chapter-action-grid">
                 <div class="chapter-action-item">
                     <wa-button variant="danger" appearance="accent"
+                        hx-post="{{ url_for('library.book.chapter.remove_all_phrases', **chapter.kwargs) }}"
+                        hx-swap="none" hx-disabled-elt="this">Remove all Phrases</wa-button>
+                </div>
+                <div class="chapter-action-item">
+                    <wa-button variant="danger" appearance="accent"
+                        hx-post="{{ url_for('library.book.chapter.remove_all_audio', **chapter.kwargs) }}"
+                        hx-target="#chapter-phrase-list" hx-swap="innerHTML"
+                        hx-disabled-elt="this">Remove all Audio</wa-button>
+                </div>
+                <div class="chapter-action-item">
+                    <wa-button variant="danger" appearance="accent"
                         hx-post="{{ url_for('library.book.chapter.remove_all_metadata', **chapter.kwargs) }}"
                         hx-target="#chapter-phrase-list" hx-swap="innerHTML"
                         hx-disabled-elt="this">Remove all Metadata</wa-button>

@@ -20,6 +20,26 @@ class TimelineTests(unittest.TestCase):
     def save(self):
         self.saved = True
 
+    def test_opening_image_covers_front_matter_and_leading_silence(self):
+        soup = BeautifulSoup('<chapter><paragraph index="0"><silence index="0" frames="12"/>'
+            '<phrase index="0" frames="24">Title</phrase></paragraph><paragraph index="1">'
+            '<image index="0"/><phrase index="1" frames="48">Story</phrase></paragraph></chapter>', 'xml')
+        image = module.ensure_opening_image(soup)
+        module.update_image_frames(soup)
+        self.assertEqual(image['index'], '1')
+        self.assertEqual(image['frames'], '36')
+        self.assertEqual(soup.find(['image', 'phrase', 'silence']), image)
+        self.assertIsNone(module.ensure_opening_image(soup))
+
+    def test_cannot_remove_or_move_only_opening_image(self):
+        before = str(self.soup)
+        with self.assertRaisesRegex(ValueError, 'must start with an image'):
+            module.delete_timeline_item(self.chapter, 'image', '4')
+        self.assertEqual(str(self.soup), before)
+        with self.assertRaisesRegex(ValueError, 'must start with an image'):
+            module.move_image(self.chapter, '4', 'phrase', '0', 'after')
+        self.assertEqual(str(self.soup), before)
+
     def test_import_images_use_nearest_phrase_starts_and_include_pauses(self):
         soup = BeautifulSoup('''<chapter>
             <paragraph index="0"><phrase index="0" duration="5" frames="50"/>
@@ -211,6 +231,17 @@ class TimelineTests(unittest.TestCase):
                                      (2, 2, 24000))
                     self.assertEqual(wav.getnframes(), round(float(duration) * 24000))
                     self.assertEqual(set(wav.readframes(wav.getnframes())), {0})
+
+            # Display text can be cleared while a timed pronunciation/audio
+            # override remains. That clip must still occupy its timeline slot.
+            phrase = self.soup.find('phrase', index='1')
+            phrase.clear()
+            phrase['pronunciation_override'] = 'Spoken without displayed text'
+            tracks = module.chapter_audio_tracks(self.chapter, temp, scope['wav_append_delay'])
+            self.assertIn('phrase_1.wav', [Path(track).name for track in tracks])
+            Path(next(track for track in tracks if Path(track).name == 'phrase_1.wav')).unlink()
+            with self.assertRaisesRegex(ValueError, 'Phrase 1 is missing narration audio'):
+                module.chapter_audio_tracks(self.chapter, temp, scope['wav_append_delay'])
 
     def test_import_silences_follow_blank_lines_and_end_chapter(self):
         soup = BeautifulSoup('<chapter><paragraph index="0">'
@@ -496,6 +527,7 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(str(self.soup), before)
 
     def test_cross_paragraph_move_preserves_assets_and_updates_frames(self):
+        self.soup.image.insert_before(self.soup.new_tag('image', attrs={'index': '3'}))
         with TemporaryDirectory() as temp:
             source = Path(temp) / 'paragraphs/000000'
             source.mkdir(parents=True)
@@ -513,16 +545,18 @@ class TimelineTests(unittest.TestCase):
             self.assertTrue(self.saved)
 
     def test_move_after_image_and_reject_invalid_destination(self):
+        self.soup.image.insert_before(self.soup.new_tag('image', attrs={'index': '3'}))
         with TemporaryDirectory() as temp:
             module.move_image(self.chapter, 4, 'image', 7, 'after', temp)
             tags = self.soup.find_all(['image', 'phrase'])
-            self.assertEqual([(tag.name, tag['index']) for tag in tags], [('phrase', '0'), ('phrase', '1'), ('image', '7'), ('image', '4'), ('phrase', '2')])
+            self.assertEqual([(tag.name, tag['index']) for tag in tags], [('image', '3'), ('phrase', '0'), ('phrase', '1'), ('image', '7'), ('image', '4'), ('phrase', '2')])
             before = str(self.soup)
             with self.assertRaises(ValueError):
                 module.move_image(self.chapter, 4, 'phrase', 99, 'before', temp)
             self.assertEqual(str(self.soup), before)
 
     def test_conflicting_asset_does_not_move_or_overwrite(self):
+        self.soup.image.insert_before(self.soup.new_tag('image', attrs={'index': '3'}))
         with TemporaryDirectory() as temp:
             for index, data in [(0, b'original'), (1, b'other')]:
                 folder = Path(temp) / f'paragraphs/{index:06d}'

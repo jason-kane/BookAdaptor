@@ -78,7 +78,8 @@ function initializeTimelineCompletionFilter(list) {
             const type = panel.dataset.timelineType;
             if (!type) continue;
             const timing = panel.querySelector('.chapter-timeline-timing');
-            const complete = type === 'silence'
+            const complete = ['silence', 'dinkus'].includes(type)
+                || (type === 'sound' && panel.dataset.soundReady === 'true')
                 || (type === 'scene' && panel.querySelector('[data-view-type="scene"]:not([disabled])') !== null)
                 || (type === 'phrase' && timing?.dataset.missingAudio === 'false')
                 || (type === 'image' && timing?.dataset.missingImage === 'false'
@@ -104,6 +105,38 @@ function initializeTimelineCompletionFilter(list) {
         document.removeEventListener('htmx:beforeCleanupElement', cleanup);
     });
     apply();
+}
+
+function updateTimelineSegmentOwnership(list) {
+    let owner = null;
+    for (const panel of list.children) {
+        if (panel.dataset.timelineType === 'image') {
+            owner = panel;
+        } else if (['phrase', 'silence', 'dinkus'].includes(panel.dataset.timelineType)) {
+            if (owner) {
+                panel.dataset.imageSegment = owner.dataset.timelineIndex;
+                panel.dataset.sequenceRoot = owner.dataset.sequenceRoot || owner.dataset.timelineIndex;
+            } else {
+                delete panel.dataset.imageSegment;
+                delete panel.dataset.sequenceRoot;
+            }
+            panel.toggleAttribute('data-sequence-extension', Boolean(owner?.hasAttribute('data-sequence-extension')));
+        }
+    }
+}
+
+function chooseTimelineWord(panel, word) {
+    panel.querySelectorAll('[data-word-cut]').forEach(item => {
+        const selected = item === word;
+        item.classList.toggle('is-word-cut', selected);
+        item.setAttribute('aria-pressed', String(selected));
+    });
+    const input = panel.querySelector('[data-split-cut]');
+    const button = panel.querySelector('[data-word-split]');
+    if (input) input.value = word.dataset.wordCut;
+    if (button) button.disabled = Number(word.dataset.wordCut) >= Number(word.dataset.wordCount);
+    const hint = panel.querySelector('.chapter-phrase-word-hint');
+    if (hint) hint.textContent = `Selected boundary after “${word.textContent.trim()}”.`;
 }
 
 function initializeChapterTimeline() {
