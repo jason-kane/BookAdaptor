@@ -59,13 +59,13 @@ def test_copy_failure_keeps_source_and_can_resume(locations, monkeypatch):
     active, stored = locations
     source = make_book(active)
     destination = stored / 'Author/Book'
-    copy = storage.shutil.copyfileobj
-    monkeypatch.setattr(storage.shutil, 'copyfileobj', Mock(side_effect=OSError('disk full')))
+    copy = storage.shutil.copystat
+    monkeypatch.setattr(storage.shutil, 'copystat', Mock(side_effect=OSError('disk full')))
     with pytest.raises(OSError, match='disk full'):
         storage.transfer(source, destination, 'retry')
     assert (source / 'config.json').is_file()
     assert not destination.exists()
-    monkeypatch.setattr(storage.shutil, 'copyfileobj', copy)
+    monkeypatch.setattr(storage.shutil, 'copystat', copy)
     storage.transfer(source, destination, 'retry')
     assert not source.exists()
     assert (destination / 'config.json').is_file()
@@ -85,7 +85,7 @@ def test_destination_collision_never_merges_or_deletes(locations):
 def test_bad_copy_is_detected_before_source_removal(locations, monkeypatch):
     active, stored = locations
     source = make_book(active)
-    monkeypatch.setattr(storage.shutil, 'copyfileobj', lambda reader, writer, size: writer.write(b'corrupt'))
+    monkeypatch.setattr(storage.shutil, 'copystat', lambda source, destination: Path(destination).write_bytes(b'corrupt'))
     with pytest.raises(storage.StorageError, match='verification failed'):
         storage.transfer(source, stored / 'Author/Book', 'corrupt')
     assert (source / 'config.json').is_file()
@@ -94,11 +94,11 @@ def test_bad_copy_is_detected_before_source_removal(locations, monkeypatch):
 def test_source_mutation_during_copy_keeps_original(locations, monkeypatch):
     active, stored = locations
     source = make_book(active)
-    copy = storage.shutil.copyfileobj
-    def mutate(reader, writer, size):
-        copy(reader, writer, size)
+    copy = storage.shutil.copystat
+    def mutate(reader, writer):
+        copy(reader, writer)
         (source / 'new-file.txt').write_text('new data')
-    monkeypatch.setattr(storage.shutil, 'copyfileobj', mutate)
+    monkeypatch.setattr(storage.shutil, 'copystat', mutate)
     with pytest.raises(storage.StorageError, match='changed during'):
         storage.transfer(source, stored / 'Author/Book', 'changed')
     assert (source / 'new-file.txt').read_text() == 'new data'

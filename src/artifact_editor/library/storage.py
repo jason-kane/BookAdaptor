@@ -338,6 +338,8 @@ def assert_active(author, title, *, allow_missing=False):
         paths = location_roots()
         external = [location for location in ('shelf', 'storage')
                     if (paths[location] / component(author) / component(title)).is_dir()]
+        if external == ['storage']:
+            raise StorageError('This book is in storage and is read-only. Move it to Active or Shelf in the library first.')
         if len(external) == 1:
             ensure_location_link(author, title, external[0])
             copies = placements(author, title)

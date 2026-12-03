@@ -68,6 +68,9 @@ def test_shelf_http_access_is_writable_while_storage_remains_read_only(disks):
     client = app.test_client()
     assert client.put('/library/Author/Book/edit').status_code == 200
     make_book(disks['storage'])
+    (disks['active'] / 'Author/Book').unlink()
+    import shutil
+    shutil.rmtree(disks['shelf'] / 'Author/Book')
     assert client.put('/library/Author/Book/edit').status_code == 409
 
 
@@ -90,12 +93,12 @@ def test_only_exact_shelf_catalog_links_are_allowed(disks):
         storage.assert_active('Author', 'Book')
 
 
-def test_duplicate_physical_copies_are_never_silently_selected(disks):
+def test_physical_active_copy_is_authoritative_over_stale_shelf_copy(disks):
     make_book(disks['active'])
     make_book(disks['shelf'])
-    with pytest.raises(storage.StorageError, match='multiple locations'):
-        storage.assert_active('Author', 'Book')
-    assert storage.move_controls('Author', 'Book', 'active') == []
+    storage.assert_active('Author', 'Book')
+    assert list(storage.placements('Author', 'Book')) == ['active']
+    assert all(control['target'] != 'shelf' for control in storage.move_controls('Author', 'Book', 'active'))
     storage.sync_shelf_catalog()
     assert not (disks['active'] / 'Author/Book').is_symlink()
 
@@ -145,7 +148,7 @@ def test_verified_moves_between_every_pair(disks, monkeypatch, source, target):
     if target == 'shelf':
         assert (disks['active'] / 'Author/Book').resolve() == destination
     elif target == 'storage':
-        assert not (disks['active'] / 'Author/Book').is_symlink()
+        assert (disks['active'] / 'Author/Book').resolve() == destination
         with pytest.raises(storage.StorageError, match='read-only'):
             storage.assert_active('Author', 'Book')
     else:
@@ -160,15 +163,15 @@ def test_failed_move_from_shelf_remains_editable_and_retryable(disks, monkeypatc
     client = Mock()
     monkeypatch.setattr(cpu_queue, 'connection', lambda: client)
     monkeypatch.setattr(storage, 'check_jobs', Mock())
-    copy = storage.shutil.copyfileobj
-    monkeypatch.setattr(storage.shutil, 'copyfileobj', Mock(side_effect=OSError('Disk full')))
+    copy = storage.shutil.copystat
+    monkeypatch.setattr(storage.shutil, 'copystat', Mock(side_effect=OSError('Disk full')))
     task = {'job_id': 'move', 'arguments': dict(author='Author', title='Book', source='shelf', target='active',
         transfer_id='retry', mount_identity=storage.transfer_identity(disks, 'shelf', 'active'))}
     with pytest.raises(OSError, match='Disk full'):
         storage.execute_transfer(task)
     storage.assert_active('Author', 'Book')
     assert (disks['active'] / 'Author/Book').resolve() == shelf
-    monkeypatch.setattr(storage.shutil, 'copyfileobj', copy)
+    monkeypatch.setattr(storage.shutil, 'copystat', copy)
     storage.execute_transfer(task)
     assert list(storage.placements('Author', 'Book')) == ['active']
 
