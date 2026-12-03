@@ -17,7 +17,7 @@ console.log('Chapter command keeps the button identity and overrides unrelated f
 const feedback = {}, timers = [];
 const status = {id: 'video-progress-import', dataset: {}, textContent: ''};
 const container = {dataset: {chapterImport: 'import'}};
-const button = {id: 'import_btn', closest: () => container};
+const button = {dataset: {}, id: 'import_btn', closest: () => container};
 vm.runInNewContext(fs.readFileSync('src/artifact_editor/static/js/chapter-import.js', 'utf8'), {
     document: {getElementById: () => null, querySelector: () => null, addEventListener: (name, callback) => feedback[name] = callback,
         getElementById: id => id === status.id ? status : null, querySelector: () => null},

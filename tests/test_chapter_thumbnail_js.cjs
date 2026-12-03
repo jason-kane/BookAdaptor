@@ -7,7 +7,7 @@ function setup() {
     const calls = [];
     const context = {drawImage: (...args) => calls.push(args), measureText: text => ({width: text.length * 20}), strokeText() {}, fillText() {}};
     const controls = {};
-    for (const name of ['canvas', 'status', 'title', 'size', 'color', 'position', 'capture', 'image', 'download', 'resolution', 'format', 'copy-status', 'stage', 'mobile', 'small', 'guides', 'overlay', 'zoom', 'zoom-label', 'pan-x', 'pan-y', 'reset']) {
+    for (const name of ['save', 'canvas', 'status', 'title', 'size', 'color', 'position', 'capture', 'image', 'download', 'resolution', 'format', 'copy-status', 'stage', 'mobile', 'small', 'guides', 'overlay', 'zoom', 'zoom-label', 'pan-x', 'pan-y', 'reset']) {
         controls[name] = {value: '', style: {}, handlers: {}, addEventListener(event, handler) {this.handlers[event] = handler;}};
     }
     controls.zoom.value = '100';
