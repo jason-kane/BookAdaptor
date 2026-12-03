@@ -28,7 +28,8 @@ def agreed_tags(records, hashes, version):
     for engine in ENGINES:
         record = records.get(engine)
         if (not record or not hashes.get(engine) or record.get('sha256') != hashes[engine]
-                or record.get('analysis_version') != ANALYSIS_VERSION):
+                or record.get('analysis_version') != ANALYSIS_VERSION
+                or record.get('prompt_sha256') != version):
             return []
         if record['tags']:
             sets.append(set(record['tags']))
