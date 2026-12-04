@@ -40,7 +40,8 @@ services:
       - OMP_NUM_THREADS=4
       - OPENBLAS_NUM_THREADS=1
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
     networks:
       - home-network
   home:

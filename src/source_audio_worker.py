@@ -16,8 +16,27 @@ from artifact_editor.book.source import QUEUE, job_key, recording_chapter, AUDIO
 PROCESSING = QUEUE + ':processing'
 
 
+def wait_for_redis(client):
+    """Keep the aligner alive while Redis starts or restores its dataset."""
+    waiting = False
+    while True:
+        try:
+            client.ping()
+            if waiting:
+                print('Redis is ready; source audio worker resuming', flush=True)
+            return
+        except redis.exceptions.AuthenticationError:
+            raise
+        except (redis.exceptions.BusyLoadingError, redis.ConnectionError, redis.TimeoutError):
+            if not waiting:
+                print('Source audio worker waiting for Redis to become ready', flush=True)
+                waiting = True
+            time.sleep(2)
+
+
 def main():
     client = redis.Redis(host=os.environ.get('REDIS_HOST', 'redis'), decode_responses=True)
+    wait_for_redis(client)
     def heartbeat():
         while True:
             client.set('source_audio:worker', str(time.time()), ex=30)
