@@ -15,7 +15,7 @@ import query_trace as trace
 def chapter(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters',
-                        SimpleNamespace(get_all_characters=Mock(side_effect=AssertionError('Sandbox must not invoke catalog writers'))))
+                        SimpleNamespace(get_book_catalog=Mock(return_value={})))
     spec = importlib.util.spec_from_file_location('artifact_editor.chapter.director',
         Path(__file__).parents[1] / 'src/artifact_editor/chapter/director.py')
     module = importlib.util.module_from_spec(spec)

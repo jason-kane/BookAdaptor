@@ -18,13 +18,13 @@ def reference_image_file(chapter_directory, tag):
 
 def pending_references(chapter):
     import const
-    from .characters import get_all_characters, _appearance_description
+    from .characters import get_book_catalog, _appearance_description
     from .appearance_counts import character_is_visible, appearance_counts
 
-    catalog = get_all_characters(chapter, is_global=True)
-    counts = appearance_counts(chapter, book_scope=True)
+    catalog = get_book_catalog(chapter)
+    counts = appearance_counts(chapter, whole_book=True)
     return [tag for tag, record in catalog.items()
-            if character_is_visible(chapter, {**record, 'tag': tag}, book_scope=True, counts=counts)
+            if character_is_visible(chapter, {**record, 'tag': tag}, whole_book=True, counts=counts)
             and (not _appearance_description(record.get('description'))
                  or reference_image_file(Path(const.LIBRARY_DIR) / chapter.chapterdir, tag) is None)]
 
@@ -76,7 +76,7 @@ def generate_missing_references(chapter, progress):
         for position, tag in enumerate(pending):
             if tag == 'Narrator' and not narrator_is_character(chapter):
                 continue
-            record = characters.get_all_characters(chapter, is_global=True).get(tag)
+            record = characters.get_book_character(chapter, tag)
             if record is None or record.get('is_visible') is False:
                 continue
             name = record.get('name', tag)
@@ -84,7 +84,7 @@ def generate_missing_references(chapter, progress):
             try:
                 if not characters._appearance_description(record.get('description')):
                     characters.generate_description(chapter, tag, only_missing=True)
-                record = characters.get_all_characters(chapter, is_global=True).get(tag)
+                record = characters.get_book_character(chapter, tag)
                 if record is None:
                     continue
                 if tag == 'Narrator' and not narrator_is_character(chapter):
@@ -100,12 +100,10 @@ def generate_missing_references(chapter, progress):
                     progress(100 * position / max(1, len(pending)), f'{name} · Drawing Krea 2 reference')
                     existing = Path(characters.draw_headshot(chapter, tag, force=False, description=description))
                 elif not record.get('headshot'):
-                    current = characters.get_all_characters(chapter, is_global=True).get(tag)
+                    current = characters.get_book_character(chapter, tag)
                     if current is not None:
-                        characters.save_character(chapter, tag, {
-                            **current, 'tag': tag, 'is_global': True,
-                            'headshot': str(existing.relative_to(root)),
-                        })
+                        characters.update_book_character(chapter, tag, {
+                            'attributes': {'headshot': str(existing.relative_to(root))}})
                 shared = root / chapter.bookdir / 'characters' / f'{tag}.png'
                 shared.parent.mkdir(parents=True, exist_ok=True)
                 if not shared.exists():

@@ -423,7 +423,7 @@ def comfyui_workflow_run(image_index: int = 0):
             images.load_image.cache_clear()
     else:
         log.error("No workflow_image_template post parameter found!")
-    
+
     if image_xml.attrs.get("src") in [None, ""]:
         # make this the current image.
         candidates = selector_htmx.gather_candidate_images(image_xml, g.chapter)
@@ -434,7 +434,7 @@ def comfyui_workflow_run(image_index: int = 0):
         # clear cache
         #  + url_for("library.book.chapter.images.show_image_by_index", height="100", image_index=image_index)
         cache.delete("image_index")
-        
+
 
     return "", 200
 
@@ -612,10 +612,10 @@ def rebuild_prompt(image_index=0):
     )
 
     # start with all global characters
-    all_characters = characters.get_all_characters(g.chapter, is_global=True)
+    all_characters = characters.get_book_catalog(g.chapter)
 
     # update with all chapter-specific characters
-    all_characters.update(characters.get_all_characters(g.chapter, is_global=False))
+
 
     images.build_replacement_prompt(all_characters, image_xml, all_props=get_all_props(g.chapter))
 
@@ -827,10 +827,10 @@ def _apply_zmi(chapter, image_xml: Tag) -> None:
     )
 
     # start with all global characters
-    all_characters = characters.get_all_characters(chapter, is_global=True)
+    all_characters = characters.get_book_catalog(chapter)
 
     # update with all chapter-specific characters
-    all_characters.update(characters.get_all_characters(chapter, is_global=False))
+
 
     images.build_replacement_prompt(all_characters, image_xml, all_props=get_all_props(chapter))
 
@@ -1224,14 +1224,14 @@ def htmx_rightsize_t5_prompt(image_index):
 
     prompt = f"""
         We need to rewrite this:
-                                    
+
         ```
         {t5_prompt}
         ```
         {adjust_hint}
-        This needs to be rewritten as a description of an image that we want to draw.  Our description 
+        This needs to be rewritten as a description of an image that we want to draw.  Our description
         needs to be shorter than {MAX_TOKENS} tokens and include as much of the provided description as possible.
-        
+
         Return only the rewritten description, with no additional commentary.
     """
 
@@ -1519,7 +1519,7 @@ def surrounding_text(image_index: int):
     post_highlight.append("</paragraph>")
 
     lexer = HtmlLexer()
-    
+
     muted_formatter = HtmlFormatter(
         full=False, style="material", cssclass="muted", classprefix="m"
     )
@@ -2287,7 +2287,7 @@ def draw_all_missing_images():
                     os.path.basename(image_xml.attrs["src"]),
                 )
             )
-        ):    
+        ):
             log.info(f"Drawing missing image {image_index}")
 
             workflow_template = image_xml.attrs.get("workflow_image_template", "")
@@ -2311,14 +2311,14 @@ def draw_all_missing_images():
             log.info('Workflow file for image %s: %s', image_index, workflow_fn)
 
             comfy.run_workflow_fn(workflow_fn)
-        
+
             candidates = selector_htmx.gather_candidate_images(image_xml, g.chapter)
             image_xml['src'] = candidates[0] if candidates else ""
             log.info('Assigned image_xml["src"] to %s', image_xml['src'])
             g.chapter.save_image(image_xml)
         else:
             log.info(f"Image {image_index} already has a source file, skipping.")
-    
+
     return htmx.draw_all_missing_images_button(g.chapter), 200
 
 
@@ -2640,10 +2640,10 @@ def apply_prompt_template(image_index: int):
     image_xml = g.chapter.get_image(image_index)
 
     # start with all global characters
-    all_characters = characters.get_all_characters(g.chapter, is_global=True)
+    all_characters = characters.get_book_catalog(g.chapter)
 
     # update with all chapter-specific characters
-    all_characters.update(characters.get_all_characters(g.chapter, is_global=False))
+
 
     try:
         paragraph_text = get_text_to_next(image_xml, image_xml.find_next("image"))
@@ -2742,7 +2742,7 @@ def image_tab_selector(image_index: int):
         )
         chapter.save_image(image_xml)
 
-        wrap = f"""<div id="selector" 
+        wrap = f"""<div id="selector"
             hx-swap-oob="true"
             hx-on::htmx:afterSwap="addCarouselListeners()"
         >
@@ -2993,10 +2993,10 @@ def get_last_good_frame_widget(image_index: int):
                 frame_index=index,
             )
             value += f"""
-                <div 
+                <div
                     class="basic-bar"
                     style="width: {width}px;"
-                    hx-post="{last_good_frame_url}" 
+                    hx-post="{last_good_frame_url}"
                     hx-target="#lgf"
                     hx-vals='{{"chosen":{index}}}'
                 >
@@ -3005,8 +3005,8 @@ def get_last_good_frame_widget(image_index: int):
                 """
         else:
             value += f"""
-                <div 
-                    hx-post="{last_good_frame_url}" 
+                <div
+                    hx-post="{last_good_frame_url}"
                     hx-vals='{{"chosen":{index}}}'
                     hx-target="#lgf"
                     class="basic-bar"

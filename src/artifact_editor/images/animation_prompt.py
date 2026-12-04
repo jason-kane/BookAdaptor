@@ -9,12 +9,7 @@ def expand_character_references(chapter, image, prompt):
 
     from artifact_editor.characters import characters
 
-    catalog = characters.get_all_characters(chapter, is_global=True)
-    for tag, local in characters.get_all_characters(chapter).items():
-        if tag in catalog:
-            catalog[tag] = {**catalog[tag], 'alias': local.get('alias', catalog[tag].get('alias', []))}
-        else:
-            catalog[tag] = local
+    catalog = characters.get_book_catalog(chapter)
 
     phrase = image.find_next('phrase')
     if phrase is None:

@@ -114,7 +114,7 @@ class Textoviva:
 
         # chapter() gives us a parsed xml <paragraph><phrase></paragraph> sort of presentation of the material.
         # Its really not a good way to represent objects like these.  I've grown to dislike it rather severely.
-        
+
         # So what; database?  I've been avoiding it because I raced down that track
         # about a million iterations ago and it was a slow time sink of shit.
         r = redis.Redis(host="redis")
@@ -136,14 +136,14 @@ class Textoviva:
         if not all_phrases:
             # you've got nothing.  Sad.  Build everything.
             # log.error('No phrases found in chapter %s.  This is broken.', self.chapter)
-        
+
             # title_by_author = Phrase(
             #     chapter=self.chapter,
             #     phrase_id=0,
             #     speaker="narrator",
             # )
             # title_by_author.generate_image(
-            #     "Elegant book cover for " 
+            #     "Elegant book cover for "
             #     + self.chapter.title
             #     + " by "
             #     + self.chapter.author.pretty_name
@@ -153,14 +153,14 @@ class Textoviva:
             # title_by_author.save()
             # all_phrases.append(title_by_author)
 
-            # The new Phrase algorithm. 
-            # 
+            # The new Phrase algorithm.
+            #
             # try and divide the chapter by quotation
             # mark style dialog. if that works, ie: multiple speeches detected,
             # we're good. we will break the phrase up into the largest pieces by
             # a single speaker that will complete a phrase and still fit into
             # our TTS engine.
-            
+
             # we're going to use spacy
             nlp = sentence_pipeline
 
@@ -182,7 +182,7 @@ class Textoviva:
                     paragraph_xml.attrs["index"] = paragraph_index
                     self.chapter.soup.append(paragraph_xml)
                     log.info("Paragraph: %s", paragraph_xml)
-                
+
                     phrase_index = 0
                     for sentence_obj in nlp(paragraph).sents:
                         # process each sentence object here
@@ -202,7 +202,7 @@ class Textoviva:
             # but.. won't that break all the highlighting stuff?
             # yup.  but we will fix it, and it will be better.
 
-            # 
+            #
             # Images will _no longer be directly tied to phrases.
             # For the sanity of the world, images are simply tied to frames.
             # they will not be stored in the chapter xml.
@@ -213,7 +213,7 @@ class Textoviva:
 
             # we're in the maybe hundreds of images, so using json for these
             # is an acceptable solution with good readability benefits.
-            
+
             # the frame index:
             # [ image_unique, ... ]
 
@@ -222,13 +222,13 @@ class Textoviva:
             #    image_unique: {all image metadata},
             # }
             #
-            
+
             # they will be stored to the image API.  It's a black box with a file
             # in the chapter directory.
 
             # The API is _very_ easy.
-            # 
-            # GET /<frame_index>.png  Returns the PNG for a specific frame. 
+            #
+            # GET /<frame_index>.png  Returns the PNG for a specific frame.
             # POST /<frame_index>.png  Sets the PNG for a specific frame.
             # (the chapter identifier is already handled)
 
@@ -288,7 +288,7 @@ class Textoviva:
             phrase_xml = phrase.phrase_xml
 
             # smear some AI shit right here to choose the correct character.
-            
+
             if not phrase_xml.attrs.get("speaker"):
                 if base_mode in ["narrated_poem"]:
                     phrase_xml.attrs["speaker"] = "Narrator"
@@ -526,10 +526,7 @@ class Textoviva:
                 from artifact_editor.characters import characters
                 from artifact_editor.props.props import get_all_props
 
-                all_characters = characters.get_all_characters(
-                    self.chapter, is_global=True
-                )
-                all_characters.update(characters.get_all_characters(self.chapter))
+                all_characters = characters.get_book_catalog(self.chapter)
                 images.build_replacement_prompt(
                     all_characters,
                     image_xml,
@@ -1577,7 +1574,7 @@ def check_upgrade(category_name: str | None=None):
             #         bulk_data[key] = style
 
             #         # style.setdefault("tags", [])
-            #         # for tag in style["name"].split("_") + [ group ]:    
+            #         # for tag in style["name"].split("_") + [ group ]:
             #         #     if tag not in style["tags"]:
             #         #         style["tags"].append(tag)
 
@@ -1635,7 +1632,7 @@ class Style:
             "cosmetic": style_tag,
         }
         self.tag_count = 0
-        self.load_from_redis()        
+        self.load_from_redis()
         self.load_tags()
 
     def load_from_redis(self):
@@ -1680,7 +1677,7 @@ class Style:
         #r.delete(self.key + "/tags")
         #r.sadd(self.key + "/tags", *self.tags)
         #r.sadd("tags", *self.tags)
-        
+
         r.hset(self.key, mapping=self.style)
 
     def load_tags(self) -> list[str]:
@@ -1692,7 +1689,7 @@ class Style:
 
         self._tags = r.smembers(self.key + "/tags")
         return self._tags
-    
+
     @property
     def tier(self):
         return int(self.style.get("tier", "2"))
@@ -1726,9 +1723,9 @@ class Style:
 
         # and remove the style from the tag
         r.srem(tag + "/tags", self.key)
-        
+
         self.load_tags()
-    
+
     @classmethod
     def from_image(cls, chapter, image_xml):
         """
@@ -1748,8 +1745,8 @@ class Style:
         # and save the change to the file system.
         if "filename" in self.style and self.style["filename"]:
             fn = os.path.join(
-                const.STYLES_DIR, 
-                self.category_name, 
+                const.STYLES_DIR,
+                self.category_name,
                 self.style["filename"],
             )
             lock = FileLock(fn + ".lock")
@@ -1799,7 +1796,7 @@ class Style:
             filename=f"{self.style_tag}_flux_sampler.png",
         )
         return f"""
-        <div 
+        <div
             id="card_{self.style_tag}"
             {"hx-swap-oob='true'" if oob else ""}
             class="wa-stack card-overview history-item-{self.style_tag}"
@@ -1821,7 +1818,7 @@ class Style:
                         class="image_sample"
                         src="{krea_image_url}"
                         alt="Sample Image"
-                    >                
+                    >
                         {badge}
                     </img>
                 </div>
@@ -1831,7 +1828,7 @@ class Style:
                         class="image_sample"
                         src="{flux_image_url}"
                         alt="Sample Image"
-                    >                
+                    >
                         {badge}
                     </img>
                 </div>
@@ -1846,7 +1843,7 @@ class Style:
                 <span slot="summary">
                     {style_info}
                 </span>
-                
+
                 <div id="style_details_{self.style_tag}"></div>
             </wa-details>
         </div>
@@ -1863,9 +1860,9 @@ class Style:
 
         sample_pfn = os.path.join(
             os.path.join(
-                const.LIBRARY_DIR, 
+                const.LIBRARY_DIR,
                 "style_exploration"
-            ), 
+            ),
             filename
         )
 
@@ -1916,7 +1913,7 @@ class StyleLibrary:
                         all_tags.add(e)
                         r.sadd("tags", e)
                         r.sadd(e + "/tags", tag)
-                    
+
                 for tag_bytename in r.smembers("tags"):
                     tag = tag_bytename.decode("utf-8")
                     ranking.append((r.scard(tag + "/tags"), tag))
@@ -1936,7 +1933,7 @@ class StyleLibrary:
 
             for tag in sorted_ranking:
                 yield tag
-            
+
     def get_style(self, style_tag):
         key = as_id(style_tag)
         if key in self.styles:
@@ -2005,11 +2002,11 @@ class StyleLibrary:
 #         log.warning("Style %s not found in redis, checking for upgrade", key)
 #         check_upgrade()
 #         redis_data = r.hgetall(key)
-        
+
 #         if not redis_data:
 #             log.error("Style %s still not found in redis after upgrade", key)
 #             raise ValueError(f"Style {style_tag} not found in category {category_name}")
-    
+
 #     for k in list(redis_data.keys()):
 #         v = redis_data.pop(k)
 #         if isinstance(k, bytes):
@@ -2173,7 +2170,7 @@ def styles_in_group(category_key: str, group: str, **filters):
 
     all_styles = []
     category_dir = None
-    
+
     for dir in os.listdir(const.STYLES_DIR):
         dir_id = as_id(dir)
         if dir_id == category_key or dir == category_key:

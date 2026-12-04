@@ -19,7 +19,7 @@ def generate_character_pose(image_xml: Tag, character):
 
     # the specific text we want to focus on for this character pose determination
     text = get_text_to_next(
-        image_xml=image_xml, 
+        image_xml=image_xml,
         next_image_xml=image_xml.find_next("image")
     )
 
@@ -34,7 +34,7 @@ def generate_character_pose(image_xml: Tag, character):
         f"[UNKNOWN, {', '.join(pose_choices)}]\n\n"
         "Single response only.  Do not explain."
     )
-    
+
     pose = llm.str_prompt(prompt)
     if pose in pose_choices:
         for c in scene_const.POSE_CHOICES:
@@ -55,7 +55,7 @@ def generate_tod(image_xml: Tag):
 
     # the specific text we want to focus on for this TOD determination
     text = get_text_to_next(
-        image_xml=image_xml, 
+        image_xml=image_xml,
         next_image_xml=image_xml.find_next("image")
     )
 
@@ -69,9 +69,9 @@ def generate_tod(image_xml: Tag):
         f"[{', '.join(tod_choices)}]"
         "Single word response only."
     )
-    
+
     tod = llm.str_prompt(prompt).lower().strip()
-    
+
     if tod not in tod_choices:
         log.warning(
             f"Time of day '{tod}' is not in {scene_const.TIME_OF_DAY_CHOICES} for image {image_xml}"
@@ -88,7 +88,7 @@ def generate_camera(image_xml: Tag):
 
     # the specific text we want to focus on for this camera angle determination
     text = get_text_to_next(
-        image_xml=image_xml, 
+        image_xml=image_xml,
         next_image_xml=image_xml.find_next("image")
     )
 
@@ -102,7 +102,7 @@ def generate_camera(image_xml: Tag):
         f"[UNKNOWN, {', '.join(camera_choices)}]\n\n"
         "Single response only.  Do not explain."
     )
-    
+
     camera = llm.str_prompt(prompt)
     if camera in camera_choices:
         for c in scene_const.CAMERA_CHOICES:
@@ -128,11 +128,11 @@ def generate_scene_characters(chapter, image_xml: Tag):
 
     # the specific text we want to focus on for this character determination
     text = get_text_to_next(
-        image_xml=image_xml, 
+        image_xml=image_xml,
         next_image_xml=image_xml.find_next("image")
     )
-    
-    all_characters = characters.get_all_characters(chapter)
+
+    all_characters = characters.get_book_catalog(chapter)
     from artifact_editor.characters.narrator import narrator_is_character
     narrator_character = narrator_is_character(chapter)
     if not narrator_character:
@@ -146,7 +146,7 @@ def generate_scene_characters(chapter, image_xml: Tag):
         f"Only characters from this list are valid: [{', '.join(all_characters)}].  "
         "Single JSON format list of characters only.  Do not explain."
     )
-    
+
     if narrator_character:
         prompt += (' The Narrator is a story character and may be physically present. '
                    'Include that character only when the excerpt establishes physical presence; '
@@ -178,8 +178,8 @@ def generate_scene_characters(chapter, image_xml: Tag):
         if canonical_name not in scene_characters:
             scene_characters.append(canonical_name)
 
-     # TODO: validate scene_characters response 
-     
+     # TODO: validate scene_characters response
+
      # Every character should be a valid character in the story.  If not, log a
      # warning and remove them from the list.
 
@@ -236,7 +236,7 @@ def generate_focus_character(chapter, image_xml: Tag):
         )
         # if "focus_character" in image_xml.attrs:
         #     del image_xml.attrs["focus_character"]
-    
+
     return image_xml.attrs.get("focus_character", "")
 
 
@@ -251,23 +251,23 @@ def generate_lighting(chapter, image_xml: Tag):
 
     # the specific text we want to focus on for this character determination
     text = get_text_to_next(
-        image_xml=image_xml, 
+        image_xml=image_xml,
         next_image_xml=image_xml.find_next("image")
     )
-    
+
     prompt = (
         f"I want to determine the lighting for a portion of a story.  "
         f"The text is: {text}.  "
         f"The surrounding text is: {context}.  "
         "What is the most appropriate lighting in this scene?  "
-        "We are breaking lighting down into 3 categories, with multiple options in each category.  " 
+        "We are breaking lighting down into 3 categories, with multiple options in each category.  "
         "\nChoose one from each category.  Respond with a JSON dictionary of your choices."
         "\nThe categories and options are:\n"
         f"DIRECTION: {scene_const.LIGHTING_DIRECTION_CHOICES}\n"
         f"SOURCE: {scene_const.LIGHTING_SOURCE_CHOICES}\n"
         f"QUALITY: {scene_const.LIGHTING_QUALITY_CHOICES}\n"
     )
-    
+
     lighting = llm.json_prompt(prompt)
     log.info(f"Raw lighting response: {lighting}")
 

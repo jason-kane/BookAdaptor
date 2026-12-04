@@ -65,18 +65,8 @@ def begin(prompt, *, label=None, max_tokens=2048, schema=None):
     if session is None:
         return None
     chapter = session['chapter']
-    import const
-    # Read catalog keys directly: the normal character getter refreshes and
-    # saves appearance counts, which a query sandbox must not do.
-    tags = set()
-    chapter_path = Path(const.LIBRARY_DIR) / chapter.chapterdir
-    for catalog_path in (chapter_path / 'characters.json', chapter_path.parent.parent / 'characters.json'):
-        try:
-            catalog = json.loads(catalog_path.read_text())
-        except FileNotFoundError:
-            continue
-        if isinstance(catalog, dict):
-            tags.update(catalog)
+    from artifact_editor.characters.characters import get_book_catalog
+    tags = set(get_book_catalog(chapter))
 
     record = {'id': uuid.uuid4().hex, 'job_id': session['job_id'],
               'created_at': datetime.now(timezone.utc).isoformat(),

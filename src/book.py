@@ -173,9 +173,9 @@ class Book:
         with open(
             os.path.join(
                 const.LIBRARY_DIR,
-                self.chapterdir.lstrip('/'), 
+                self.chapterdir.lstrip('/'),
                 fn
-            ), 
+            ),
             "r"
         ) as h:
             self.raw = h.read()
@@ -267,7 +267,7 @@ class Book:
         log.info("Saving book as XML (%s)", book_fn)
         with open(book_fn, "w") as h:
             h.write(self.soup.prettify())
-        
+
         log.info("Finished saving book as XML")
         with open(book_fn, "r") as h:
             log.info("book.xml contents:\n%s", h.read().splitlines()[:5])
@@ -276,13 +276,21 @@ class Book:
         """
         Return a dict of all the characters in the book
         """
-        return characters.get_all_characters(self.chapterdir)
+        from types import SimpleNamespace
+        parts = str(self.chapterdir).strip('/').split('/')
+        if len(parts) >= 2:
+            return characters.get_book_catalog(SimpleNamespace(author=SimpleNamespace(name=parts[0]), title=parts[1]))
+        return {}
 
     def get_character(self, name):
         """
         Return a dict of the character with the given name
         """
-        return characters.get_character(self.chapterdir, name)
+        from types import SimpleNamespace
+        parts = str(self.chapterdir).strip('/').split('/')
+        if len(parts) >= 2:
+            return characters.get_book_character(SimpleNamespace(author=SimpleNamespace(name=parts[0]), title=parts[1]), name)
+        return None
 
     def find_text_image(self, paragraph, frame_index):
         this_text_image = None
@@ -324,10 +332,10 @@ class Book:
 
     def load_masterplan(self):
         if self.masterplan is None:
-            
+
             masterplan_fn = os.path.join(
-                const.LIBRARY_DIR, 
-                self.chapterdir, 
+                const.LIBRARY_DIR,
+                self.chapterdir,
                 "masterplan.json",
             )
             log.info("Loading master plan %s", masterplan_fn)
@@ -342,7 +350,7 @@ class Book:
     def save_masterplan(self):
         log.info("Saving master plan...")
         masterplan_fn = os.path.join(
-            const.LIBRARY_DIR, 
+            const.LIBRARY_DIR,
             self.chapterdir,
             "masterplan.json",
         )
@@ -355,8 +363,8 @@ class Book:
         for word in self.masterplan["words"]:
             audio_tracks.append(
                 os.path.join(
-                    const.LIBRARY_DIR, 
-                    word["paragraph_dir"], 
+                    const.LIBRARY_DIR,
+                    word["paragraph_dir"],
                     word["src"].lstrip("/")
                 )
             )
@@ -379,7 +387,7 @@ class Book:
                 word["end_frame"] >= frame_index
             ):
                 return word
-        
+
         log.error('No word found for frame index %s', frame_index)
         return None
 
@@ -478,7 +486,7 @@ class Book:
             chapterdir=self.chapterdir,
             aspect=aspect
         )
-        
+
         # adjusted because we start half way down the screen
         # ^ ballpark, we hate ballpark.
         #height = chapter.get_text_height(force=force)
@@ -514,7 +522,7 @@ class Book:
 
             _frame_to_camera[current_frame] = scroll_lock
             scroll_lock += self.scrolling_rate
-        
+
         log.info("Frame to camera built with %s frames", len(_frame_to_camera))
         camera.set_frame_to_camera(_frame_to_camera)
         camera.save_camera(chapterdir=self.chapterdir, aspect=aspect)
@@ -734,7 +742,7 @@ class Book:
         with mp.Pool(processes=const.PROCESSES) as pool:
             current_frame = 0
             jobs = []
-            
+
             # throw a redraw task for every frame at the multiprocessing pool.
             while current_frame <= max_frame_index:
                 log.info("drawing frame: [%s/%s] (%s)", current_frame, max_frame_index, aspect)
@@ -987,7 +995,7 @@ class Book:
             log.info("Evaluating frame: [%s/%s]", current_frame, max_frame_index)
 
             image_dict = self.frame_to_image(current_frame)
-            
+
             if current_frame > frame_index:
                 # we're done
                 break
@@ -1006,7 +1014,7 @@ class Book:
             if image_dict != previous_image:
                 log.info(f'Iterating frames {image_dict["start_frame"]} through {image_dict["end_frame"]}')
                 for current_frame in range(
-                    image_dict["start_frame"], 
+                    image_dict["start_frame"],
                     image_dict["end_frame"] + 1
                 ):
                     # by way of masterplan
@@ -1162,7 +1170,7 @@ class Book:
         as_list = clean_line.split()
         if not clean_line:
             return False
-        
+
         if self.config.get("BIBLE_BREAKDOWN", False):
             if self.FIRST:
                 log.info("Using BIBLE_BREAKDOWN chapter break method")
@@ -1171,7 +1179,7 @@ class Book:
             # Each "book" of the bible is a chapter within
             # the system.  In our text file there are multiple
             # ways to differentiate them, I'm going simple.
-            
+
             # two or more blank lines before
             # chapter title
             # two or more blank lines after
@@ -1185,7 +1193,7 @@ class Book:
             # the two previous lines are not blank
             if [l.strip() for l in book_lines[index - 2:index]] != ["", ""]:
                 return False
-            
+
             # the two next lines are not blank
             if [l.strip() for l in book_lines[index + 1:index + 3]] != ["", ""]:
                 return False
@@ -1213,7 +1221,7 @@ class Book:
 
             # the whole line is a valid roman numeral
             if self.config.get("CALL_THEM_CHAPTERS", False):
-                if "CHAPTER" in clean_line.upper():                    
+                if "CHAPTER" in clean_line.upper():
                     clean_line = ireplace("CHAPTER", "", clean_line)
                     if "." in clean_line and self.config.get("CHAPTER_TITLE_ON_SAME_LINE", False):
                         # strip everything after the period
@@ -1243,7 +1251,7 @@ class Book:
             if self.FIRST:
                 log.info("Using HAS_UNPUNCTUATED_SINGLE_LINE chapter break method")
                 self.FIRST = False
-            
+
             if (
                 previous_line.strip() == ""  # preceded by a blank line
             ) and (
@@ -1256,9 +1264,9 @@ class Book:
                 line[-1] not in ["]", ".", "!", "?", ";", ":"]  # does not end with punctuation
             ):
                 return True
-            
+
             return False
-        
+
         log.error('Unknown chapter break method in config: "%s"', self.config)
         return False
 

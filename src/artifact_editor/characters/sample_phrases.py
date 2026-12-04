@@ -5,7 +5,7 @@ import random
 
 def random_character_phrase(chapter, character_tag, current=''):
     import const
-    from .characters import get_all_characters, get_character, resolve_character_tag
+    from .characters import get_book_catalog, get_character, resolve_character_tag
     from artifact_editor.chapter.chapter import Chapter
     from artifact_editor.tts.source_audio import tokens
 
@@ -13,7 +13,7 @@ def random_character_phrase(chapter, character_tag, current=''):
     if not record:
         return None
     tag = record.get('tag') or character_tag
-    records = get_all_characters(chapter, is_global=True)
+    records = get_book_catalog(chapter)
     records.setdefault(tag, record)
     root = Path(const.LIBRARY_DIR) / chapter.bookdir / 'chapter'
     numbers = sorted(int(path.name) for path in root.iterdir()

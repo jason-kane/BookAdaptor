@@ -109,20 +109,21 @@ def test_missing_book_is_404(book_ui):
     book_ui.book.save_config.assert_not_called()
 
 
-def test_book_character_create_persists_global_catalog(book_ui):
+def test_book_character_create_uses_explicit_book_creation(book_ui):
     ui = book_ui
     response = ui.client.post(ui.url + '/characters', data={'name': ' Door Keeper ', 'description': ' Watches the sea. '})
     assert response.status_code == 200
-    args, kw = ui.store.save_characters.call_args
-    assert args[1]['door_keeper']['name'] == 'Door Keeper'
-    assert args[1]['door_keeper']['description'] == 'Watches the sea.'
-    assert args[1]['door_keeper']['is_global'] is True
-    assert kw == {'is_global': True}
+    args = ui.store.create_book_character.call_args.args
+    assert args[1:] == ('Door Keeper', {
+        'name': 'Door Keeper', 'tag': 'door_keeper',
+        'description': 'Watches the sea.', 'tts_engine': 'kokoro',
+        'voices': [], 'aliases': [],
+    })
 
 
 @pytest.mark.parametrize('name,status', [('', 400), ('Known', 409)])
 def test_book_character_rejects_empty_and_duplicate_names(book_ui, name, status):
-    book_ui.store.get_all_characters.return_value = {'known': {'name': 'Known'}}
+    book_ui.store.get_book_catalog.return_value = {'known': {'name': 'Known'}}
     assert book_ui.client.post(book_ui.url + '/characters', data={'name': name}).status_code == status
     book_ui.store.save_characters.assert_not_called()
 
@@ -264,7 +265,7 @@ def test_image_character_multiselect_produces_bracketed_caption_names(book_ui, t
     ui = book_ui
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     monkeypatch.setattr(lora_captioning, 'enqueue', lambda *args: None)
-    ui.store.get_all_characters.return_value = {'tip': {'name': 'Tip'}, 'jack': {'name': 'Jack Pumpkinhead'}}
+    ui.store.get_book_catalog.return_value = {'tip': {'name': 'Tip'}, 'jack': {'name': 'Jack Pumpkinhead'}}
     source = tmp_path / 'source'
     source.mkdir()
     Image.new('RGB', (24, 24), 'red').save(source / 'scene.png')
@@ -335,22 +336,21 @@ def test_wizard_adds_book_character_using_name_only(book_ui):
     response = ui.client.post(ui.url + '/loras/characters', data={'name': '  Jack Pumpkinhead  '})
     assert response.status_code == 201
     assert response.json == {'tag': 'jack_pumpkinhead', 'name': 'Jack Pumpkinhead'}
-    args, kwargs = ui.store.save_characters.call_args
+    args = ui.store.create_book_character.call_args.args
     assert args[0] is ui.book
-    character = args[1]['jack_pumpkinhead']
-    assert character['name'] == 'Jack Pumpkinhead'
-    assert character['description'] == ''
-    assert character['is_global'] is True
-    assert kwargs == {'is_global': True}
+    assert args[1] == 'Jack Pumpkinhead'
+    assert args[2]['name'] == 'Jack Pumpkinhead'
+    assert args[2]['description'] == ''
+    ui.store.save_characters.assert_not_called()
 
 
 def test_wizard_add_character_reuses_existing_and_validates_name(book_ui):
     ui = book_ui
-    ui.store.get_all_characters.return_value = {'tip': {'name': 'Tip'}}
+    ui.store.get_book_catalog.return_value = {'tip': {'name': 'Tip'}}
     response = ui.client.post(ui.url + '/loras/characters', data={'name': 'TIP'})
     assert response.status_code == 200
     assert response.json == {'tag': 'tip', 'name': 'Tip'}
-    ui.store.save_characters.assert_not_called()
+    ui.store.create_book_character.assert_not_called()
     assert ui.client.post(ui.url + '/loras/characters', data={'name': '  '}).status_code == 400
     assert ui.client.post(ui.url + '/loras/characters', data={'name': 'x' * 161}).status_code == 400
 
@@ -361,7 +361,7 @@ def test_caption_autosave_persists_each_entry_and_last_modified_target(book_ui, 
     from artifact_editor.book import lora_wizard
     ui = book_ui
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
-    ui.store.get_all_characters.return_value = {'tip': {'name': 'Tip'}}
+    ui.store.get_book_catalog.return_value = {'tip': {'name': 'Tip'}}
     draft = lora_wizard.create(ui.book, {'name': 'Ink', 'concept': 'Ink', 'trigger': 'ink'})
     draft.update(step=3, caption_state='complete', images=[
         {'id': name, 'filename': name + '.png', 'original_name': name + '.png', 'caption': 'ink, original'}
@@ -402,7 +402,7 @@ def test_book_merge_uses_book_scope_and_refreshes_panel(book_ui):
     response = ui.client.post(ui.url + '/characters/Jack/merge', data={'target_tag': 'Jack_Pumpkinhead'})
     assert response.status_code == 200
     ui.store.merge_characters.assert_called_once_with(
-        ui.scope['Chapter'].return_value, 'Jack', 'Jack_Pumpkinhead', book_scope=True)
+        ui.scope['Chapter'].return_value, 'Jack', 'Jack_Pumpkinhead')
     assert 'Characters merged.' in response.text
     assert 'id="book-characters-panel"' in response.text
     ui.store.merge_characters.side_effect = ValueError('Choose two different existing characters.')
@@ -419,7 +419,7 @@ def test_book_merge_form_targets_book_panel(book_ui):
     app.jinja_env.loader = ChoiceLoader([app.jinja_env.loader, FileSystemLoader(
         str(Path(__file__).resolve().parents[2] / 'src/artifact_editor/characters/templates'))])
     with app.test_request_context('/'):
-        html = render_template('character_aliases.html', book_scope=True, tag='Jack',
+        html = render_template('character_aliases.html', whole_book=True, tag='Jack',
             character={'alias': []}, chapter=SimpleNamespace(
                 author=SimpleNamespace(name='Writer'), title='Book', kwargs={}),
             catalog={'Jack': {'name': 'Jack'}, 'Jack_Pumpkinhead': {'name': 'Jack Pumpkinhead'}})
@@ -454,7 +454,7 @@ def test_book_character_delete_uses_book_scope_and_refreshes_tabs(book_ui, monke
 def test_book_character_tabs_sort_by_weighted_appearances(book_ui, monkeypatch):
     from unittest.mock import Mock
     ui = book_ui
-    ui.store.get_all_characters.return_value = {
+    ui.store.get_book_catalog.return_value = {
         'many_short': {'name': 'Many short lines', 'audio_appearances': 100},
         'long': {'name': 'Long speech', 'audio_appearances': 1},
         'zero_z': {'name': 'Zed'}, 'zero_a': {'name': 'Alice'},

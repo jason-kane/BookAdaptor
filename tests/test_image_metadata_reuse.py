@@ -51,7 +51,7 @@ class MetadataReuseTests(unittest.TestCase):
                 namespace = dict(
                     Tag=object, log=Mock(), scene=scene,
                     characters=SimpleNamespace(
-                        get_all_characters=lambda _: {'jack': character},
+                        get_book_catalog=lambda _: {'jack': character},
                         get_character=lambda *_: character),
                     generate_metadata_style=Mock(), generate_metadata_setting=Mock())
                 generators = {}

@@ -30,14 +30,17 @@ def enqueue_audio_regeneration(client, chapter, record, request_id):
 
 
 def set_voice(chapter, tag, engine):
-    from .characters import get_character, save_character
+    from .characters import get_book_character, update_book_character
     from artifact_editor.tts.source_audio import sources
 
-    record = get_character(chapter, tag)
+    record = get_book_character(chapter, tag)
     if not record:
         raise ValueError('Character not found.')
     if engine not in {'kokoro', 'elevenlabs'} | {f'source:{name}' for name in sources(chapter, record['tag'])}:
         raise ValueError('Speech provider is unavailable or excluded for this character.')
-    record['tts_engine'] = engine
-    save_character(chapter, record['tag'], record)
-    return record
+    previous = record.as_dict() if hasattr(record, 'as_dict') else dict(record)
+    proposed = {**previous, 'tts_engine': engine}
+    from .audio import invalidate_changed_voice
+    character_tag = record['tag']
+    invalidate_changed_voice(chapter, character_tag, previous, proposed, book_wide=True)
+    return update_book_character(chapter, character_tag, {'tts_engine': engine})

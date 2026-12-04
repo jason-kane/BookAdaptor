@@ -15,7 +15,6 @@ def _chapter_numbers(chapter):
 
 
 def _analysis_records(chapter, current_analysis):
-    import const
     from artifact_editor.chapter.chapter import Chapter
     from .plot_outline import load_plot_analysis, narration
 
@@ -27,13 +26,7 @@ def _analysis_records(chapter, current_analysis):
         analysis = current_analysis if number == chapter.number else load_plot_analysis(source_chapter)
         phrase_text = ({row['phrase']: row['text'] for row in narration(source_chapter)}
                        if analysis else {})
-        character_path = os.path.join(const.LIBRARY_DIR, source_chapter.chapterdir, 'characters.json')
-        try:
-            with open(character_path, encoding='utf-8') as source:
-                local_characters = json.load(source)
-        except (OSError, ValueError):
-            local_characters = {}
-        records.append((number, analysis, phrase_text, local_characters))
+        records.append((number, analysis, phrase_text))
     return records
 
 
@@ -51,7 +44,7 @@ def _director_data_for_tag(tag, character, analysis_records, catalog):
         except ValueError:
             return False
 
-    for chapter_number, analysis, phrase_text, _local_characters in analysis_records:
+    for chapter_number, analysis, phrase_text in analysis_records:
         if not analysis:
             continue
         for profile in analysis.get('characters', []):
@@ -92,7 +85,7 @@ def _director_data_for_tag(tag, character, analysis_records, catalog):
 
 def character_inputs(chapter, analysis=None):
     """Return existing characters with matching Director knowledge across the book."""
-    from artifact_editor.characters.characters import get_all_characters
+    from artifact_editor.characters.characters import get_book_catalog
     from .plot_outline import load_plot_analysis
     from artifact_editor.characters.narrator import narrator_is_character
 
@@ -100,16 +93,8 @@ def character_inputs(chapter, analysis=None):
     if not analysis:
         return []
 
-    catalog = get_all_characters(chapter)
+    catalog = get_book_catalog(chapter)
     analysis_records = _analysis_records(chapter, analysis)
-    for _number, _analysis, _phrase_text, local_characters in analysis_records:
-        for tag, local in local_characters.items():
-            if tag not in catalog:
-                continue
-            aliases = catalog[tag].aliases or []
-            local_aliases = local.get('alias', [])
-            local_aliases = [local_aliases] if isinstance(local_aliases, str) else list(local_aliases or [])
-            catalog[tag].aliases = list(dict.fromkeys([*aliases, *local_aliases]))
     output = []
     for tag, character in catalog.items():
         if tag == 'Narrator' and not narrator_is_character(chapter):

@@ -105,20 +105,22 @@ def test_unknown_character_has_readable_fallback_without_borrowing_previous_desc
     assert image['prompt'].count('A witch with a black cloak.') == 1
 
 
-def test_book_name_and_appearance_history_survive_chapter_reference_merge(prompt_builder):
+def test_book_name_and_appearance_history_work_without_character_file(prompt_builder):
     book = prompt_builder.library / 'Book'
     book.mkdir()
     (book / 'characters.json').write_text(json.dumps({'Jack_Pumpkinhead': {
         'name': 'Jack Pumpkinhead', 'description': 'Old default.', 'is_global': True}}))
-    catalog = {'Jack_Pumpkinhead': {'name': 'Outdated label', 'is_global': True, 'alias': ['Jack']}}
+    catalog = {'Jack_Pumpkinhead': {'name': 'Jack Pumpkinhead', 'description': 'Old default.',
+                                     'aliases': ['Jack']}}
     image = BeautifulSoup('''<paragraph dir="Book/chapter/0002/paragraphs/000003">
         <image index="7" meta_prompt="[FOCUS_CHARACTER] [CHARACTERS]" scene_characters="Jack"
             focus_character="Jack" Jack_Pumpkinhead_description="Jack is Old default."/>
         <phrase index="19">He waves.</phrase></paragraph>''', 'xml').image
+    (book / 'characters.json').unlink()
     prompt_builder.build(catalog, 'Book', image)
     assert 'The focus is Jack Pumpkinhead.' in image['prompt']
     assert 'A wooden body wearing a fresh green coat.' in image['prompt']
-    assert 'Outdated label' not in image['prompt'] and 'Old default.' not in image['prompt']
+    assert 'Jack Pumpkinhead' in image['prompt'] and 'Old default.' not in image['prompt']
     prompt_builder.timeline.assert_called_once_with(catalog['Jack_Pumpkinhead'], 2, 19)
 
 

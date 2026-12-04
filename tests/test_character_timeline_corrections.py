@@ -32,8 +32,11 @@ def editor():
     model = functions(ROOT / 'characters.py', {
         'save_description_timeline_event', 'delete_description_timeline_event',
         '_appearance_description', 'character_description_at',
-    }, {'get_all_characters': lambda *_args, **_kwargs: deepcopy(catalog),
-        'save_characters': lambda _chapter, records, **_kwargs: (catalog.update(records), saved.append(deepcopy(records)))})
+    }, {'get_book_catalog': lambda *_args, **_kwargs: deepcopy(catalog),
+        'get_book_character': lambda _chapter, tag: catalog.get(tag),
+        'update_book_character': lambda _chapter, tag, changes: (
+            catalog[tag].update(changes.get('attributes', {})),
+            saved.append(deepcopy(catalog)), catalog[tag])[2]})
     character_api = SimpleNamespace(**model)
     chapter = SimpleNamespace(number=3, author='Author', title='Book', language='english',
                               kwargs=dict(author='Author', title='Book', chapter_number=3, language='english'),

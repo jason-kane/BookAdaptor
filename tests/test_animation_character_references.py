@@ -30,12 +30,11 @@ def character_catalog(monkeypatch):
              if isinstance(node, ast.FunctionDef) and node.name in names]
     scope = {}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), scope)
-    catalog = {'Mombi': {'name': 'Mombi', 'description': 'An old sorceress.',
+    catalog = {'Mombi': {'name': 'Mombi', 'aliases': ['Old Mombi'], 'description': 'An old sorceress.',
                         'description_timeline': [dict(chapter=1, phrase=10, description='A black cloak.') ]},
                'Jack_Pumpkinhead': {'name': 'Jack Pumpkinhead', 'description': 'A pumpkin head.'}}
     module = SimpleNamespace(**{name: scope[name] for name in names},
-                             get_all_characters=lambda chapter, is_global=False:
-                             deepcopy(catalog) if is_global else {'Mombi': {'alias': ['Old Mombi']}})
+                             get_book_catalog=lambda chapter: deepcopy(catalog))
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters', module)
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters', SimpleNamespace(characters=module))
     return catalog

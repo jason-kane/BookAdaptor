@@ -232,7 +232,8 @@ def book_ui(tmp_path, monkeypatch):
         bookurl='/library/Writer/Book/', set_book_metadata_url='/library/Writer/Book/', save_config=Mock(),
         input_field=lambda label, name, value: f'<input name="{name}" value="{value}">',
         choice_field=lambda label, name, value, choices: f'<select name="{name}"></select>')
-    store = SimpleNamespace(get_all_characters=Mock(return_value={}), save_characters=Mock(),
+    store = SimpleNamespace(get_book_catalog=Mock(return_value={}),
+                            create_book_character=Mock(), save_characters=Mock(),
                             book_audio_durations=Mock(return_value={}),
                             name_to_tag=lambda s: s.lower().replace(' ', '_'))
     from artifact_editor.characters import appearance_counts
@@ -257,7 +258,7 @@ def book_ui(tmp_path, monkeypatch):
             chapterdir=str(tmp_path / 'chapter/0001'), config=book.config,
             get_xml=lambda: __import__('bs4').BeautifulSoup('<chapter/>', 'xml'))),
         loras=SimpleNamespace(normalize=loras.normalize, catalog=lambda: [{'filename': 'a', 'name': 'A'}, {'filename': 'b', 'name': 'B'}]), escape=escape,
-        character_store=store, character_htmx=SimpleNamespace(character_data=lambda *a: '<article>Character</article>'),
+        character_store=store, character_htmx=SimpleNamespace(character_data=lambda *a, **kw: '<article>Character</article>'),
         chapter_htmx=SimpleNamespace(chapter_list=lambda **kw: '<article>Chapter One</article>'),
         styles_htmx=SimpleNamespace(get_style_choices=lambda: []),
         htmx=SimpleNamespace(get_aspect_ratio_choices=lambda: []))

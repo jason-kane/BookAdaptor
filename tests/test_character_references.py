@@ -29,7 +29,9 @@ def assets(tmp_path, monkeypatch):
         path = directory / f'{tag}.png'
         path.write_bytes(b'new Krea reference')
         return str(path)
-    store = SimpleNamespace(get_all_characters=lambda *a, **kw: deepcopy(catalog),
+    store = SimpleNamespace(get_book_catalog=lambda *a, **kw: deepcopy(catalog),
+        get_book_character=lambda _chapter, tag: catalog.get(tag),
+        update_book_character=lambda _chapter, tag, changes: catalog[tag].update(changes.get('attributes', {})),
         _appearance_description=lambda value: '' if not value or value.startswith('No description found') else value.strip(),
         generate_description=Mock(side_effect=describe), draw_headshot=Mock(side_effect=draw),
         save_character=Mock(side_effect=lambda chapter, tag, record: catalog.__setitem__(tag, record)))
@@ -38,7 +40,7 @@ def assets(tmp_path, monkeypatch):
     monkeypatch.setattr(package, 'characters', store, raising=False)
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.appearance_counts', SimpleNamespace(
         appearance_counts=lambda *a, **kw: {},
-        character_is_visible=lambda chapter, record, book_scope=True, **kw: record['tag'] != 'Invisible'))
+        character_is_visible=lambda chapter, record, whole_book=True, **kw: record['tag'] != 'Invisible'))
     monkeypatch.setitem(sys.modules, 'cpu_queue', SimpleNamespace(TaskCancelled=type('TaskCancelled', (Exception,), {})))
     return chapter, catalog, store, directory, tmp_path
 
@@ -211,11 +213,12 @@ def test_visibility_toggle_persists_and_keeps_book_scope():
     render = Mock(return_value='updated card')
     app = Flask(__name__)
     from flask import request
-    scope = dict(characters=SimpleNamespace(get_character=lambda *a: record, save_character=save),
+    scope = dict(characters=SimpleNamespace(get_book_character=lambda *a: record),
+                 _update_book_character=lambda chapter, tag, changes: (record.update(changes['attributes']), record)[1],
                  g=SimpleNamespace(chapter='chapter'), request=request, htmx=SimpleNamespace(character_data=render))
     exec(compile(ast.Module(body=[definition], type_ignores=[]), str(path), 'exec'), scope)
     with app.test_request_context(method='POST', data={'is_visible': 'true', 'book_scope': 'true'}):
         assert scope['set_is_visible']('Tip') == 'updated card'
     assert record['is_visible'] is True
     assert record['description'] == 'Existing description.'
-    render.assert_called_once_with('chapter', record, True)
+    render.assert_called_once_with('chapter', record)

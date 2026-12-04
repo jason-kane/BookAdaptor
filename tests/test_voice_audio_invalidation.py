@@ -39,7 +39,7 @@ def setup_audio(tmp_path, monkeypatch):
         for filename in ('hero.wav', 'hero.pronunciation.txt', 'hero.wav.pronunciation', 'other.wav'):
             (folder / filename).write_bytes(b'audio')
         chapters[number] = chapter
-    chars = SimpleNamespace(get_character=lambda *a: deepcopy(record), get_all_characters=lambda *a, **k: {'Hero': deepcopy(record)},
+    chars = SimpleNamespace(get_character=lambda *a: deepcopy(record), get_book_catalog=lambda *a, **k: {'Hero': deepcopy(record)},
         resolve_character_tag=lambda records, name: 'Hero' if name in {'Hero', 'Old Name'} else name)
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters', chars)
@@ -95,24 +95,23 @@ def test_missing_audio_controls_disable_and_block_video(setup_audio, monkeypatch
     assert workflow.prerequisite_message(chapter, 'chapter_missing_audio', completed=completed) == 'No missing audio'
 
 
-@pytest.mark.parametrize('global_record', [True, False])
-def test_character_save_invalidates_before_persisting_voice(setup_audio, monkeypatch, global_record):
+def test_character_save_invalidates_before_persisting_voice(setup_audio, monkeypatch):
     import ast
     audio, record, chapters, root, _ = setup_audio
-    record['is_global'] = global_record
     stored = {'Hero': deepcopy(record)}
     saved = []
-    def save(chapter, records, is_global=False):
-        saved.append(deepcopy(records))
+    def update(chapter, tag, changes):
+        saved.append((tag, changes))
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.audio', audio)
     node = next(n for n in ast.parse((ROOT / 'src/artifact_editor/characters/characters.py').read_text()).body
                 if isinstance(n, ast.FunctionDef) and n.name == 'save_character')
     scope = {'__package__': 'artifact_editor.characters', 'log': Mock(),
-             'get_all_characters': lambda *a, **k: deepcopy(stored), 'save_characters': save}
+             'get_book_character': lambda *a, **k: deepcopy(stored['Hero']),
+             'update_book_character': update}
     exec(compile(ast.Module(body=[node], type_ignores=[]), '<save-character>', 'exec'), scope)
     updated = {**record, 'tts_engine': 'source:Recording'}
     scope['save_character'](chapters[1], 'Hero', updated)
-    assert saved[0]['Hero']['tts_engine'] == 'source:Recording'
+    assert saved[0][0] == 'Hero' and saved[0][1]['tts_engine'] == 'source:Recording'
     assert not (root / chapters[1].get_paragraph_dir(0) / 'hero.wav').exists()
 
 

@@ -297,7 +297,7 @@ def lora_creation_wizard(author, title):
     book = Book(author_obj, title)
     if not book.bookdir:
         return render_template("404.html"), 404
-    character_catalog = character_store.get_all_characters(book, is_global=True)
+    character_catalog = character_store.get_book_catalog(book)
     draft_id = request.args.get("draft", "")
     draft = None
     error = None
@@ -390,7 +390,7 @@ def autosave_lora_image(author, title, draft_id, image_id):
             if (draft['status'] in (*lora_training.ACTIVE, 'complete')
                     or draft.get('caption_state') in ('queued', 'running')):
                 return jsonify(error="Image editing is locked while captioning or training is running."), 409
-            catalog = character_store.get_all_characters(book, is_global=True)
+            catalog = character_store.get_book_catalog(book)
             item = lora_wizard.save_image_edit(book, draft, image_id, changes, catalog)
         return jsonify(saved=True, image_id=image_id, caption=lora_wizard.caption_text(item))
     except FileNotFoundError:
@@ -446,13 +446,18 @@ def add_lora_character(author, title):
     tag = character_store.name_to_tag(name)
     if not tag:
         return jsonify(error="Enter a character name containing letters or numbers."), 400
-    catalog = character_store.get_all_characters(book, is_global=True)
+    catalog = character_store.get_book_catalog(book)
     for existing_tag, character in catalog.items():
-        if existing_tag == tag or character.get('name', '').casefold() == name.casefold():
-            return jsonify(tag=existing_tag, name=character.get('name', name))
-    catalog[tag] = {'name': name, 'tag': tag, 'description': '',
-                    'tts_engine': 'kokoro', 'voices': [], 'alias': [], 'is_global': True}
-    character_store.save_characters(book, catalog, is_global=True)
+        existing_name = character.get('name', name) if hasattr(character, 'get') else character.name
+        if existing_tag == tag or existing_name.casefold() == name.casefold():
+            return jsonify(tag=existing_tag, name=existing_name)
+    try:
+        character_store.create_book_character(book, name, {
+            'name': name, 'tag': tag, 'description': '',
+            'tts_engine': 'kokoro', 'voices': [], 'aliases': [],
+        })
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     return jsonify(tag=tag, name=name), 201
 
 
@@ -684,11 +689,11 @@ def table_of_contents(author, title):
 def characters_panel(author, title, message=""):
     author_obj = Author(author)
     chapter = Chapter(author_obj, title, 1, language="english")
-    catalog = character_store.get_all_characters(chapter, is_global=True)
+    catalog = character_store.get_book_catalog(chapter)
     from artifact_editor.characters.appearance_counts import sort_character_tabs
-    catalog = sort_character_tabs(chapter, catalog, book_scope=True)
+    catalog = sort_character_tabs(chapter, catalog, whole_book=True)
     character_cards = {
-        tag: character_htmx.character_data(chapter, character, True)
+        tag: character_htmx.character_data(chapter, character, whole_book=True)
         for tag, character in catalog.items()
     }
     from cpu_queue import connection
@@ -718,6 +723,11 @@ def set_narrator_is_character(author, title):
     book = Book(Author(author), title)
     book.config['narrator_is_character'] = value == 'true'
     book.save_config()
+    if value == 'true' and character_store.get_book_character(book, 'Narrator') is None:
+        narrator = dict(const.NARRATOR)
+        narrator.update(name='Narrator', tag='Narrator')
+        narrator.setdefault('aliases', [])
+        character_store.create_book_character(book, 'Narrator', narrator)
     return characters_panel(author, title)
 
 
@@ -776,7 +786,7 @@ def set_book_character_aliases(author, title, character_tag):
     chapter = Chapter(Author(author), title, 1, language="english")
     try:
         character_store.set_aliases(
-            chapter, character_tag, request.form.get("aliases", "").splitlines(), book_scope=True
+            chapter, character_tag, request.form.get("aliases", "").splitlines()
         )
     except ValueError as error:
         return str(error), 400
@@ -791,19 +801,17 @@ def add_book_character(author, title):
     if not name:
         return "Enter a character name.", 400
     tag = character_store.name_to_tag(name)
-    catalog = character_store.get_all_characters(chapter, is_global=True)
+    catalog = character_store.get_book_catalog(chapter)
     if tag in catalog:
         return "That character already exists in this book.", 409
-    catalog[tag] = {
-        "name": name,
-        "tag": tag,
-        "description": request.form.get("description", "").strip(),
-        "tts_engine": "kokoro",
-        "voices": [],
-        "alias": [],
-        "is_global": True,
-    }
-    character_store.save_characters(chapter, catalog, is_global=True)
+    try:
+        character_store.create_book_character(chapter, name, {
+            "name": name, "tag": tag,
+            "description": request.form.get("description", "").strip(),
+            "tts_engine": "kokoro", "voices": [], "aliases": [],
+        })
+    except ValueError as error:
+        return str(error), 400
     return characters_panel(author, title)
 
 
@@ -816,7 +824,7 @@ def rename_book_character(author, title, character_tag):
         )
     except ValueError as error:
         return str(error), 400
-    return character_htmx.character_data(chapter, character, True)
+    return character_htmx.character_data(chapter, character, whole_book=True)
 
 
 def ireplace(old, new, text):
@@ -949,7 +957,7 @@ def indicates_a_new_chapter(book_config, index, book_lines):
                     return True
             except ValueError:
                 return False
-            
+
             return False
         elif "LETTER" in clean_line.upper():
             remainder = clean_line.upper().replace("LETTER", "").strip().strip(".").strip()
@@ -1279,7 +1287,7 @@ def merge_book_character(author, title, character_tag):
     chapter = Chapter(Author(author), title, 1, language="english")
     try:
         character_store.merge_characters(
-            chapter, character_tag, request.form.get("target_tag", ""), book_scope=True
+            chapter, character_tag, request.form.get("target_tag", "")
         )
         message = "Characters merged. Names retained as aliases and references updated."
     except ValueError as exc:

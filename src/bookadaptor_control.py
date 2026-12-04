@@ -68,11 +68,13 @@ def list_books():
 
 
 def list_characters(author, title):
-    path = Path(book(author, title).bookdir) / 'characters.json'
-    catalog = json.loads(path.read_text()) if path.exists() else {}
-    fields = ('name', 'tag', 'tts_engine', 'alias', 'is_global', 'audio_appearances')
-    return {'characters': [dict({'tag': tag}, **{k: record[k] for k in fields if k in record})
-                           for tag, record in sorted(catalog.items())]}
+    from artifact_editor.characters.characters import get_book_catalog
+    records = get_book_catalog(book(author, title))
+    fields = ('name', 'tts_engine', 'aliases', 'audio_appearances')
+    return {'characters': [dict({'tag': tag}, **{
+        key: record.as_dict().get(key) for key in fields
+        if key in record.as_dict()
+    }) for tag, record in sorted(records.items())]}
 
 
 def get_source_status(author, title):
@@ -174,24 +176,23 @@ def align_source_audio(author, title, voice, chapter=None, retry_only=False):
 
 
 def regenerate_character_audio(author, title, chapter, character_tag, language='english', request_id=None):
+    from artifact_editor.characters.characters import get_book_character
     from artifact_editor.characters.jobs import enqueue_audio_regeneration
+    b = book(author, title)
     ch = chapter_identity(author, title, chapter, language)
-    catalog = json.loads((Path(book(author, title).bookdir) / 'characters.json').read_text())
-    if character_tag not in catalog:
+    record = get_book_character(b, character_tag)
+    if record is None:
         raise ValueError('Unknown book character tag. Use list_characters first.')
-    record = dict(catalog[character_tag], tag=character_tag)
     with client() as redis:
-        return enqueue_audio_regeneration(redis, ch, record, request_id or uuid.uuid4().hex)
+        values = record.as_dict() if hasattr(record, 'as_dict') else dict(record)
+        return enqueue_audio_regeneration(redis, ch, values, request_id or uuid.uuid4().hex)
 
 
 def set_character_voice(author, title, chapter, character_tag, engine, language='english'):
     from artifact_editor.characters.jobs import set_voice
     ch = chapter_identity(author, title, chapter, language)
-    catalog = json.loads((Path(book(author, title).bookdir) / 'characters.json').read_text())
-    if character_tag not in catalog:
-        raise ValueError('Unknown book character tag.')
     record = set_voice(ch, character_tag, engine)
-    return {'tag': record['tag'], 'tts_engine': record['tts_engine'],
+    return {'tag': record.tag, 'tts_engine': record.tts_engine,
             'audio_regenerated': False}
 
 

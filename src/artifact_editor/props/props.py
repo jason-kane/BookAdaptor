@@ -202,9 +202,9 @@ def generate_description(chapter, tag, name=None):
 
 
 def character_exclusions(chapter):
-    from artifact_editor.characters.characters import get_all_characters, character_names
-    records = get_all_characters(chapter, is_global=True)
-    records.update(get_all_characters(chapter))
+    from artifact_editor.characters.characters import get_book_catalog, character_names
+    records = get_book_catalog(chapter)
+
     return list(dict.fromkeys(name for tag, character in records.items()
                              for name in character_names(tag, character) if name))
 

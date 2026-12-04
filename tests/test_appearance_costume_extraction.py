@@ -27,8 +27,11 @@ def extract(proposal, review, batch_size=15):
     model = Mock(side_effect=[proposal, review, [], []])
     saved = []
     namespace = dict(json=json, textwrap=textwrap,
-                     get_all_characters=lambda *a, **kw: deepcopy(catalog),
-                     save_characters=lambda _chapter, records, **kw: saved.append(deepcopy(records)),
+                     get_book_character=lambda _chapter, tag: catalog.get(tag),
+                     update_book_character=lambda _chapter, tag, changes: (
+                         catalog[tag].update(changes.get('attributes', {})),
+                         catalog[tag].update({'attributes': changes.get('attributes', {})}),
+                         saved.append(deepcopy(catalog))),
                      _appearance_json_prompt=model)
     exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), 'exec'), namespace)
     xml = '<chapter>' + ''.join(f'<phrase index="{p["phrase"]}">{escape(p["text"])}</phrase>' for p in PHRASES) + '</chapter>'

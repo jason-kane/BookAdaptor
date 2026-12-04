@@ -160,7 +160,7 @@ def image_forex(chapter, image_xml, image_index) -> str:
                             image_index=image.attrs.get("index", '0'),
                         )
 
-                        absolute[sixtyfour_c, sixtyfour_r] = f"""<a 
+                        absolute[sixtyfour_c, sixtyfour_r] = f"""<a
                             href="{url_for('library.book.chapter.images.base', author=chapter.author.name, title=chapter.title, chapter_number=chapter.number, language=chapter.language, image_index=image.attrs["index"])}">
                             <div class="imgheight img-{image_height}" style="background-color:#777">
                                 <img class="image_{image.attrs.get("index")}" src="{imageurl}"/></img>
@@ -169,7 +169,7 @@ def image_forex(chapter, image_xml, image_index) -> str:
 
                 count += 1
 
-        # height:{total_height}px; 
+        # height:{total_height}px;
         left = f'<div class="grid" style="width:{box_width}; float:left">'
         for sixtyfour_c in range(0, dim):
             left += "<div>"
@@ -184,21 +184,21 @@ def image_forex(chapter, image_xml, image_index) -> str:
     if (position > 20):
         left = gridtable(8, count)
     else:
-        # height:{total_height}px; 
+        # height:{total_height}px;
         left = f'<div class="grid" style="min-height: 1px; width:{box_width}; float:left"></div>'
-        
+
     count = position - (4 + 16)
     if (position > 4):
         left += gridtable(4, count)
     else:
-        # height:{total_height}px; 
+        # height:{total_height}px;
         left += f'<div class="grid" style="min-height: 1px; width:{box_width}; float:left"></div>'
-            
+
     count = position - 4
     if (position > 0):
         left += gridtable(2, count)
     else:
-        # height:{total_height}px; 
+        # height:{total_height}px;
         left += f'<div class="grid" style="min-height: 1px; width:{box_width}; float:left"></div>'
 
     if "src" in image_xml.attrs:
@@ -211,10 +211,10 @@ def image_forex(chapter, image_xml, image_index) -> str:
     else:
         image_src = "/static/images/x.png"
 
-    # height: 200px; 
+    # height: 200px;
     # height:200px;
     center = f"""<div class="grid" style="width:14.2%; float:left">
-        <img class="image_{image_xml.attrs.get("index")}" 
+        <img class="image_{image_xml.attrs.get("index")}"
             style="background-color:#777; width: 100%;"
             src="{image_src}"/>
         </img>
@@ -224,7 +224,7 @@ def image_forex(chapter, image_xml, image_index) -> str:
     if total_images > count:
         right = gridtable(2, count)
     else:
-        # height:{total_height}px; 
+        # height:{total_height}px;
         right = f'<div class="grid" style="width:{box_width}; float:left"></div>'
 
     log.warning('A')
@@ -233,7 +233,7 @@ def image_forex(chapter, image_xml, image_index) -> str:
     if total_images > count:
         right += gridtable(4, count)
     else:
-        # height:{total_height}px; 
+        # height:{total_height}px;
         right += f'<div class="grid" style="width:{box_width}; float:left"></div>'
 
     log.warning('B')
@@ -244,7 +244,7 @@ def image_forex(chapter, image_xml, image_index) -> str:
         if total_images > count:
             right += gridtable(8, count)
         else:
-            # height:{total_height}px; 
+            # height:{total_height}px;
             right += f'<div class="grid" style="width:{box_width}; float:left"></div>'
 
     except Exception as e:
@@ -549,18 +549,6 @@ def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, b
         image_xml = image_or_bookdir
     import re
 
-    if bookdir is not None:
-        path = os.path.join(const.LIBRARY_DIR, bookdir, 'characters.json')
-        if os.path.isfile(path):
-            try:
-                with open(path) as handle:
-                    canonical = json.load(handle)
-                for tag, record in list(all_characters.items()):
-                    if isinstance(record, dict) and record.get('is_global') and tag in canonical:
-                        all_characters[tag] = {**canonical[tag], 'alias': record.get('alias', [])}
-            except (OSError, ValueError):
-                log.exception('Could not load book character descriptions for prompt')
-
     def character_identity(reference: str) -> tuple[str, object, str]:
         """
         returns the tag, the Character record if found, and the display label for the character.
@@ -638,7 +626,7 @@ def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, b
             description = ''
             saved_description = image_xml.attrs.get(f"{character_tag}_description", "")
             description_text = (cd or {}).get('description', '')
-            if cd and cd.get('is_global') and chapter_number:
+            if cd and chapter_number:
                 description_text = characters.character_description_at(cd, chapter_number, phrase_index)
                 if saved_description == f"{character_name} is {cd.get('description', '')}":
                     saved_description = ''
@@ -966,7 +954,7 @@ def generate_metadata_character_action(character_dict, image_xml: Tag, force=Fal
     The hard part is figuring out how much of the story context we need for the
     AI to provide a sensible answer.
 
-    Ooh, the smart thing, the clever thing, is to generate a _motivation_ for 
+    Ooh, the smart thing, the clever thing, is to generate a _motivation_ for
     the character, in addition to the actual action(s)
     """
     if f"{character_dict['tag']}_action" in image_xml.attrs and not force:
@@ -978,21 +966,21 @@ def generate_metadata_character_action(character_dict, image_xml: Tag, force=Fal
         f"""
     Generate a concise description of what {character_dict['name']} is doing in
     the story at this moment.  Include any motivations if possible. Use the text
-    of the story to inform your answer, but be concise. 
-    
+    of the story to inform your answer, but be concise.
+
     The text is: {get_text_to_next(image_xml=image_xml,
-    next_image_xml=image_xml.find_next('image'))}.  
-    
+    next_image_xml=image_xml.find_next('image'))}.
+
     The surrounding context is:
-    
+
     #### START
     {get_image_narration_context(image_xml)}.
     #### END
-    
-    Respond with a JSON object with two keys: 'action' and 'motivation'.  
-    
-    The only character we are interested in is {character_dict['name']}. 
-    
+
+    Respond with a JSON object with two keys: 'action' and 'motivation'.
+
+    The only character we are interested in is {character_dict['name']}.
+
     The value for 'action' should be a short description of what the character
     is doing, and the value for 'motivation' should be a short description of
     why they are doing it, if that can be inferred from the text.
@@ -1006,7 +994,7 @@ def generate_metadata_character_action(character_dict, image_xml: Tag, force=Fal
     )
     if not isinstance(character_detail, dict):
         log.warning(
-            "Character detail is not a dict", 
+            "Character detail is not a dict",
             name=character_dict['name'],
             character_detail=character_detail,
         )
@@ -1026,7 +1014,7 @@ def generate_metadata_character_action(character_dict, image_xml: Tag, force=Fal
 
         if "motivation" in character_detail:
             motivation = character_detail["motivation"]
-        
+
     if action:
         log.info('Saving action', character_tag=character_dict['tag'], action=action)
         image_xml.attrs[f"{character_dict['tag']}_action"] = action
@@ -1071,20 +1059,20 @@ def generate_metadata_character_action_old(character_dict, image_xml, force=Fals
 
     # dedent to reduce token waste
     prompt = textwrap.dedent(f"""
-    I want to determine what "{character_dict["name"]}" is doing.  Not what they should do, 
-    what they are actually doing in this small portion of the story.  I am 
-    providing both the small piece of the story and the surrounding context 
-    to help you provide a carefully considered high quality response.  
-    Focus on this small text it is the most critically important. Only hint 
+    I want to determine what "{character_dict["name"]}" is doing.  Not what they should do,
+    what they are actually doing in this small portion of the story.  I am
+    providing both the small piece of the story and the surrounding context
+    to help you provide a carefully considered high quality response.
+    Focus on this small text it is the most critically important. Only hint
     at anything that comes after the small text.
 
     The small text is:
-    
+
     {text}
-    
-    The surrounding text is: 
-    
-    {surrounding_text}.  
+
+    The surrounding text is:
+
+    {surrounding_text}.
 
     Describe what {character_dict['name']} is doing and their emotional state.  Respond with a short sentence describing the action.
     """)
@@ -1230,7 +1218,7 @@ def generate_missing_metadata(chapter, progress=None, skip_existing_images=False
     ensure_plot_outline(chapter)
 
     # Prime/migrate the chapter catalog once before worker threads read it.
-    characters.get_all_characters(chapter)
+    characters.get_book_catalog(chapter)
     max_parallel = 3
     progress_lock = Lock()
     reported_percent = 0
@@ -1377,7 +1365,7 @@ def generate_metadata_from_text(chapter, image_xml: Tag, force_all=False, progre
             textual_analysis = True
             break
 
-    all_characters = characters.get_all_characters(chapter)
+    all_characters = characters.get_book_catalog(chapter)
 
     if textual_analysis or force_all:
         # we need to do textual analysis.
@@ -1483,7 +1471,7 @@ def generate_metadata_from_text(chapter, image_xml: Tag, force_all=False, progre
 
     # per character: # pose # location # action
 
-    # save per-image # 
+    # save per-image #
     # chapter.save_xml()
 
 
@@ -2207,10 +2195,10 @@ def zmi_regenerate_image(
     mybook.save_xml()
 
     # start with all global characters
-    all_characters = characters.get_all_characters(chapter, is_global=True)
+    all_characters = characters.get_book_catalog(chapter)
 
     # update with all chapter-specific characters
-    all_characters.update(characters.get_all_characters(chapter, is_global=False))
+
 
     build_replacement_prompt(all_characters, image_xml)
     mybook.save_xml()
@@ -2263,10 +2251,10 @@ def tmi_regenerate_image(
     mybook.save_xml()
 
     # start with all global characters
-    all_characters = characters.get_all_characters(chapter, is_global=True)
+    all_characters = characters.get_book_catalog(chapter)
 
     # update with all chapter-specific characters
-    all_characters.update(characters.get_all_characters(chapter, is_global=False))
+
 
     build_replacement_prompt(all_characters, image_xml)
     mybook.save_xml()

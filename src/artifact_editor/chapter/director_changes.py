@@ -82,8 +82,8 @@ def prepared_review(chapter):
 
 
 def _catalog(chapter):
-    from artifact_editor.characters.characters import get_all_characters
-    return {**get_all_characters(chapter, is_global=True), **get_all_characters(chapter)}
+    from artifact_editor.characters.characters import get_book_catalog
+    return get_book_catalog(chapter)
 
 
 def start(chapter, *, fresh=False):

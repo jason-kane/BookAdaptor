@@ -28,15 +28,15 @@ log = logger.log(__name__)
 
 
 def _create_audio_kokoro(
-        character_name, 
-        character, 
-        text, 
-        pronunciation_ipa, 
-        wavfile, 
+        character_name,
+        character,
+        text,
+        pronunciation_ipa,
+        wavfile,
         chapter_args,
     ):
     """
-    no cloning, but we can blend voices and adjust IPA. 
+    no cloning, but we can blend voices and adjust IPA.
     )
     [Kokoro](/kˈOkəɹO/)
     """
@@ -97,9 +97,9 @@ def _create_audio_kokoro(
         if voice_name is None:
             voice_name = random.choice(voice_names)
 
-        # [{'id': 'af_nova', 'name': 'Nova', 'strength': 50}, 
-        #  {'id': 'af_kore', 'name': 'Kore', 'strength': 50}, 
-        #  {'id': 'am_onyx', 'name': 'Onyx', 'strength': 50}] 
+        # [{'id': 'af_nova', 'name': 'Nova', 'strength': 50},
+        #  {'id': 'af_kore', 'name': 'Kore', 'strength': 50},
+        #  {'id': 'am_onyx', 'name': 'Onyx', 'strength': 50}]
 
         if voice_name not in all_voices:
             log.error(f'Voice {voice_name} not found in KOKORO_VOICES')
@@ -113,14 +113,11 @@ def _create_audio_kokoro(
             }
         ]
         character['voices'] = voice_list
-        all_characters = characters.get_all_characters(chapter)
-        all_characters[characters.name_to_tag(character_name)] = character
-        # and save it.
-        characters.save_characters(chapter, all_characters)
-    
+        characters.update_book_character(chapter, characters.name_to_tag(character_name), {'voices': voice_list})
+
     weight_list = [ v['strength'] for v in character['voices'] ]
     total = sum(weight_list)
-    
+
     if total != 100:
         log.warning('Voice weights do not sum to 100%, normalizing')
         weight_list = [w * (100 / total) for w in weight_list]
@@ -207,11 +204,11 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
         return [wavfile]
     out = []
     index = 0
-       
+
     # at this point speaker is required.
     log.info(f'phrase_xml.attrs: {phrase_xml.attrs}')
     speaker_name = phrase_xml.attrs['speaker']
-    
+
     character = characters.get_character(
         chapter,
         speaker_name
@@ -219,7 +216,7 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
     log.info(f'Character for speaker {speaker_name}: {character}')
 
     text_to_speak = phrase_xml.get_text()
-    
+
     # for text_to_speak in phrase_xml.children:
     if True:
         # clear problematic latex bits that are prone to leaking through.
@@ -233,21 +230,21 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
 
         # and the damnable []s
         text_to_speak = text_to_speak.replace("[", "").replace("]", "")
-        
+
         text_to_speak = pronunciation.apply_global_pronunciations(
             chapter,
             text_to_speak
         )
         # text_to_speak is now decorated with [word](pronunciation) strings from
         # the global pronunciations.
-        
+
         # regularize spacing.
         text_to_speak = " ".join(text_to_speak.split()).strip()
         if text_to_speak and character:
             # we're good to go.
 
             log.info(f'Speaking "{text_to_speak}" as {speaker_name}')
-                
+
             if text_to_speak == "***":
                 # dinkus, say nothing.
                 log.info('Dinkus found, generating silence')
@@ -268,8 +265,8 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
                     h.writeframes(b'\0' * nframes * 2)
 
                 pronunciation_ipa = ""
-            
-            else:                
+
+            else:
                 # string or None
                 pronunciation_ipa = phrase_xml.attrs.get('pronunciation')
 
@@ -281,7 +278,7 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
 
                 # there are some.. quirks.
                 if "[[" in text_to_speak:
-                    # we got [[soul](/soʊl/)]  
+                    # we got [[soul](/soʊl/)]
                     #
                     # the outer brackets break kokoro, they shouldn't but they do.
                     # we want to keep the inner pronunciation, though, and any text outside the inner brackets.
@@ -311,13 +308,13 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
                     log.info(f'{phrase_xml.attrs=}')
 
                 log.info("Submitting '%s' to Kokoro as %s", text_to_speak, character)
-                
+
                 wavfile, pronunciation_ipa = _create_audio_kokoro(
                     character_name=speaker_name,
                     character=character,
                     text=text_to_speak,
                     pronunciation_ipa=pronunciation_ipa,
-                    # this is an absolute path 
+                    # this is an absolute path
                     wavfile=os.path.join(audiodir, f"page_{index}.wav"),
                     chapter_args=chapter.args
                 )
@@ -338,7 +335,7 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
                             character=character,
                             text=text_to_speak,
                             pronunciation_ipa=filtered_pronunciation,
-                            # this is an absolute path 
+                            # this is an absolute path
                             wavfile=os.path.join(audiodir, f"page_{index}.wav"),
                             chapter_args=chapter.args
                         )
@@ -353,7 +350,7 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
                     for key, config_dict in character.get('effects', {}).items():
                         log.info('Applying effect %s %s', key, config_dict)
                         effect = audio_effects.registry.get_effect(key)
-                
+
                         wavpath = os.path.dirname(wavfile)
                         wavname = os.path.basename(wavfile)
                         wavbase = os.path.splitext(wavname)[0]
@@ -375,7 +372,7 @@ def xml_to_list_of_wav(chapter, workdir, xml_text):
                 index += 1
                 out.append((
                     os.path.join(
-                        bookdir, 
+                        bookdir,
                         wavfile
                     ),
                     pronunciation_ipa
@@ -396,7 +393,7 @@ def _speak(chapter_spec, xml_text, wavfile, workdir, done_flag_fn):
     We're going to make the source text carry the weight by moving from plain
     text to a very limited XML-ish format
 
-    xml_text is a stringified <PHRASE/> 
+    xml_text is a stringified <PHRASE/>
     """
     log.info('_speak(%s, %s, %s, %s, %s)', chapter_spec, xml_text, wavfile, workdir, done_flag_fn)
     gap = 0.2  # in seconds, between wavs
@@ -425,7 +422,7 @@ def _speak(chapter_spec, xml_text, wavfile, workdir, done_flag_fn):
 
             log.info("Copying wav file", src=wav, dest=wavfile)
             shutil.copyfile(
-                wav, 
+                wav,
                 wavfile
             )
             log.info("Copy Complete")

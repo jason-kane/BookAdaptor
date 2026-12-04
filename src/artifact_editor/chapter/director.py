@@ -841,10 +841,10 @@ def _select_patches(result, patches, chapter=None):
 
 def apply_report_changes(chapter, report, *, resume=False):
     """Apply qualifying findings from a saved report, in pass order, without inference."""
-    from artifact_editor.characters.characters import get_all_characters
+    from artifact_editor.characters.characters import get_book_catalog
     from artifact_editor.props.props import get_all_props
 
-    catalog = {**get_all_characters(chapter, is_global=True), **get_all_characters(chapter)}
+    catalog = get_book_catalog(chapter)
     original = str(chapter.get_xml())
     current = plan_snapshot(chapter, catalog)
     expected = json.loads(json.dumps(report['after'] if resume else report['before']))
@@ -1012,7 +1012,7 @@ def _unify_director_character_descriptions(chapter, checkpoint, report, draft, o
 
 def _direct_chapter(chapter, progress, *, reviewer, max_passes, continuity_reviewer, resume):
     from artifact_editor import llm
-    from artifact_editor.characters.characters import get_all_characters
+    from artifact_editor.characters.characters import get_book_catalog
     from artifact_editor.images.images import generate_missing_metadata, generate_animation_prompt, build_replacement_prompt
     from artifact_editor.images.source import SOURCE_WORKFLOW
     from artifact_editor.props.props import get_all_props
@@ -1024,8 +1024,8 @@ def _direct_chapter(chapter, progress, *, reviewer, max_passes, continuity_revie
     checkpoint = DirectorProgress(chapter, dict(max_passes=max_passes, production=reviewer is None,
                                  continuity=reviewer is None or continuity_reviewer is not None),
                                  resume=resume, save_report=_save_report)
-    local_catalog = get_all_characters(chapter)
-    catalog = {**get_all_characters(chapter, is_global=True), **local_catalog}
+    local_catalog = get_book_catalog(chapter)
+    catalog = get_book_catalog(chapter)
     props = get_all_props(chapter)
     guidance = ''
     if reviewer is None:
@@ -1098,8 +1098,8 @@ def _direct_chapter(chapter, progress, *, reviewer, max_passes, continuity_revie
             draft.soup = BeautifulSoup(original, 'xml')
             checkpoint.finish('metadata', 'Prepare missing visual metadata', report, draft, original)
         # Metadata preparation may migrate or complete character/prop records.
-        local_catalog = get_all_characters(chapter)
-        catalog = {**get_all_characters(chapter, is_global=True), **local_catalog}
+        local_catalog = get_book_catalog(chapter)
+        catalog = get_book_catalog(chapter)
 
         review_catalog = {}
         for tag, record in local_catalog.items():

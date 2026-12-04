@@ -23,7 +23,7 @@ def test_focus_character_handles_missing_and_unresolved_scene_metadata(scene_nam
     node = next(node for node in ast.parse(path.read_text()).body
                 if isinstance(node, ast.FunctionDef) and node.name == 'focus_character')
     characters = SimpleNamespace(
-        get_all_characters=lambda _: {'Jack_Pumpkinhead': {'name': 'Jack Pumpkinhead'}},
+        get_book_catalog=lambda _: {'Jack_Pumpkinhead': {'name': 'Jack Pumpkinhead'}},
         resolve_character_tag=lambda _, name: 'Jack_Pumpkinhead' if name in ('Jack', 'Jack_Pumpkinhead') else None,
     )
     scope = {'html': html, 'characters': characters, 'url_for': lambda *args, **kwargs: '/focus'}
@@ -59,7 +59,7 @@ def scene_editor():
     }
     model = load_functions('characters/characters.py', {
         'name_to_tag', 'character_names', 'resolve_character_tag'}, {})
-    characters = SimpleNamespace(get_all_characters=lambda _: catalog,
+    characters = SimpleNamespace(get_book_catalog=lambda _: catalog,
                                  resolve_character_tag=model.resolve_character_tag)
     ui = load_functions('images/scene/htmx.py', {
         'focus_character', 'characters_section', 'scene_characters'}, {

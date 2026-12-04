@@ -180,7 +180,7 @@ def test_recorded_character_regeneration_processes_matches_and_reports_omissions
             raise ValueError('Edited passage')
         return 'recording.mp3', 1, 2
     monkeypatch.setitem(sys.modules, 'artifact_editor.tts.source_audio', SimpleNamespace(locate=locate, tokens=lambda text: text.split()))
-    chars = SimpleNamespace(get_all_characters=lambda *a, **k: {'Tip': record},
+    chars = SimpleNamespace(get_book_catalog=lambda *a, **k: {'Tip': record},
         character_names=lambda *a: ['Tip'], resolve_character_tag=lambda *a: 'Tip', name_to_tag=lambda s: s)
     run = helpers.function('src/artifact_editor/characters/audio.py', 'regenerate_character_audio',
         characters=chars, const=SimpleNamespace(LIBRARY_DIR=str(tmp_path)), Path=Path,
@@ -211,7 +211,7 @@ def test_book_regeneration_visits_only_matching_chapters(tmp_path, monkeypatch, 
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.media_invalidation', SimpleNamespace(
         invalidate_chapter_video=lambda chapter: invalidation_events.append(('video', chapter.number)),
         invalidate_insufficient_animations=lambda chapter: invalidation_events.append(('animations', chapter.number))))
-    chars = SimpleNamespace(get_all_characters=lambda *a, **k: {'Sad_man':record},
+    chars = SimpleNamespace(get_book_catalog=lambda *a, **k: {'Sad_man':record},
         character_names=lambda *a: ['Sad_man','Sad man','Stranger'],
         resolve_character_tag=lambda records, name: 'Sad_man', name_to_tag=lambda s:s.replace(' ','_'))
     run = helpers.function('src/artifact_editor/characters/audio.py', 'regenerate_character_audio',
@@ -303,7 +303,7 @@ def test_recorded_preview_uses_matching_alias_skips_unaligned_and_other_speakers
         '<phrase index="3" speaker="Stranger">Recorded passage</phrase></chapter>', 'xml')
     record = {'tag': 'Sad_man', 'tts_engine': 'source:Dramatic Reading'}
     chapter = SimpleNamespace(number=1, bookdir='Book', chapterdir='Book/chapter/0001', get_xml=lambda: xml)
-    chars = SimpleNamespace(get_character=lambda *a: record, get_all_characters=lambda *a, **k: {'Sad_man': record},
+    chars = SimpleNamespace(get_character=lambda *a: record, get_book_catalog=lambda *a, **k: {'Sad_man': record},
         resolve_character_tag=lambda records, name: 'Sad_man' if name in ['Sad man', 'Stranger'] else 'Other')
     def locate(local, phrase, voice):
         assert phrase['speaker'] != 'Other'

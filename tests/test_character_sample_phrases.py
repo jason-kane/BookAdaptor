@@ -29,7 +29,7 @@ def test_random_phrase_uses_book_dialogue_and_aliases_without_repeating_current(
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.chapter',
         SimpleNamespace(Chapter=lambda a, t, n, language: chapters[n]))
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters', SimpleNamespace(
-        get_character=lambda *a: {'tag': 'Tip'}, get_all_characters=lambda *a, **k: {'Tip': {}},
+        get_character=lambda *a: {'tag': 'Tip'}, get_book_catalog=lambda *a, **k: {'Tip': {}},
         resolve_character_tag=lambda records, speaker: 'Tip' if speaker in ('Tip', 'Alias') else 'Other'))
     assert random_character_phrase(chapters[1], 'Tip', 'Current') == 'Another & "quoted" phrase'
 

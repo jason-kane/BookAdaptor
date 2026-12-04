@@ -46,7 +46,7 @@ def image_scene_workshop(
         characters_section(chapter, image_xml) if include_characters else ""
     )
 
-    # @bp.route("/<author>/<path:title>/<chapter>/images/<int:image_index>/actions/generate_meta", methods=["POST"]) 
+    # @bp.route("/<author>/<path:title>/<chapter>/images/<int:image_index>/actions/generate_meta", methods=["POST"])
     generate_meta_button = generic_button(
         url=url_for(
             "library.book.chapter.images.generate_meta",
@@ -81,8 +81,8 @@ def datastack(chapter, image_xml):
     one they are working on.  Think disabled.  Should come naturally.
     """
     if image_xml is None:
-        return "<div>No image data available.</div>" 
-    
+        return "<div>No image data available.</div>"
+
     from artifact_editor.chapter.scenes import setting_description, time_of_day
     setting = setting_description(image_xml)
     tod = time_of_day(image_xml)
@@ -118,7 +118,7 @@ def datastack(chapter, image_xml):
 
 def description(chapter, image_xml):
     desc = html.escape(image_xml.attrs.get("description", ""))
-    
+
     update_description_url = url_for(
         "library.book.chapter.images.scene.update_description",
         **chapter.kwargs,
@@ -185,7 +185,7 @@ def mood(chapter, image_xml):
     # to find the perfect sound effect and download the sound.
     # I don't want to rape the site, that's just so rude.
     # I'm fine with the "choose sound" having a prominent link to freesound.org.  Let the user take it from there, that is legit.
-    # 
+    #
     # I don't want to point anything at the download directory.  that feels bad-juju, but we the file dialog will put that one click away.
     # whatever is added, is copied in.
 
@@ -210,7 +210,7 @@ def mood(chapter, image_xml):
     # eventually:  Add button.
     #
     # Which gives the user something they can drag around inside the phrase.
-    
+
     # Audio Effects CAN block.  Up to you.  Checkbox.  Block in this case meaning it is serialized with the voice track.  So you won't have to worry about effects making voices hard to understand because they won't overlap, you get talk, talk, talk, effect, talk, ... But .. overlap sounds more natural.
     return ""
 
@@ -233,13 +233,13 @@ def camera_direction(chapter, image_xml):
     out = '<div class="wa-cluster" style="width: 100%" id="camera">'
     out += f"""<div>
         <wa-select
-            value="{camera}" 
+            value="{camera}"
             hx-put="scene/camera"
             hx-target="#camera-select"
             hx-swap="outerHTML transition:true"
             hx-trigger="change"
-            name="camera" 
-            id="camera-select" 
+            name="camera"
+            id="camera-select"
             label="Camera Angle">{camera_options}</wa-select>
     </div>"""
 
@@ -261,7 +261,7 @@ def focus_character(chapter, image_xml, *, oob=False):
         for name in image_xml.attrs.get("scene_characters", "").split(",")
         if name.strip()
     ]
-    all_characters = characters.get_all_characters(chapter)
+    all_characters = characters.get_book_catalog(chapter)
     character_options = ""
     option_tags = set()
     for character_name in scene_character_names:
@@ -342,7 +342,7 @@ def characters_section(chapter, image_xml):
 
 def scene_characters(chapter, image_xml):
     character_options = ""
-    all_characters = characters.get_all_characters(chapter)
+    all_characters = characters.get_book_catalog(chapter)
     from artifact_editor.characters.narrator import narrator_is_character
     if not narrator_is_character(chapter):
         all_characters = {tag: record for tag, record in all_characters.items() if tag != 'Narrator'}
@@ -366,8 +366,8 @@ def scene_characters(chapter, image_xml):
                 character_options += f"<wa-option value=\"{character['tag']}\">{character['name']}</wa-option>\n"
 
     return f"""<div class="wa-cluster" id="scene_characters">
-        <wa-select             
-            name="scene_characters" 
+        <wa-select
+            name="scene_characters"
             label="Scene Characters"
             hx-put="scene/characters"
             hx-swap="outerHTML transition:true"
@@ -410,7 +410,7 @@ def character_breakdown_old(chapter, image_xml):
             )
 
             action = character_action(
-                chapter, 
+                chapter,
                 character,
                 image_xml,
             )
@@ -443,7 +443,7 @@ def character_breakdown_old(chapter, image_xml):
             description = character_description(
                 chapter=chapter,
                 character=character,
-                image_xml=image_xml,                
+                image_xml=image_xml,
             )
 
             # http://localhost:5000/L.%20Frank%20Baum/The%20Marvelous%20Land%20of%20Oz/0001/characters/Tip/headshot.png
@@ -462,12 +462,12 @@ def character_breakdown_old(chapter, image_xml):
                 <h2>{character_name}</h2>
 
                 <div class="wa-cluster">
-                    <img style="border-radius: 8px; float: left; position: absolute; z-index: -1;top: 0px;opacity: 0.25;height:100%;" 
+                    <img style="border-radius: 8px; float: left; position: absolute; z-index: -1;top: 0px;opacity: 0.25;height:100%;"
                         src="{headshot_url}"
                         alt="{character_name} headshot"/>
-                    
+
                     <div class="wa-stack wa-gap-3xs">
-                        Location 
+                        Location
                         {location}
                         {pose}
                         {action}
@@ -500,7 +500,7 @@ def character_breakdown(chapter, image_xml):
             )
 
             action = character_action(
-                chapter, 
+                chapter,
                 character,
                 image_xml,
             )
@@ -533,7 +533,7 @@ def character_breakdown(chapter, image_xml):
             description = character_description(
                 chapter=chapter,
                 character=character,
-                image_xml=image_xml,                
+                image_xml=image_xml,
             )
 
             # http://localhost:5000/L.%20Frank%20Baum/The%20Marvelous%20Land%20of%20Oz/0001/characters/Tip/headshot.png
@@ -574,12 +574,12 @@ def character_breakdown(chapter, image_xml):
                 <h2>{character_name}</h2>
 
                 <div class="wa-cluster">
-                    <img style="border-radius: 8px; float: left; position: absolute; z-index: -1;top: 0px;opacity: 0.25;height:100%;" 
+                    <img style="border-radius: 8px; float: left; position: absolute; z-index: -1;top: 0px;opacity: 0.25;height:100%;"
                         src="{headshot_url}"
                         alt="{character_name} headshot"/>
-                    
+
                     <div class="wa-stack wa-gap-3xs">
-                        Location 
+                        Location
                         {location}
                         {pose}
                         {action}
@@ -609,14 +609,14 @@ def character_location_response(chapter, character, image_xml):
 
         return f"""
         <div>
-            <wa-button 
+            <wa-button
             hx-vals='{{"location": "{loop_location}"}}'
             hx-post="{set_location_url}"
             hx-target="#character_{character['tag']}_location"
-            hx-swap="outerHTML transition:true"           
+            hx-swap="outerHTML transition:true"
             {"variant=\"success\"" if loop_location == current_location else ""}
             class="loc_{loop_location.lower()}">{loop_location}</wa-button>
-        </div>        
+        </div>
     """
 
     buildup += '<div class="wa-cluster">'
@@ -655,8 +655,8 @@ def character_pose_selector(chapter, character, image_xml) -> str:
 
     out = f"""
     <div class="wa-cluster" id="character_{character['tag']}_pose">
-        <wa-select 
-            label="Pose" 
+        <wa-select
+            label="Pose"
             value="{pose}"
             hx-vals='{{"character": "{character['tag']}"}}'
             hx-put="{set_pose_url}"
@@ -795,27 +795,27 @@ def character_action(chapter, character, image_xml):
 
     return f"""<div class="wa-cluster" id="{character_tag}_action">
         <div class="wa-stack">
-            <wa-textarea 
-                name="{character_tag}_action" 
-                label="Action" 
-                hx-post="{set_character_actions_url}" 
+            <wa-textarea
+                name="{character_tag}_action"
+                label="Action"
+                hx-post="{set_character_actions_url}"
                 hx-vals='{{"character": "{character_tag}"}}'
                 hx-swap="outerHTML transition:true"
                 hx-trigger="change"
                 hx-target="#{character_tag}_action"
-                hint="What is this character physically doing at this moment in the story?" 
+                hint="What is this character physically doing at this moment in the story?"
                 value="{html_escaped_action}">
             </wa-textarea>
-            
-            <wa-textarea 
-                name="{character_tag}_motivation" 
-                label="Motivation" 
-                hx-post="{set_character_motivation_url}" 
+
+            <wa-textarea
+                name="{character_tag}_motivation"
+                label="Motivation"
+                hx-post="{set_character_motivation_url}"
                 hx-vals='{{"character": "{character_tag}"}}'
                 hx-swap="outerHTML transition:true"
                 hx-trigger="change"
                 hx-target="#{character_tag}_motivation"
-                hint="Why is this character making this decision at this moment?" 
+                hint="Why is this character making this decision at this moment?"
                 value="{html_escaped_motivation}">
             </wa-textarea>
         </div>
@@ -845,7 +845,7 @@ def character_action(chapter, character, image_xml):
                 hx-on::before-request="beforeRequest(this,event)"
                 hx-on::after-request="afterRequest(this,event)">
                 Copy Previous
-            </wa-button>            
+            </wa-button>
         </div>
     </div>"""
 

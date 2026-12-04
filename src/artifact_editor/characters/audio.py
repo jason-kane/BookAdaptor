@@ -33,8 +33,7 @@ def invalidate_changed_voice(chapter, tag, previous, current, *, book_wide):
     for number in numbers:
         local = chapter if number == chapter.number else Chapter(
             chapter.author, chapter.title, number, language=chapter.language)
-        records = characters.get_all_characters(local, is_global=True)
-        records.update(characters.get_all_characters(local))
+        records = characters.get_book_catalog(local)
         records[tag] = previous
         changed = False
         for phrase in local.get_xml().find_all('phrase'):
@@ -69,7 +68,7 @@ def recorded_preview(chapter, character_tag):
         raise ValueError('Select a recorded audio source to preview it.')
     voice = engine.removeprefix('source:')
     tag = record.get('tag') or character_tag
-    records = characters.get_all_characters(chapter, is_global=True)
+    records = characters.get_book_catalog(chapter)
     records.setdefault(tag, record)
     root = Path(const.LIBRARY_DIR) / chapter.bookdir / 'chapter'
     numbers = [int(path.name) for path in root.iterdir()
@@ -118,7 +117,7 @@ def regenerate_character_audio(chapter, character_tag, progress=None):
 
     record = configure_character_voice(chapter, character_tag, infer_demographics=False)
     tag = record['tag']
-    records = characters.get_all_characters(chapter, is_global=True)
+    records = characters.get_book_catalog(chapter)
     records.setdefault(tag, record)
     # Include unambiguous historic display names and aliases as well as tags.
     speaker_tags = {characters.name_to_tag(tag)}

@@ -50,7 +50,7 @@ def test_parallel_metadata_parses_independent_snapshots_and_merges_results(monke
         image['description'] = 'drawing ' + image['index']
     namespace = dict(BeautifulSoup=BeautifulSoup, copy=copy, Lock=Lock,
         ThreadPoolExecutor=ThreadPoolExecutor, as_completed=as_completed,
-        copy_context=copy_context, characters=SimpleNamespace(get_all_characters=Mock()),
+        copy_context=copy_context, characters=SimpleNamespace(get_book_catalog=Mock()),
         generate_metadata_from_text=metadata, generate_image_description=describe)
     monkeypatch.setitem(sys.modules, 'gpu_tasks', SimpleNamespace(gpu_label=SimpleNamespace(set=Mock())))
     exec(compile(ast.Module(body=[node], type_ignores=[]),str(path),'exec'),namespace)

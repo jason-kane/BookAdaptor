@@ -257,7 +257,7 @@ def get_prompt_workflow_by_filename(
 ):
 
     common_string_nodes = {
-        "PrimitiveString": "value", 
+        "PrimitiveString": "value",
         "BetterString": "string"
     }
 
@@ -427,12 +427,12 @@ def get_prompt_workflow_by_filename(
                 )
                 node["widgets_values"][2] = style.name
                 node["widgets_values_named"]["Custom"] = style.name
-        
+
         out_nodes.append(node)
 
     workflow["nodes"] = out_nodes
 
-    # one shot workflow      
+    # one shot workflow
     workflow_fn = os.path.join(
         const.COMFY_DIRS["artifactserver"]["WORKFLOWS_DIR"],
         f"prompt_workflow_{uuid.uuid4().hex}.json"
@@ -696,7 +696,7 @@ class Chapter:
         """
         Offer every book character, including those not yet extracted here.
         """
-        all_characters = characters.get_all_characters(self, is_global=True)
+        all_characters = characters.get_book_catalog(self)
         appearance_counts = characters.book_audio_appearance_counts(self)
         speakers = []
         ordered_characters = sorted(
@@ -973,7 +973,7 @@ class Chapter:
             base_image = as_str(image_xml.attrs.get("src"))
         except ValueError:
             base_image = None
-            
+
         paragraph = image_xml.find_parent("paragraph")
 
         if paragraph is None:
@@ -1297,7 +1297,7 @@ class Chapter:
             # "PRONUNCIATION_FILENAME": "ph_0_THE_MOUSE__THE_CAT__AND_T_af306568_d3a9.pronunciation"
 
             # Actual output (thats right):
-            # /output/audio/ph_0_THE_MOUSE__THE_CAT__AND_T_af306568_d3a9.wav.wav_00001.flac  
+            # /output/audio/ph_0_THE_MOUSE__THE_CAT__AND_T_af306568_d3a9.wav.wav_00001.flac
 
             if node["type"] == "KokoroGenerator":
                 text_value = template_environment.get(
@@ -2438,9 +2438,7 @@ class Chapter:
         if any(name.strip() for name in characters):
             from artifact_editor.characters import characters as character_data
 
-            character_records = character_data.get_all_characters(self, is_global=True)
-            for tag, record in character_data.get_all_characters(self).items():
-                character_records.setdefault(tag, record)
+            character_records = character_data.get_book_catalog(self)
 
         phrase_at_scene = image_xml.find_next("phrase") or image_xml.find_previous("phrase")
         try:

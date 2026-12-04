@@ -35,7 +35,7 @@ def story(tmp_path, monkeypatch):
         return 'Tip' if name == 'Alias' else name if name in records else None
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters', SimpleNamespace(
-        get_all_characters=Mock(return_value=records), resolve_character_tag=resolve))
+        get_book_catalog=Mock(return_value=records), resolve_character_tag=resolve))
     factory = Mock(return_value=other)
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.chapter', SimpleNamespace(Chapter=factory))
     return chapter, first, factory
@@ -76,7 +76,7 @@ def test_has_voice_defaults_to_spoken_phrases_in_displayed_scope(story):
     chapter, _, _ = story
     assert character_has_voice(chapter, {'tag': 'Tip'}) is True
     assert character_has_voice(chapter, {'tag': 'Jack'}) is False
-    assert character_has_voice(chapter, {'tag': 'Jack'}, book_scope=True) is True
+    assert character_has_voice(chapter, {'tag': 'Jack'}, whole_book=True) is True
     assert character_has_voice(chapter, {'tag': 'Absent'}) is False
     assert character_has_voice(chapter, {'tag': 'Absent', 'has_voice': True}) is True
     assert character_has_voice(chapter, {'tag': 'Tip', 'has_voice': False}) is False
@@ -99,4 +99,4 @@ def test_tab_order_weights_current_visual_and_spoken_appearances(story):
     xml.append(BeautifulSoup('<image scene_characters="Jack"/>', 'xml').image)
     catalog = {'Narrator': {'name': 'Narrator'}, 'Tip': {'name': 'Tip', 'visual_appearances': 999},
                'Jack': {'name': 'Jack'}, 'ZeroZ': {'name': 'Zed'}, 'ZeroA': {'name': 'Alpha'}}
-    assert list(sort_character_tabs(chapter, catalog, book_scope=True)) == ['Jack', 'Tip', 'Narrator', 'ZeroA', 'ZeroZ']
+    assert list(sort_character_tabs(chapter, catalog, whole_book=True)) == ['Jack', 'Tip', 'Narrator', 'ZeroA', 'ZeroZ']

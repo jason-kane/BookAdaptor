@@ -1,49 +1,30 @@
 """Delete canonical book characters independently of the current chapter's cast."""
 
-import json
-from pathlib import Path
-from types import SimpleNamespace
-import const
-from .characters import get_all_characters, save_characters
-from artifact_editor.db.models import Character
+from .characters import _book_id_for
+from artifact_editor.db.models import Book, Character
 import artifact_editor.db.session as session
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 
 def delete_book_character(chapter, character_tag):
-
-    if getattr(chapter, 'book_id', None) is not None:
-        with Session(session.get_engine(), expire_on_commit=False) as db:
-            records = db.scalars(select(Character).where(
-                Character.tag == character_tag, Character.book_id == chapter.book_id)).all()
-            if not records:
-                return False
-            for character in records:
-                db.delete(character)
-            db.commit()
+    with Session(session.get_engine(), expire_on_commit=False) as db:
+        book_id = _book_id_for(chapter, db)
+        if book_id is None:
+            return False
+        record = db.scalar(select(Character).where(
+            Character.book_id == book_id, Character.tag == character_tag,
+        ).with_for_update())
+        if record is None:
+            return False
+        # Phrase.speaker_id uses ON DELETE SET NULL and image associations use
+        # ON DELETE CASCADE. Historical speaker text remains as an orphan anchor;
+        # side-effect-free lookup prevents it from recreating this identity.
+        book = db.get(Book, book_id, with_for_update=True)
+        deleted_tags = list((book.settings or {}).get("deleted_character_tags", []))
+        if character_tag not in deleted_tags:
+            deleted_tags.append(character_tag)
+        book.settings = {**(book.settings or {}), "deleted_character_tags": deleted_tags}
+        db.delete(record)
+        db.commit()
         return True
-
-    catalog = get_all_characters(chapter, is_global=True)
-    if character_tag not in catalog:
-        return False
-    # Read affected references before writing, so a malformed catalog cannot
-    # silently leave a dangling reference or cause unrelated records to be lost.
-    updates = []
-    root = Path(const.LIBRARY_DIR) / chapter.bookdir / 'chapter'
-    for path in root.glob('*/characters.json'):
-        try:
-            references = json.loads(path.read_text())
-            if not isinstance(references, dict):
-                raise ValueError('Character catalog must be an object')
-        except (OSError, ValueError) as error:
-            raise ValueError(f'Cannot read chapter character catalog: {path.parent.name}') from error
-        if character_tag in references:
-            references.pop(character_tag)
-            reference_chapter = SimpleNamespace(chapterdir=str(path.parent.relative_to(const.LIBRARY_DIR)))
-            updates.append((reference_chapter, references))
-    for reference_chapter, references in updates:
-        save_characters(reference_chapter, references)
-    catalog.pop(character_tag)
-    save_characters(chapter, catalog, is_global=True)
-    return True

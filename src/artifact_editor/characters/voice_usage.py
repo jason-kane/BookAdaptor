@@ -9,7 +9,7 @@ def assignments(chapter):
     if has_request_context() and key in g.get('voice_assignments', {}):
         return g.voice_assignments[key]
     import const
-    from .characters import get_all_characters
+    from .characters import get_book_catalog
     from artifact_editor.book.source import AUDIO_EXTENSIONS, citation
 
     book = SimpleNamespace(bookdir=Path(const.LIBRARY_DIR) / chapter.bookdir)
@@ -30,9 +30,7 @@ def assignments(chapter):
             if len(performers) > 1:
                 multi_actor.add(directory.name)
     result = {}
-    records = get_all_characters(chapter, is_global=True)
-    records.update({tag: record for tag, record in get_all_characters(chapter).items()
-                    if not record.get('is_global')})
+    records = get_book_catalog(chapter)
     for tag, record in records.items():
         if record.get('has_voice') is False:
             continue

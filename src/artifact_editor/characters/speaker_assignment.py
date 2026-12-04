@@ -181,7 +181,7 @@ def _aliases(records: Mapping[str, dict[str, Any]], normalize: Callable[[str], s
         canonical = record.get('tag', tag)
         if canonical == 'Narrator':
             continue
-        aliases = record.get('alias', [])
+        aliases = record.get('aliases', record.get('alias', []))
         if isinstance(aliases, str):
             aliases = [aliases]
         for name in [tag, record.get('name', tag), *aliases]:

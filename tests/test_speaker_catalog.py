@@ -11,8 +11,8 @@ def test_both_speaker_pickers_offer_book_characters():
     chapter = SimpleNamespace(kwargs={})
     records = {'Narrator': {'tag': 'Narrator', 'name': 'Narrator'},
                'Jack_Pumpkinhead': {'tag': 'Jack_Pumpkinhead', 'name': 'Jack Pumpkinhead'}}
-    catalog = Mock(side_effect=lambda chapter, is_global=False: records if is_global else {'Narrator': records['Narrator']})
-    scope = dict(characters=SimpleNamespace(get_all_characters=catalog, book_audio_appearance_counts=lambda _: {'Narrator': 1}), Speaker=SimpleNamespace,
+    catalog = Mock(return_value=records)
+    scope = dict(characters=SimpleNamespace(get_book_catalog=catalog, book_audio_appearance_counts=lambda _: {'Narrator': 1}), Speaker=SimpleNamespace,
                  url_for=lambda *a, **kw: '/speaker', log=Mock())
     tree = ast.parse((ROOT / 'chapter/chapter.py').read_text())
     method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'speakers')
@@ -24,4 +24,4 @@ def test_both_speaker_pickers_offer_book_characters():
     html = scope['speaker_selector'](chapter, {'index': '137', 'speaker': 'Narrator'})
     assert '<wa-option value="Jack_Pumpkinhead">Jack Pumpkinhead</wa-option>' in html
     assert catalog.call_count == 2
-    assert all(call.kwargs == {'is_global': True} for call in catalog.call_args_list)
+    assert catalog.call_count == 2 and all(call.kwargs == {} for call in catalog.call_args_list)

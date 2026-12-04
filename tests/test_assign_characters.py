@@ -45,12 +45,13 @@ def test_assign_reviews_every_phrase_and_invalidates_changed_audio(tmp_path, mon
     chapter = SimpleNamespace(get_xml=lambda: xml, save_phrases=Mock())
     scope = functions('src/artifact_editor/characters/characters.py',
         {'assign_phrase_speakers', 'name_to_tag', 'character_names'},
-        os=os, re=re, json=json, llm=llm, get_all_characters=catalog)
+        os=os, re=re, json=json, llm=llm, get_book_catalog=catalog,
+        get_book_character=lambda _chapter, tag: catalog.return_value.get(tag))
     changed = scope['assign_phrase_speakers'](chapter, reassign_all=True)
     assert changed == 1
     assert llm.json_prompt.call_args_list[0].kwargs['label'] == 'Assign Characters · Identify speakers · batch 1/1'
     assert llm.json_prompt.call_args_list[1].kwargs['label'] == 'Assign Characters · Verify speakers · batch 1/1'
-    catalog.assert_called_once_with(chapter, is_global=True)
+    catalog.assert_called_once_with(chapter)
     targets = llm.json_prompt.call_args_list[0].args[0].split('Target phrases: ')[1].split('\n')[0]
     assert [item['index'] for item in json.loads(targets)] == ['1', '2']
     assert xml.phrase['speaker'] == 'Jack_Pumpkinhead'
@@ -138,7 +139,8 @@ def test_interrupted_dialogue_keeps_attribution_in_narrator_voice(tmp_path, monk
         scope = functions('src/artifact_editor/characters/characters.py',
             {'assign_phrase_speakers', 'name_to_tag', 'character_names'},
             os=os, re=re, json=json, llm=llm,
-            get_all_characters=lambda *a, **kw: {'John': {'name': 'John'}})
+            get_book_catalog=lambda *a, **kw: {'John': {'name': 'John'}},
+            get_book_character=lambda *a, **kw: None)
         assert scope['assign_phrase_speakers'](chapter, batch_size=1, reassign_all=True) == 1
         assert [p['speaker'] for p in xml.find_all('phrase')] == ['John', 'Narrator', 'John']
         assert [p['speaker_source'] for p in xml.find_all('phrase')] == ['quote_rule', 'narration_rule', 'quote_rule']

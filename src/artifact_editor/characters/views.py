@@ -54,6 +54,23 @@ bp = Blueprint(
 )
 
 
+def _update_book_character(chapter, tag, changes):
+    """Persist a focused edit and preserve book-wide speech invalidation."""
+    current = characters.get_book_character(chapter, tag)
+    if current is None:
+        return None
+    before = current.as_dict()
+    proposed = {**before, **changes}
+    if any(key in changes for key in (
+        "tts_engine", "voices", "voice_gender", "voice_language", "voice_accent",
+        "elevenlabs_voice_id", "elevenlabs_model_id", "elevenlabs_stability",
+        "elevenlabs_similarity_boost",
+    )):
+        from artifact_editor.characters.audio import invalidate_changed_voice
+        invalidate_changed_voice(chapter, tag, before, proposed, book_wide=True)
+    return characters.update_book_character(chapter, tag, changes)
+
+
 @bp.url_defaults
 def my_url_defaults(endpoint, values):
     chapter_url_defaults_helper(endpoint, values)
@@ -64,33 +81,6 @@ def my_url_value_preprocessor(endpoint, values):
     chapter_url_value_preprocessor(endpoint, values)
 
 
-# POST /L.%20Frank%20Baum/The%20Marvelous%20Land%20of%20Oz/0002/characters/import
-@bp.route("import", methods=["POST"])
-def import_character():   
-    previous_chapter = g.chapter.previous()
-
-    log.info(
-        f'Importing character for author: "{g.author}", title: "{g.title}", chapter: "{g.chapter_number}"'
-    )
-
-    character_name = request.form.get("character")
-    log.info(f'Character to import: "{character_name}"')
-
-    previous_characters = characters.get_all_characters(
-        previous_chapter
-    )
-
-    if character_name in previous_characters:
-        characters.save_character(
-            g.chapter,
-            character_tag=character_name,
-            character_dict=previous_characters[character_name],
-        )
-
-    # Implement the logic for importing a character from the previous chapter
-    return "Character imported", 200
-
-
 @bp.route("/", methods=["GET"])
 def base(embedded=False, extraction_message=""):
     from artifact_editor.characters.voice_usage import assignments, usage_label
@@ -99,14 +89,7 @@ def base(embedded=False, extraction_message=""):
     if request.args.get("panel") == "1":
         from artifact_editor.characters.narrator import narrator_is_character
         narrator_character = narrator_is_character(g.chapter)
-        book_characters = characters.get_all_characters(g.chapter, is_global=True)
-        chapter_characters = characters.get_all_characters(g.chapter)
-        for tag, reference in chapter_characters.items():
-            if (tag == "Narrator" and not narrator_character) or tag in book_characters:
-                continue
-            resolved = characters.get_character(g.chapter, tag)
-            if resolved:
-                book_characters[tag] = resolved
+        book_characters = characters.get_book_catalog(g.chapter)
         book_characters = {
             tag: record for tag, record in book_characters.items()
             if tag != "Narrator" or narrator_character
@@ -121,7 +104,7 @@ def base(embedded=False, extraction_message=""):
             },
         )
 
-    all_characters = characters.get_all_characters(g.chapter)
+    all_characters = characters.get_book_catalog(g.chapter)
     unattached_speakers = set()
     for phrase in g.chapter.get_xml().find_all("phrase"):
         character_name = phrase.get("speaker")
@@ -129,52 +112,7 @@ def base(embedded=False, extraction_message=""):
             unattached_speakers.add(character_name)
 
     from artifact_editor.characters.appearance_counts import sort_character_tabs
-    all_characters = sort_character_tabs(g.chapter, all_characters, book_scope=True)
-
-    # we want the characters from the previous chapter.
-    previous_chapter = g.chapter.previous()
-    previous_characters = {}
-    if previous_chapter:
-        previous_characters = characters.get_all_characters(
-            previous_chapter,
-            get_chapterdir(
-                previous_chapter.author.name,
-                previous_chapter.title,
-                previous_chapter.number,
-            ),
-        )
-        log.info("Previous chapter characters: %s", previous_characters)
-    else:
-        log.info("No previous chapter found")
-
-    previous_chapter_characters = []
-    for character_label in previous_characters:
-        pc = previous_characters[character_label]
-        previous_chapter_characters.append(
-            f'<wa-option value="{character_label}">{pc['name']}</wa-option>'
-        )
-
-    import_character_form = ""
-    if previous_chapter_characters:
-        import_character_form = f"""
-    <div id="import_character" class="wa-stack"
-        <h2>Import Character</h2>
-        <div class="wa-cluster">
-            <wa-select name="character" id="character" placeholder="Select one">
-                {''.join(previous_chapter_characters)}
-            </wa-select>
-
-            <wa-button 
-                class="import-character-button"
-                hx-post="{url_for('library.book.chapter.characters.import_character', author=g.author, title=g.title, chapter_number=g.chapter_number, language=g.language)}"
-                hx-target="#import_character"
-                hx-include="#character"
-                hx-on::before-request="beforeRequest(this,event)"
-                hx-on::after-request="afterRequest(this,event)"
-                hx-swap="outerHTML transition:true">Import Character</wa-button>
-        </div>
-    </div>
-    """
+    all_characters = sort_character_tabs(g.chapter, all_characters)
 
     set_name_url = ""
     # set_name_url = url_for(
@@ -208,7 +146,6 @@ def base(embedded=False, extraction_message=""):
         pretty_title=g.chapter.config["title"],
         chapter=g.chapter,
         characters=all_characters,
-        import_character_form=import_character_form,
         section="characters",
         section_cosmetic="Characters",
         embedded=embedded,
@@ -252,7 +189,7 @@ def _timeline_event_chapter(character_tag, allow_new=False):
     if not number.isdigit() or int(number) < 1:
         abort(400, description="Invalid appearance chapter.")
     number = int(number)
-    catalog = characters.get_all_characters(g.chapter, is_global=True)
+    catalog = characters.get_book_catalog(g.chapter)
     if character_tag not in catalog:
         abort(404, description="Book character not found.")
     if number == g.chapter.number:
@@ -284,7 +221,7 @@ def save_character_timeline_event(character_tag):
         "character_timeline_panel.html",
         chapter=g.chapter, active_character=character_tag,
         timeline_message="Appearance change saved.",
-        characters=(book_characters := characters.get_all_characters(g.chapter, is_global=True)),
+        characters=(book_characters := characters.get_book_catalog(g.chapter)),
         starting_descriptions={
             tag: characters.character_description_at(record, g.chapter.number, -1)
             for tag, record in book_characters.items()
@@ -295,7 +232,7 @@ def save_character_timeline_event(character_tag):
 @bp.route("<character_tag>/timeline/extract", methods=["POST"])
 def extract_character_timeline(character_tag):
     characters.extract_description_timeline(g.chapter, character_tag)
-    book_characters = characters.get_all_characters(g.chapter, is_global=True)
+    book_characters = characters.get_book_catalog(g.chapter)
     return render_template(
         "character_timeline_panel.html",
         chapter=g.chapter,
@@ -316,7 +253,7 @@ def delete_character_timeline_event(character_tag, phrase_index):
         "character_timeline_panel.html",
         chapter=g.chapter, active_character=character_tag,
         timeline_message="Incorrect appearance change deleted.",
-        characters=(book_characters := characters.get_all_characters(g.chapter, is_global=True)),
+        characters=(book_characters := characters.get_book_catalog(g.chapter)),
         starting_descriptions={
             tag: characters.character_description_at(record, g.chapter.number, -1)
             for tag, record in book_characters.items()
@@ -330,18 +267,23 @@ def htmx_pronunciation_filter(character_name):
     """
     Update the character's pronunciation filter.
     """
-    character_dict = characters.get_character(g.chapter, character_name)
+    character_dict = characters.get_book_character(g.chapter, character_name)
+    if character_dict is None:
+        return "Character not found.", 404
 
     pronunciation_filter = request.form.get("pronunciation_filter", 2000)
+    try:
+        pronunciation_filter = int(pronunciation_filter)
+    except (TypeError, ValueError):
+        return "Invalid pronunciation filter.", 400
 
     log.info(
         "Setting pronunciation_filter to %s for character %s",
         pronunciation_filter,
         character_name,
     )
-    character_dict["pronunciation_filter"] = pronunciation_filter
-
-    characters.save_character(g.chapter, character_name, character_dict)
+    character_dict = _update_book_character(g.chapter, character_name, {
+        "pronunciation_filter": pronunciation_filter})
 
     return htmx.character_pronunciation_widget(
         g.chapter, character_dict["tag"], pronunciation_filter
@@ -352,7 +294,7 @@ def htmx_pronunciation_filter(character_name):
 def simplify_description(character_tag):
     from .description_cleanup import simplify_description as clean_description
 
-    character = characters.get_character(g.chapter, character_tag)
+    character = characters.get_book_character(g.chapter, character_tag)
     if not character:
         return "Character not found.", 404
     original = character.get("description", "")
@@ -366,13 +308,12 @@ def simplify_description(character_tag):
         return "Unable to simplify the description. The existing description was kept.", 502
     # Reload after the model call so voice, aliases, and other concurrent edits
     # cannot be replaced by the earlier snapshot of the character record.
-    current = characters.get_character(g.chapter, character_tag)
+    current = characters.get_book_character(g.chapter, character_tag)
     if not current:
         return "Character not found.", 404
     if current.get("description", "") not in (original, source):
         return "The description changed while Simplify was running. Please try again.", 409
-    current["description"] = description
-    characters.save_character(g.chapter, character_tag, current)
+    _update_book_character(g.chapter, character_tag, {"description": description})
     return htmx.character_description_response(g.chapter, character_tag, description)
 
 
@@ -381,13 +322,14 @@ def condense_description(character_name):
     """
     Condense the character's description.
     """
-    character_dict = characters.get_character(g.chapter, character_name)
+    character_dict = characters.get_book_character(g.chapter, character_name)
+    if character_dict is None:
+        return "Character not found.", 404
     existing_description = character_dict.get("description", "")
 
     if existing_description:
         description = characters.condense_description(existing_description)
-        character_dict["description"] = description
-        characters.save_character(g.chapter, character_name, character_dict)
+        _update_book_character(g.chapter, character_name, {"description": description})
     else:
         description = ""
 
@@ -492,9 +434,10 @@ def remove_voice_weights(character_name):
     """
     Remove all voice weights for this character.
     """
-    character_dict = characters.get_character(g.chapter, character_name)
-    character_dict["voices"] = []
-    characters.save_character(g.chapter, character_name, character_dict)
+    character_dict = characters.get_book_character(g.chapter, character_name)
+    if character_dict is None:
+        return "Character not found.", 404
+    character_dict = _update_book_character(g.chapter, character_name, {"voices": []})
 
     return htmx.voice_blender(
         character_dict,
@@ -516,10 +459,13 @@ def randomize_voice_weights(character_name):
     """
     Randomize the voice weights for this character.
     """
-    character_dict = characters.get_character(g.chapter, character_name)
-    for voice in character_dict.get("voices", []):
+    character_dict = characters.get_book_character(g.chapter, character_name)
+    if character_dict is None:
+        return "Character not found.", 404
+    voice_rows = character_dict.get("voices", [])
+    for voice in voice_rows:
         voice["strength"] = int(random.uniform(0, 100))
-    characters.save_character(g.chapter, character_name, character_dict)
+    character_dict = _update_book_character(g.chapter, character_name, {"voices": voice_rows})
 
     return htmx.voice_blender(
         g.chapter,
@@ -534,35 +480,17 @@ def set_name(character_tag):
     """
     Update the character's name.
     """
-    chapter_catalog = characters.get_all_characters(g.chapter)
-    is_global = chapter_catalog.get(character_tag, {}).get("is_global", False)
-    all_characters = characters.get_all_characters(g.chapter, is_global=is_global)
-    character_dict = characters.get_character(g.chapter, character_tag)
+    character_dict = characters.get_book_character(g.chapter, character_tag)
+    if character_dict is None:
+        return "Character not found.", 404
 
     name = request.form.get("name", "").strip()
     # don't allow a blank name
     if name:
-        tag = characters.name_to_tag(name)
-        if is_global:
-            # The tag is the stable identity referenced by every chapter.
-            character_dict["name"] = name
-            characters.save_character(g.chapter, character_tag, character_dict)
-        elif tag not in all_characters:
-            # remove the old entry
-            del all_characters[character_tag]
-            # update the character entry
-            character_dict["tag"] = tag
-            character_dict["name"] = name
-
-            all_characters[tag] = character_dict
-            characters.save_characters(g.chapter, all_characters,
-                                       is_global=character_dict.get("is_global", False))
-        elif character_tag == tag:
-            # we can do some cleanup, just in case.  This lets users fix things
-            # like whitespace in the 'name' that results in the same tag.
-            character_dict["name"] = name
-            all_characters[tag] = character_dict
-            characters.save_characters(g.chapter, all_characters)
+        try:
+            character_dict = characters.rename_book_character(g.chapter, character_tag, name)
+        except ValueError as error:
+            return str(error), 409
 
     return htmx.character_data(g.chapter, character_dict)
 
@@ -570,11 +498,11 @@ def set_name(character_tag):
 # http://localhost:5000/Aesop/Fables/0020/characters/The_Frog/actions/update_description
 @bp.route("<character_tag>/actions/has_voice", methods=["POST"])
 def set_has_voice(character_tag):
-    character = characters.get_character(g.chapter, character_tag)
+    character = characters.get_book_character(g.chapter, character_tag)
     if character is None:
         return "Unknown character", 404
-    character["has_voice"] = request.form.get("has_voice", "false").lower() == "true"
-    characters.save_character(g.chapter, character_tag, character)
+    character = _update_book_character(g.chapter, character_tag, {
+        "attributes": {"has_voice": request.form.get("has_voice", "false").lower() == "true"}})
     return htmx.character_data(g.chapter, character)
 
 
@@ -583,12 +511,12 @@ def set_is_visible(character_tag):
     from artifact_editor.characters.narrator import narrator_is_character
     if character_tag == 'Narrator' and not narrator_is_character(g.chapter):
         return 'Enable Narrator is a character in the book settings first.', 400
-    character = characters.get_character(g.chapter, character_tag)
+    character = characters.get_book_character(g.chapter, character_tag)
     if character is None:
         return "Unknown character", 404
-    character['is_visible'] = request.form.get('is_visible', 'false').lower() == 'true'
-    characters.save_character(g.chapter, character_tag, character)
-    return htmx.character_data(g.chapter, character, request.form.get('book_scope') == 'true')
+    character = _update_book_character(g.chapter, character_tag, {
+        "attributes": {"is_visible": request.form.get('is_visible', 'false').lower() == 'true'}})
+    return htmx.character_data(g.chapter, character)
 
 
 @bp.route("<character_tag>/actions/update_description", methods=["POST"])
@@ -596,16 +524,13 @@ def update_character_description(character_tag):
     """
     Update the character's description.
     """
-    character_dict = characters.get_character(g.chapter, character_tag)
+    character_dict = characters.get_book_character(g.chapter, character_tag)
+    if character_dict is None:
+        return "Character not found.", 404
 
     description = request.form.get("description", "").strip()
 
-    character_dict["description"] = description
-    characters.save_character(
-        g.chapter,
-        character_tag,
-        character_dict,
-    )
+    character_dict = _update_book_character(g.chapter, character_tag, {"description": description})
 
     return htmx.character_data(g.chapter, character_dict)
 
@@ -616,17 +541,14 @@ def set_gender(character_tag: str):
     """
     Update the character's gender.
     """
-    character_dict = characters.get_character(g.chapter, character_tag)
+    character_dict = characters.get_book_character(g.chapter, character_tag)
+    if character_dict is None:
+        return "Character not found.", 404
 
     gender = request.form.get("gender", "").strip()
 
     if gender:
-        character_dict["gender"] = gender
-        characters.save_character(
-            g.chapter,
-            character_tag,
-            character_dict,
-        )
+        character_dict = _update_book_character(g.chapter, character_tag, {"gender": gender})
 
     return htmx.character_data(g.chapter, character_dict)
 
@@ -646,7 +568,9 @@ def update_tts_engine(character_tag: str):
     """
     Update the character's TTS engine.
     """
-    character_dict = characters.get_character(g.chapter, character_tag)
+    character_dict = characters.get_book_character(g.chapter, character_tag)
+    if character_dict is None:
+        return "Character not found.", 404
 
     tts_engine = request.form.get("tts_engine", "").strip()
 
@@ -667,7 +591,9 @@ def tts_engine_options(character_tag):
 @bp.route("<character_tag>/actions/update_tts_setting", methods=["POST"])
 def update_tts_setting(character_tag: str):
     """Persist a validated per-character speech provider setting."""
-    character_dict = characters.get_character(g.chapter, character_tag)
+    character_dict = characters.get_book_character(g.chapter, character_tag)
+    if character_dict is None:
+        return "Character not found.", 404
     field = request.form.get("field", "").strip()
     allowed = {"elevenlabs_voice_id": 128, "elevenlabs_model_id": 128}
     if field not in allowed:
@@ -679,11 +605,7 @@ def update_tts_setting(character_tag: str):
         return "Invalid ElevenLabs voice ID.", 400
     if field == "elevenlabs_model_id" and value and not re.fullmatch(r"[A-Za-z0-9_-]+", value):
         return "Invalid ElevenLabs model ID.", 400
-    if value:
-        character_dict[field] = value
-    else:
-        character_dict.pop(field, None)
-    characters.save_character(g.chapter, character_tag, character_dict)
+    character_dict = _update_book_character(g.chapter, character_tag, {field: value or None})
     return htmx.character_data(g.chapter, character_dict), 200, {"HX-Trigger-After-Settle": "voiceAssignmentsChanged"}
 
 
@@ -727,91 +649,34 @@ def set_age(character_tag):
     """
     Update the character's age.
     """
-    character_dict = characters.get_character(g.chapter, character_tag)
+    character_dict = characters.get_book_character(g.chapter, character_tag)
+    if character_dict is None:
+        return "Character not found.", 404
 
     age = request.form.get("age", "").strip()
 
     if age:
-        character_dict["age"] = age
-        characters.save_character(g.chapter, character_tag, character_dict)
+        character_dict = _update_book_character(g.chapter, character_tag, {"age": age})
 
     return htmx.character_data(g.chapter, character_dict)
 
 
 @bp.route("<character_tag>", methods=["DELETE"])
 def delete_character(character_tag):
-    all_characters = characters.get_all_characters(g.chapter)
-
-    if character_tag in all_characters:
-        if all_characters[character_tag].get("is_global"):
-            book_characters = characters.get_all_characters(g.chapter, is_global=True)
-            book_characters.pop(character_tag, None)
-            characters.save_characters(g.chapter, book_characters, is_global=True)
-            chapter_root = os.path.join(const.LIBRARY_DIR, g.chapter.bookdir, "chapter")
-            if os.path.isdir(chapter_root):
-                for entry in os.listdir(chapter_root):
-                    reference_fn = os.path.join(chapter_root, entry, "characters.json")
-                    if not os.path.isfile(reference_fn):
-                        continue
-                    try:
-                        with open(reference_fn, "r") as handle:
-                            references = json.load(handle)
-                    except (OSError, ValueError):
-                        continue
-                    if references.pop(character_tag, None) is not None:
-                        with open(reference_fn, "w") as handle:
-                            json.dump(references, handle, indent=2)
-            return (
-                '<div id="character_cards">'
-                + htmx.all_character_cards(g.chapter, book_characters)
-                + '</div>'
-            )
-        del all_characters[character_tag]
-        characters.save_characters(g.chapter, all_characters)
-        log.info(
-            "Deleted character %s from chapter %s", character_tag, g.chapter.chapterdir
-        )
-    else:
-        log.error(
-            "Character %s not found in chapter %s", character_tag, chapter.chapterdir
-        )
-
-    return base(embedded=True)
-
-
-# POST /Aesop/Fables/0023/characters/Narrator/actions/toggle_global
-@bp.route("<character_name>/actions/toggle_global", methods=["POST"])
-def toggle_global_character(character_name):
-    """
-    Toggle the global character setting.
-    """
-    author = Author(author)
-    chapter = Chapter(author, title, chapter_number, language)
-
-    character_dict = characters.get_character(chapter, character_name)
-
-    if character_dict is None:
-        return "Character not found", 404
-
-    # Toggle the global character setting
-    character_dict["is_global"] = not character_dict.get("is_global", False)
-
-    characters.save_character(
-        chapter,
-        character_name,
-        character_dict,
-    )
-
-    return htmx.character_data(chapter, character_dict)
+    from artifact_editor.characters.deletion import delete_book_character
+    if not delete_book_character(g.chapter, character_tag):
+        return "Character not found.", 404
+    catalog = characters.get_book_catalog(g.chapter)
+    return '<div id="character_cards">' + htmx.all_character_cards(g.chapter, catalog) + '</div>'
 
 
 @bp.route("/", methods=["POST"])
 def add_character():
     """
-    Add a new character to the chapter.
+    Add a new book character explicitly.
     """
 
-    all_characters = characters.get_all_characters(g.chapter)
+    all_characters = characters.get_book_catalog(g.chapter)
 
     # get the name of the new character
     character_name = request.form.get("name", "").strip()
@@ -829,16 +694,15 @@ def add_character():
 
     log.info("Creating new character %s in chapter %s", character_name, g.chapter)
     character_tag = characters.name_to_tag(character_name)
-    all_characters[character_tag] = {
-        "name": character_name,
-        "description": request.form.get("description", ""),
-        "tts_engine": request.form.get("tts_engine") or "kokoro",
-        "tag": character_tag,
-        "voices": [],
-    }
-
-    log.info("Saving updated characters for chapter %s", g.chapter)
-    characters.save_characters(g.chapter, all_characters)
+    try:
+        characters.create_book_character(g.chapter, character_name, {
+            "name": character_name,
+            "description": request.form.get("description", ""),
+            "tts_engine": request.form.get("tts_engine") or "kokoro",
+            "tag": character_tag, "voices": [],
+        })
+    except ValueError as error:
+        return str(error), 400
 
     log.info("Added new character %s to chapter %s", character_name, g.chapter)
 
@@ -858,7 +722,9 @@ def add_voice_to_blend(character_tag):
     chapter = g.chapter
 
     log.info("Looking for character %s in chapter %s", character_tag, chapter)
-    character_dict = characters.get_character(chapter, character_tag)
+    character_dict = characters.get_book_character(chapter, character_tag)
+    if character_dict is None:
+        return "Character not found.", 404
 
     log.info("Character is %s", character_dict)
     # get the voice from the form
@@ -886,7 +752,7 @@ def add_voice_to_blend(character_tag):
                 "strength": 50,
             }
         )
-    characters.save_character(chapter, character_tag, character_dict)
+    character_dict = _update_book_character(chapter, character_tag, {"voices": character_dict.get("voices", [])})
 
     # Refresh the whole character card so controls outside the voice panel
     # reflect the newly populated blend without a page reload.
@@ -1000,7 +866,7 @@ def create_audio_sample(character_tag):
     )
 
     return (
-        f"""<source 
+        f"""<source
             src="{audio_src}"
             type="audio/wav"></source>""",
         200,
@@ -1044,7 +910,7 @@ def sample_audio(character_tag, filename):
     # serve the file from the characters/sample directory
     # W. W. Jacobs/The Monkeys Paw/chapter/0001/audio_temp_cache/tmp9kktq12s.wav
     cachedir = os.path.join(
-        const.LIBRARY_DIR, 
+        const.LIBRARY_DIR,
         g.chapter.chapterdir,
         "audio_temp_cache"
     )
@@ -1052,9 +918,9 @@ def sample_audio(character_tag, filename):
         "Serving sample audio for %s: %s %s", character_tag, cachedir, safe_filename
     )
     return send_from_directory(
-        cachedir, 
-        safe_filename, 
-        as_attachment=False, 
+        cachedir,
+        safe_filename,
+        as_attachment=False,
         mimetype="audio/wav"
     )
 
@@ -1107,34 +973,31 @@ def drift_resolution(character_name=""):
     rebuild the language, accent and voices selection fields to take
     the new value of this field into account.
     """
-    author = Author(author)
-    chapter = Chapter(author, title, chapter_number, language)
+    chapter = g.chapter
 
     rename_to = request.form.get("rename_to", "").strip()
 
-    character = characters.get_character(chapter, rename_to)
+    character = characters.get_book_character(chapter, rename_to) if rename_to else None
 
     if character:
-        for phrase in chapter.phrases():
+        for phrase in chapter.get_xml().find_all("phrase"):
             if phrase.get("speaker") == character_name:
                 phrase["speaker"] = character["tag"]
+                phrase["speaker_source"] = "manual"
         chapter.save_phrases()
 
-    all_characters = characters.get_all_characters(mybook, chapterdir)
-
-    for c in all_characters:
-        all_characters[c]["tag"] = characters.name_to_tag(c)
+    all_characters = characters.get_book_catalog(chapter)
 
     unattached_speakers = set()
-    for phrase in mybook.soup.find_all("phrase"):
-        character_name = phrase.get("speaker")
-        if character_name and character_name not in all_characters:
-            unattached_speakers.add(character_name)
+    for phrase in chapter.get_xml().find_all("phrase"):
+        speaker = phrase.get("speaker")
+        if speaker and characters.resolve_character_tag(all_characters, speaker) is None:
+            unattached_speakers.add(speaker)
 
     return render_template(
         "character_drift_resolution.html",
         unattached_speakers=unattached_speakers,
-        chapterurl=chapterurl,
+        chapterurl=get_chapterurl(chapter.author.name, chapter.title, chapter.number),
         characters=all_characters,
     )
 
@@ -1256,7 +1119,7 @@ def merge(character_tag):
 @bp.route('/<character_tag>/workflow')
 def open_workflow(character_tag):
     from artifact_editor.reference_images import open_reference_workflow
-    catalog = characters.get_all_characters(g.chapter)
+    catalog = characters.get_book_catalog(g.chapter)
     character = catalog.get(character_tag)
     if character is None:
         return 'Character not found', 404

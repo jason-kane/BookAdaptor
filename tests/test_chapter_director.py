@@ -34,7 +34,7 @@ def director(monkeypatch, tmp_path):
         'const': SimpleNamespace(LIBRARY_DIR=str(tmp_path)),
         'artifact_editor': SimpleNamespace(llm=SimpleNamespace()),
         'artifact_editor.characters.narrator': SimpleNamespace(narrator_is_character=lambda chapter: False),
-        'artifact_editor.characters.characters': SimpleNamespace(get_all_characters=lambda *a, **kw: {'Fox': {'name': 'Fox'}}),
+        'artifact_editor.characters.characters': SimpleNamespace(get_book_catalog=lambda *a, **kw: {'Fox': {'name': 'Fox'}}),
         'artifact_editor.images.images': SimpleNamespace(generate_missing_metadata=Mock(), generate_animation_prompt=Mock(), build_replacement_prompt=Mock()),
         'artifact_editor.images.source': SimpleNamespace(SOURCE_WORKFLOW='source.chapter'),
         'artifact_editor.props.props': SimpleNamespace(get_all_props=lambda _: {}),
@@ -579,7 +579,7 @@ def test_changed_inputs_invalidate_saved_director_progress(resumable_production,
     elif change == 'guidance':
         outline.load_director_guidance.return_value = 'Keep the cub visible.'
     elif change == 'characters':
-        sys.modules['artifact_editor.characters.characters'].get_all_characters = lambda *a, **kw: {
+        sys.modules['artifact_editor.characters.characters'].get_book_catalog = lambda *a, **kw: {
             'Fox': {'name': 'Fox', 'description': 'A red fox'}}
     elif change == 'props':
         sys.modules['artifact_editor.props.props'].get_all_props = lambda _: {'basket': {'description': 'A basket'}}
@@ -596,7 +596,7 @@ def test_mid_review_character_edit_cannot_be_saved_as_a_successful_checkpoint(re
     module, chapter, outline, _, narrative = resumable_production
     characters = sys.modules['artifact_editor.characters.characters']
     def edit_during_review(*args, **kwargs):
-        characters.get_all_characters = lambda *a, **kw: {'Fox': {'name': 'Fox', 'description': 'Changed externally'}}
+        characters.get_book_catalog = lambda *a, **kw: {'Fox': {'name': 'Fox', 'description': 'Changed externally'}}
         return dict(summary='Reviewed the previous character data.', issues=[])
     narrative.side_effect = edit_during_review
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.director_action',

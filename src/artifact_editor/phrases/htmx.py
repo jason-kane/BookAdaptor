@@ -32,7 +32,7 @@ def image_placeholder(chapter, image_xml):
     else:
         # no src, so we don't know where it is.
         src = "/static/images/placeholder.png"
-    
+
     if image_xml.attrs.get("animation", "false") == "true":
         # animation
         image_or_video = f"""
@@ -50,7 +50,7 @@ def image_placeholder(chapter, image_xml):
     return render_template(
         "image.html",
         chapter=chapter,
-        image_xml=image_xml,        
+        image_xml=image_xml,
         src=src,
         **chapter.kwargs,
         image_or_video=image_or_video,
@@ -202,7 +202,7 @@ def soundslike(phrase_xml, soundslike_url, key=None):
                 hx-trigger="change delay:125ms">
         </wa-input>
 
-        <wa-textarea 
+        <wa-textarea
             class="soundslike-output"
             id="soundslike_{phrase_xml['index']}"
             placeholder="International Phonetic Alphabet (IPA)"
@@ -222,7 +222,7 @@ def pronunciation_helper(chapter, phrase_xml):
         chapter_number=chapter.number,
         language=chapter.language,
     )
-        
+
     if not "❓" in phrase_xml.attrs.get("pronunciation", ""):
         return ""
 
@@ -230,7 +230,7 @@ def pronunciation_helper(chapter, phrase_xml):
     # The assumptions here require balls of steel.
     word_index = -1
     for word, word_pronunciation in zip(
-        phrase_xml.get_text().strip().split(), # the "raw" words 
+        phrase_xml.get_text().strip().split(), # the "raw" words
         phrase_xml.attrs.get("pronunciation", "").split() # the prounounced words
     ):
         word_index += 1
@@ -252,25 +252,25 @@ def pronunciation_helper(chapter, phrase_xml):
             hx-on::before-request="beforeMicrophoneRequest(this,event)"
             hx-on::after-request="afterMicrophoneRequest(this,event)"
             hx-vals='{{"word": {json.dumps(word)}}}'
-            hx-post="{microphone_url}"><wa-icon 
-                auto-width 
+            hx-post="{microphone_url}"><wa-icon
+                auto-width
                 src="/static/fontawesome7/svgs/solid/microphone-slash.svg">
             </wa-icon>
         </wa-button>"""
-        
+
         # we don't pronounce quote marks
         word = word.replace('"', '')
 
         # this word is the one that needs help.
         out += f"""
         <div class="wa-cluster">
-            <wa-input value="{html.escape(word)}" disabled></wa-input>{microphone_button} => IPA: 
+            <wa-input value="{html.escape(word)}" disabled></wa-input>{microphone_button} => IPA:
             <wa-input id="ipa_{phrase_xml['index']}_{word_index}"></wa-input>
             <wa-button pill>Save</wa-button>
         </div>
         {soundslike(phrase_xml, soundslike_url)}
         """
-        
+
     return out
 
 
@@ -387,14 +387,8 @@ def chapter_audio_controls(chapter, phrase_xml, oob=False):
 def speaker_uses_kokoro(chapter, phrase_xml):
     """Pronunciation editing controls are currently implemented for Kokoro."""
     speaker = phrase_xml.get("speaker") or "Narrator"
-    for catalog in (characters.get_all_characters(chapter, is_global=True),
-                    characters.get_all_characters(chapter)):
-        record = catalog.get(speaker)
-        if record is not None:
-            return (record.get("tts_engine") or "kokoro") == "kokoro"
-    # Preserve the existing behavior for legacy/unresolved speakers, which use
-    # Kokoro as the default engine when their character record is created.
-    return True
+    record = characters.get_book_character(chapter, speaker)
+    return (record.get("tts_engine") or "kokoro") == "kokoro" if record else True
 
 
 def chapter_pronunciation_tools(chapter, phrase_xml, target=None, oob=False):
@@ -457,7 +451,7 @@ def pronunciation_textarea(chapter, phrase_xml, target=None, oob=False):
         hx-target="{target}"
         hx-swap="outerHTML"
         hx-disabled-elt="this"
-        placeholder="IPA Pronunciation" 
+        placeholder="IPA Pronunciation"
         resize="auto"
         rows="1"
         value="{html.escape(phrase_xml.get('pronunciation', ''), quote=True)}"
@@ -503,7 +497,7 @@ def base_text_phrase(chapter, phrase_xml):
             # we're here because we don't have a phrase_xml['index'].
             # I don't think reindexing the _images_ will do a damn thing to help.
             phrase_xml = chapter.get_phrase(phrase_xml['index'])
-            
+
             if 'index' not in phrase_xml.attrs:
                 log.error("After reindexing, phrase_xml.attrs still does not have 'index': %s", phrase_xml.attrs)
                 raise ValueError("phrase_xml.attrs does not have 'index' after reindexing images.")
@@ -577,7 +571,7 @@ def add_image_slot_button(chapter, phrase_xml, page, after=True):
     if next_sibling and next_sibling.name == "image":
         # this phrase already has an image slot immediately following it, so we shouldn't offer to add another one.
         return ""
-    
+
     add_image_slot_url = url_for(
         "library.book.chapter.phrases.add_image_slot",
         author=chapter.author.name,
@@ -598,7 +592,7 @@ def add_image_slot_button(chapter, phrase_xml, page, after=True):
                 hx-trigger="click">&#x2193; Add Image Slot &#x2193;</wa-button>"""
     else:
         # is phrase_xml the first child of this paragraph?
-        if phrase_xml.find_previous_sibling() is None:        
+        if phrase_xml.find_previous_sibling() is None:
             # we _can_ add an image slot before this phrase.
             return f"""<wa-button
                 hx-post="{add_image_slot_url}"
@@ -649,7 +643,7 @@ def phrase_typography_src(chapter, phrase_xml):
     # find redis contents related to this phrase (how?) assemble image (could be
     # pasting multiple images togehter) determine phrase dimensions (same
     # pasting of rainbow, then crop after filtering and bbox-ing rainbow?
-    
+
     # write (to disk?), create suitable URL.
     # TODO: new function to serve these images
 
@@ -662,10 +656,10 @@ def phrase_typography_src(chapter, phrase_xml):
     #     force=False,
     #     no_background=False
     # )
-    
+
     # # close. find the yellow region, make a bounding box, crop to the bbox plus
     # # some padding, save that.
-    
+
     # # using numpy to filter the non-yellow to transparent.
     # np_img = np.array(img)
     # yellow_mask = (np_img[:,:,0] > 200) & (np_img[:,:,1] > 200) & (np_img[:,:,2] < 100)
@@ -673,7 +667,7 @@ def phrase_typography_src(chapter, phrase_xml):
     # coordinates = np.argwhere(yellow_mask)
     # if coordinates.size > 0:
     #     y_min, x_min = coordinates.min(axis=0)
-    #     y_max, x_max = coordinates.max(axis=0)        
+    #     y_max, x_max = coordinates.max(axis=0)
 
     #     # crop 'img' to the bounding box with some padding
     #     # but -- stay inside the image.
@@ -708,9 +702,9 @@ def underscore_to_italics(phrase_text):
         log.debug("Adding italics...")
         phrase_text = phrase_text.replace(r"&", r"\&")
         phrase_text = re.sub(
-            # r"_([-\' \’\?a-zA-Z \.!]+)_", 
-            r"_([^_]+)_", 
-            r"\\textit{\g<1>}", 
+            # r"_([-\' \’\?a-zA-Z \.!]+)_",
+            r"_([^_]+)_",
+            r"\\textit{\g<1>}",
             phrase_text
         )
     return phrase_text
@@ -731,11 +725,11 @@ def title_spread(title):
         # find the space nearest but not exceeding the halfway point
         middle = len(title) // 2
         found = title[middle]
-        
+
         while found != " " and middle > 0:
             middle -= 1
             found = title[middle]
-        
+
         if found != " ":
             raise ValueError(f'Failed to find a good place to break title: {title}')
 
@@ -762,7 +756,7 @@ def phrase_latex(chapter, phrase_xml):
     # fullscreen == no typesetting
     if phrase_xml.find_parent('paragraph').attrs.get('fullscreen', 'false') == 'true':
         return ""
-    
+
     phrase = phrase_xml.get_text(
         separator=" ",
         strip=True
@@ -805,7 +799,7 @@ def phrase_latex_rainbow(chapter, phrase_xml):
     phrase = format_section_header(phrase, phrase_xml)
     phrase = underscore_to_italics(phrase)
     phrase = hyphen_fixer(phrase)
-    
+
     # limit to 24 bits
     rainbow_int = (10 + 2654435 * int(phrase_xml['index'])) % 16777216
     if "latex_rainbow" not in phrase_xml.attrs:
@@ -818,7 +812,7 @@ def phrase_latex_rainbow(chapter, phrase_xml):
         resize="auto"
         rainbow="true"
         index="{phrase_xml['index']}"
-        rows="1"        
+        rows="1"
         value="{phrase_xml.attrs.get('latex_rainbow', '')}">
     </wa-textarea>
     """
@@ -831,8 +825,8 @@ def get_phrase_latex_image(chapter, phrase_xml):
     )
     return f"""
         <div class="wa-cluster wa-align-items-start" id="text_snippet_{phrase_xml['index']}" style="position: relative">
-            <img 
-                class="phrase-typography" 
+            <img
+                class="phrase-typography"
                 src=" {chapter.get_highlighted_text_snippet(phrase_xml, force=False)}"
             >
             </img>
@@ -918,7 +912,7 @@ def split_phrase_text(chapter, phrase_xml: Tag, split, page) -> str:
         log.error("second_phrase: '%s'", second_phrase)
         raise ValueError("Split phrases do not exactly match original phrase text.")
 
-    
+
     set_split_url = url_for(
         "library.book.chapter.phrases.set_split",
         **chapter.kwargs,
@@ -932,7 +926,7 @@ def split_phrase_text(chapter, phrase_xml: Tag, split, page) -> str:
     )
 
     # cancel_split_url = url_for(
-    
+
     first_phrase = html.escape(first_phrase)
     second_phrase = html.escape(second_phrase)
 
@@ -947,7 +941,7 @@ def split_phrase_text(chapter, phrase_xml: Tag, split, page) -> str:
                 hx-target="#phrase-split-{phrase_xml['index']}"
                 hx-swap="outerHTML"
                 hx-trigger="change delay:100ms"></wa-input>
-            
+
             <wa-input
                 class="phrase_split"
                 name="second_phrase"
@@ -980,7 +974,7 @@ def split_phrase_text(chapter, phrase_xml: Tag, split, page) -> str:
 
 
 def speaker_selector(chapter, phrase_xml):
-    all_characters = characters.get_all_characters(chapter, is_global=True)
+    all_characters = characters.get_book_catalog(chapter)
     appearance_counts = characters.book_audio_appearance_counts(chapter)
     speakers = sorted(
         all_characters,
@@ -1009,13 +1003,13 @@ def speaker_selector(chapter, phrase_xml):
 
     out = f"""
         <div class="wa-cluster">
-            <wa-icon></wa-icon>  
+            <wa-icon></wa-icon>
             <wa-select
                 label="Speaker"
                 hx-post="{assign_speaker_url}"
                 hx-trigger="change"
                 hx-target="#speaker-choice-{phrase_xml['index']}"
-                name="speaker" 
+                name="speaker"
                 value="{speaker}">
     {speaker_options}
             </wa-select>
@@ -1031,9 +1025,9 @@ def left_chevron_button(page, errors_only):
                 </wa-button>"""
     else:
         return f"""<wa-button appearance="outlined"
-                hx-get="phrases?page={page - 1}&errors_only={errors_only}" 
-                hx-trigger="click" 
-                hx-target="#phrases" 
+                hx-get="phrases?page={page - 1}&errors_only={errors_only}"
+                hx-trigger="click"
+                hx-target="#phrases"
                 hx-push-url="?page={page - 1}&errors_only={errors_only}"
                 hx-on::after-request="latex_editor_init()"
                 hx-swap="innerHTML">
@@ -1048,8 +1042,8 @@ def right_chevron_button(page, errors_only, total_pages):
                 </wa-button>"""
     else:
         return f"""<wa-button appearance="outlined"
-                hx-get="phrases?page={page + 1}&errors_only={errors_only}" 
-                hx-target="#phrases" 
+                hx-get="phrases?page={page + 1}&errors_only={errors_only}"
+                hx-target="#phrases"
                 hx-push-url="?page={page + 1}&errors_only={errors_only}"
                 hx-swap="innerHTML">
                     <wa-icon src="/static/fontawesome7/svgs/solid/chevron-right.svg"></wa-icon>
@@ -1061,18 +1055,18 @@ def spacer_button():
 
 
 def chosen_page_button(page):
-    return f"""<wa-button 
-        appearance="accent" 
+    return f"""<wa-button
+        appearance="accent"
         variant="brand">{page}
     </wa-button>"""
 
 
 def clickable_page_button(page, errors_only=False):
-    return f"""<wa-button 
-        hx-get="phrases?page={page}&errors_only={errors_only}" 
-        hx-trigger="click" 
-        hx-target="#phrases" 
-        hx-swap="innerHTML" 
+    return f"""<wa-button
+        hx-get="phrases?page={page}&errors_only={errors_only}"
+        hx-trigger="click"
+        hx-target="#phrases"
+        hx-swap="innerHTML"
         hx-push-url="?page={page}&errors_only={errors_only}"
         hx-on::after-request="latex_editor_init()"
         appearance="outlined">{page}
@@ -1090,7 +1084,7 @@ def generate_all_missing_audio_button(chapter, label="Generate All Missing Audio
     log.info(f"Generating all missing audio for chapter kwargs: {chapter.kwargs}")
     # {'author': 'L. Frank Baum', 'title': 'The Marvelous Land of Oz', 'chapter_number': 2, 'language': 'english'}
 
-    return f"""<wa-button 
+    return f"""<wa-button
     hx-post="{ url_for('library.book.chapter.phrases.generate_all_missing_audio', **(chapter.kwargs)) }"
     hx-on::before-request="beforeRequest(this,event)"
     hx-on::after-request="afterRequest(this,event)"
@@ -1106,7 +1100,7 @@ def regenerate_all_audio_button(chapter):
     log.info(f"Generating all audio for chapter kwargs: {chapter.kwargs}")
     # {'author': 'L. Frank Baum', 'title': 'The Marvelous Land of Oz', 'chapter_number': 2, 'language': 'english'}
 
-    return f"""<wa-button 
+    return f"""<wa-button
     hx-post="{ url_for('library.book.chapter.phrases.regenerate_all_audio', **(chapter.kwargs)) }"
     hx-on::before-request="beforeRequest(this,event)"
     hx-on::after-request="afterRequest(this,event)"
@@ -1142,11 +1136,11 @@ def recalculate_all_phrase_frames_button(chapter):
 
     return f"""
     <wa-button
-        hx-post="{recalculate_frames_url}" 
+        hx-post="{recalculate_frames_url}"
         hx-on::before-request="beforeRequest(this,event)"
-        hx-on::after-request="afterRequest(this,event)" 
-        hx-swap="outerHTML" 
-        variant="neutral" 
-        appearance="accent" 
-        size="m" 
+        hx-on::after-request="afterRequest(this,event)"
+        hx-swap="outerHTML"
+        variant="neutral"
+        appearance="accent"
+        size="m"
         class="">Recalculate All Phrase Frames</wa-button>"""

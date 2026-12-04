@@ -28,9 +28,11 @@ def endpoint(monkeypatch):
               'voices': [{'id': 'voice'}], 'description_timeline': [{'chapter': 1, 'phrase': 130}]}
     clean = Mock(return_value='A pumpkin-headed figure with a bark body.')
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.description_cleanup', SimpleNamespace(simplify_description=clean))
-    save = Mock()
-    model = SimpleNamespace(get_character=Mock(side_effect=lambda *_: deepcopy(record)), save_character=save)
+    update = Mock(side_effect=lambda _chapter, _tag, changes: record.update(deepcopy(changes)) or deepcopy(record))
+    model = SimpleNamespace(get_book_character=Mock(side_effect=lambda *_: deepcopy(record)),
+                            update_book_character=update)
     fn = load_function(ROOT / 'views.py', dict(__package__='artifact_editor.characters', characters=model,
+        _update_book_character=lambda chapter, tag, changes: model.update_book_character(chapter, tag, changes),
         request=request, g=g, log=Mock(), htmx=SimpleNamespace(character_description_response=lambda _c, _t, desc: desc)))
     app = Flask(__name__)
     app.config['TESTING'] = True
@@ -38,18 +40,18 @@ def endpoint(monkeypatch):
     def context():
         g.chapter = 'chapter'
     app.add_url_rule('/Jack/simplify', view_func=lambda: fn('Jack'), methods=['POST'])
-    return app.test_client(), record, clean, model, save
+    return app.test_client(), record, clean, model, update
 
 
 def test_uses_current_field_and_preserves_metadata(endpoint):
-    client, record, clean, _, save = endpoint
+    client, record, clean, _, update = endpoint
     response = client.post('/Jack/simplify', data={'description': 'Edited notes with repeats.'})
     assert response.status_code == 200
     clean.assert_called_once_with('Jack Pumpkinhead', 'Edited notes with repeats.')
-    written = save.call_args.args[2]
-    assert written['description'] == clean.return_value
-    assert written['voices'] == record['voices']
-    assert written['description_timeline'] == record['description_timeline']
+    written = update.call_args.args[2]
+    assert written['description'] == 'A pumpkin-headed figure with a bark body.'
+    assert record['voices'] == [{'id': 'voice'}]
+    assert record['description_timeline'] == [{'chapter': 1, 'phrase': 130}]
 
 
 def test_missing_form_field_uses_saved_description(endpoint):
@@ -59,40 +61,41 @@ def test_missing_form_field_uses_saved_description(endpoint):
 
 
 def test_blank_field_is_not_replaced_with_saved_notes(endpoint):
-    client, _, clean, _, save = endpoint
+    client, _, clean, _, update = endpoint
     assert client.post('/Jack/simplify', data={'description': ' '}).status_code == 400
     clean.assert_not_called()
-    save.assert_not_called()
+    update.assert_not_called()
 
 
 def test_model_failure_preserves_existing_description(endpoint):
-    client, _, clean, _, save = endpoint
+    client, _, clean, _, update = endpoint
     clean.side_effect = RuntimeError('Unavailable')
     assert client.post('/Jack/simplify').status_code == 502
-    save.assert_not_called()
+    update.assert_not_called()
 
 
 def test_description_edited_during_generation_is_not_overwritten(endpoint):
-    client, record, clean, _, save = endpoint
+    client, record, clean, _, update = endpoint
     clean.side_effect = lambda *_: (record.update(description='Newer edit.') or 'Cleaned earlier text.')
     assert client.post('/Jack/simplify').status_code == 409
-    save.assert_not_called()
+    update.assert_not_called()
 
 
 def test_other_metadata_edited_during_generation_is_preserved(endpoint):
-    client, record, clean, _, save = endpoint
+    client, record, clean, _, update = endpoint
     clean.side_effect = lambda *_: (record.update(voices=[{'id': 'new voice'}]) or 'Cleaned text.')
     assert client.post('/Jack/simplify').status_code == 200
-    assert save.call_args.args[2]['voices'] == [{'id': 'new voice'}]
+    assert record['voices'] == [{'id': 'new voice'}]
+    assert update.call_args.args[2] == {'description': 'Cleaned text.'}
 
 
 def test_unknown_character_does_not_call_model(endpoint):
-    client, _, clean, model, save = endpoint
-    model.get_character.side_effect = None
-    model.get_character.return_value = None
+    client, _, clean, model, update = endpoint
+    model.get_book_character.side_effect = None
+    model.get_book_character.return_value = None
     assert client.post('/Jack/simplify').status_code == 404
     clean.assert_not_called()
-    save.assert_not_called()
+    update.assert_not_called()
 
 
 @pytest.mark.parametrize('result', [None, '', '  ', 'No description found.'])

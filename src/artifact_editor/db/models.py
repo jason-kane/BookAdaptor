@@ -176,11 +176,9 @@ class MediaAsset(Identity, Timestamps, Base):
 class Character(Identity, Timestamps, Base):
     __tablename__ = "characters"
     __table_args__ = (
-        Index("uq_characters_book_tag", "book_id", "tag", unique=True, postgresql_where=text("chapter_id IS NULL")),
-        Index("uq_characters_chapter_tag", "chapter_id", "tag", unique=True, postgresql_where=text("chapter_id IS NOT NULL")),
+        UniqueConstraint("book_id", "tag", name="uq_characters_book_tag"),
     )
     book_id: Mapped[UUID] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
-    chapter_id: Mapped[UUID | None] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), index=True)
     tag: Mapped[str] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
@@ -212,7 +210,6 @@ class Character(Identity, Timestamps, Base):
         return {**(self.attributes or {}), **read_voice(self), **getattr(self, '_voice_pending', {}),
             "id": str(self.id),
             "book_id": str(self.book_id),
-            "chapter_id": str(self.chapter_id),
             "tag": self.tag,
             "name": self.name,
             "description": self.description,
@@ -299,14 +296,6 @@ class CharacterElevenLabsConfig(Base):
     model_id: Mapped[str] = mapped_column(Text, default='eleven_v4', server_default='eleven_v4')
     stability: Mapped[Decimal] = mapped_column(Numeric, default=.5, server_default='.5')
     similarity_boost: Mapped[Decimal] = mapped_column(Numeric, default=.75, server_default='.75')
-
-
-class ChapterCharacter(Base):
-    __tablename__ = "chapter_characters"
-    chapter_id: Mapped[UUID] = mapped_column(ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
-    character_id: Mapped[UUID] = mapped_column(ForeignKey("characters.id", ondelete="CASCADE"), primary_key=True)
-    overrides: Mapped[dict] = json_object()
-    character: Mapped[Character] = relationship()
 
 
 class Prop(Identity, Timestamps, Base):

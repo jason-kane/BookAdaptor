@@ -54,7 +54,7 @@ def inputs(chapter, production=True):
     Returns:
         A json serializable dictionary containing guidance, plot analysis, characters, and props.
     """
-    from artifact_editor.characters.characters import get_all_characters
+    from artifact_editor.characters.characters import get_book_catalog
     from artifact_editor.props.props import get_all_props
     guidance = ''
     analysis = {}
@@ -64,7 +64,7 @@ def inputs(chapter, production=True):
         analysis = load_plot_analysis(chapter)
 
     characters = {}
-    all_characters = get_all_characters(chapter)
+    all_characters = get_book_catalog(chapter)
     for tag, c in all_characters.items():
         characters[tag] = dict(c)
 
@@ -99,7 +99,7 @@ def legacy_checkpoint(chapter, config):
     """Adopt only an older report whose committed plan and source still match."""
     from .director import plan_snapshot, plot_beat_requires_motion
     from .plot_outline import load_plot_analysis, load_director_guidance
-    from artifact_editor.characters.characters import get_all_characters
+    from artifact_editor.characters.characters import get_book_catalog
     target = path(chapter).with_name('director-review.json')
     try:
         report = json.loads(target.read_text(encoding='utf-8'))
@@ -109,7 +109,7 @@ def legacy_checkpoint(chapter, config):
     if not analysis or report.get('status') not in {'blocked', 'approved', 'reviewed'}:
         return {}
     from .director_action import visual_supports_quote
-    catalog = {**get_all_characters(chapter, is_global=True), **get_all_characters(chapter)}
+    catalog = get_book_catalog(chapter)
     plan = plan_snapshot(chapter, catalog)
     def normalized(value):
         if isinstance(value, str):

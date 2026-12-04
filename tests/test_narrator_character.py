@@ -56,7 +56,7 @@ def test_bulk_generation_requires_narrator_book_opt_in(policy, tmp_path, monkeyp
     chapter.chapterdir = 'Author/Book/chapter/0001'
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters', SimpleNamespace(
-        get_all_characters=lambda *a, **kw: {'Narrator': {'name': 'Narrator', 'is_visible': True}},
+        get_book_catalog=lambda *a, **kw: {'Narrator': {'name': 'Narrator', 'is_visible': True}},
         _appearance_description=lambda value: value or ''))
     monkeypatch.setattr(appearance_counts, 'appearance_counts', lambda *a, **kw: {'Narrator': {'visual': 5}})
     assert references.pending_references(chapter) == []
@@ -72,7 +72,8 @@ def test_toggle_saves_boolean_in_book_config_without_changing_other_fields(value
     node.decorator_list = []
     book = SimpleNamespace(config={'default_style': 'existing'}, save_config=Mock())
     panel = Mock(return_value='updated book panel')
-    scope = dict(request=request, Book=Mock(return_value=book), Author=lambda name: name, characters_panel=panel)
+    scope = dict(request=request, Book=Mock(return_value=book), Author=lambda name: name, characters_panel=panel,
+                 character_store=SimpleNamespace(get_book_character=lambda *args: object()))
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), scope)
     with Flask(__name__).test_request_context(method='POST', data={'narrator_is_character': value}):
         assert scope['set_narrator_is_character']('Author', 'Book') == 'updated book panel'
@@ -111,7 +112,7 @@ def test_scene_generation_allows_narrator_only_with_book_opt_in(policy):
     llm.json_prompt.return_value = ['Narrator', 'Tip']
     scope = dict(Tag=object, get_image_narration_context=lambda _: 'Context',
                  get_text_to_next=lambda **kw: 'Excerpt', llm=llm, log=Mock(),
-                 characters=SimpleNamespace(get_all_characters=lambda _: catalog,
+                 characters=SimpleNamespace(get_book_catalog=lambda _: catalog,
                      resolve_character_tag=lambda records, name: name if name in records else None))
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), scope)
     image = BeautifulSoup('<image index="0"/>', 'xml').image

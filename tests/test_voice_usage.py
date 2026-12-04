@@ -39,7 +39,7 @@ def test_assignments_mark_solo_and_specific_elevenlabs_but_not_cast(tmp_path, mo
         sidecar.write_text(json.dumps({'cast': cast}))
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters',
-                        SimpleNamespace(get_all_characters=lambda c, is_global=False: records if is_global else {}))
+                        SimpleNamespace(get_book_catalog=lambda c: records))
     usage = assignments(chapter)
     assert usage == {'elevenlabs:v1': {'A': 'Alice'}, 'elevenlabs:v2': {'B': 'Bob'}, 'source:Solo': {'C': 'Carol'}}
     assert usage_label(usage, 'elevenlabs:v1', 'B') == ' · Used by Alice'

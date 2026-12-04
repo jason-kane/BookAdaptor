@@ -17,7 +17,7 @@ from flask import (
 log = logger.log(__name__)
 
 bp = Blueprint(
-    'scene', 
+    'scene',
     __name__,
     template_folder=os.path.join(
         os.path.dirname(__file__),
@@ -143,7 +143,7 @@ def generate_camera(image_index=0):
 def save_camera(image_index=0):
     """
     The camera angle combobox has changed.  The new value is in the form data
-    'camera' and must be one of the values in const.py CAMERA_CHOICES.  
+    'camera' and must be one of the values in const.py CAMERA_CHOICES.
     """
     log.info(f"{request.form}")
     image_xml = g.chapter.get_image(image_index)
@@ -159,10 +159,10 @@ def set_lighting(image_index, aspect):
     """
     One of the lighting aspect comboboxes has changed.
     The Form Data we expect is:
-    
+
     lighting_{aspect}: the new value for this aspect of lighting
 
-    'value' and must be one of the values in the corresponding choices in const.py.  
+    'value' and must be one of the values in the corresponding choices in const.py.
     """
     log.info(f"{request.form}")
     image_index = int(image_index)
@@ -202,7 +202,7 @@ def generate_lighting(image_index=0):
 # Scene Characters
 def _update_scene_characters(chapter, image_xml, selected):
     """Keep focus on a character that is still present in the image."""
-    records = characters.get_all_characters(chapter)
+    records = characters.get_book_catalog(chapter)
 
     def identity(name):
         return characters.resolve_character_tag(records, name) or name.strip()
@@ -230,7 +230,7 @@ def save_scene_characters(image_index=0):
     # if the key is "scene_characters", we want to join the values with a comma
     # otherwise, we just want the first value
     scene_characters = request.form.getlist("scene_characters")
-    
+
     log.info(f"Processing scene_characters={scene_characters}")
     _update_scene_characters(g.chapter, image_xml, scene_characters)
 
@@ -243,7 +243,7 @@ def save_scene_characters(image_index=0):
 @bp.route("characters", methods=["POST"])
 def generate_scene_characters(image_index=0):
     image_xml = g.chapter.get_image(image_index)
-    
+
     scene_characters = scene.generate_scene_characters(g.chapter, image_xml)
     log.info(f"Scene characters: {scene_characters}")
 
@@ -266,7 +266,7 @@ def generate_character_description(image_index=0):
     """
     image_index = int(image_index)
     image_xml = g.chapter.get_image(image_index)
-    
+
     character_tag = request.form["character"]
 
     character_dict = characters.get_character(g.chapter, character_tag)
@@ -347,9 +347,9 @@ def copy_previous_character_description(image_index=0):
 @bp.route("set_character_pose", methods=["PUT"])
 def set_character_pose(image_index):
     """
-    expects 'character' and 'pose' in the form data.  
-    
-    The character is the tag of the character, e.g. 'alice'.  
+    expects 'character' and 'pose' in the form data.
+
+    The character is the tag of the character, e.g. 'alice'.
     The pose is one of the values in const.py POSE_CHOICES.
     """
     chapter = g.chapter
@@ -368,12 +368,12 @@ def set_character_pose(image_index):
 @bp.route("generate_character_pose", methods=["POST"])
 def generate_character_pose(image_index):
     """
-    expects 'character' and 'pose' in the form data.  
-    
-    The character is the tag of the character, e.g. 'alice'.  
+    expects 'character' and 'pose' in the form data.
+
+    The character is the tag of the character, e.g. 'alice'.
     The pose is one of the values in const.py POSE_CHOICES.
     """
-    image_index = int(image_index) 
+    image_index = int(image_index)
     character_tag = request.form.get("character")
 
     image_xml = g.chapter.get_image(image_index)
@@ -395,8 +395,8 @@ def set_character_location(image_index):
     chapter = g.chapter
 
     character = request.form.get("character")
-    location = request.form.get("location")    
-    
+    location = request.form.get("location")
+
     image_xml = g.chapter.get_image(image_index)
 
     # if the key is "scene_characters", we want to join the values with a comma
@@ -525,7 +525,7 @@ def copy_from_previous(image_index=0):
 
     image_xml = g.chapter.get_image(image_index)
     paragraph = image_xml.find_parent("paragraph")
-    
+
     if image_index > 0:
         prev_image = g.chapter.get_image(image_index - 1)
         for key in prev_image.attrs.keys():

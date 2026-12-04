@@ -158,7 +158,7 @@ def test_add_all_metadata_only_processes_images_without_stills(monkeypatch, tmp_
     monkeypatch.setitem(__import__('sys').modules, 'gpu_tasks',
                         SimpleNamespace(gpu_label=SimpleNamespace(set=Mock())))
     function = load_function('src/artifact_editor/images/images.py', 'generate_missing_metadata', dict(
-        characters=SimpleNamespace(get_all_characters=Mock()), Lock=Lock,
+        characters=SimpleNamespace(get_book_catalog=Mock()), Lock=Lock,
         ThreadPoolExecutor=ThreadPoolExecutor, as_completed=as_completed, copy_context=copy_context,
         copy=copy, deepcopy=deepcopy, reuse_existing_image=reuse,
         generate_metadata_from_text=metadata, generate_image_description=description))

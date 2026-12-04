@@ -34,13 +34,18 @@ def test_names_cannot_escape_the_library(name):
         control.component(name)
 
 
-def test_book_and_chapter_discovery_and_public_character_fields(library):
+def test_book_and_chapter_discovery_and_public_character_fields(library, monkeypatch):
     assert control.list_books()['books'] == [{'author': 'Author', 'title': 'Book', 'chapters': [1]}]
     assert control.chapter_identity('Author', 'Book', 1).number == 1
     with pytest.raises(ValueError):
         control.chapter_identity('Author', 'Book', True)
     with pytest.raises(ValueError):
         control.chapter_identity('Author', 'Book', 2)
+    class CharacterRecord(dict):
+        def as_dict(self): return dict(self)
+    monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters',
+        SimpleNamespace(get_book_catalog=lambda _: {'Narrator': CharacterRecord(
+            tag='Narrator', name='Narrator', tts_engine='source:Paul Harvey', private='not exposed')}))
     record = control.list_characters('Author', 'Book')['characters'][0]
     assert record['tts_engine'] == 'source:Paul Harvey'
     assert 'private' not in record
@@ -62,6 +67,8 @@ def test_character_submission_calls_the_shared_web_command(library, monkeypatch)
     import artifact_editor.characters.jobs as jobs
     submit = Mock(return_value={'job_id': 'queued'})
     monkeypatch.setattr(jobs, 'enqueue_audio_regeneration', submit)
+    monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters',
+        SimpleNamespace(get_book_character=lambda _, tag: {'tag': 'Narrator', 'tts_engine': 'source:Paul Harvey'} if tag == 'Narrator' else None))
     redis = Mock()
     redis.__enter__ = Mock(return_value=redis)
     redis.__exit__ = Mock(return_value=False)
@@ -81,11 +88,15 @@ def test_chapter_actions_are_allowlisted_before_book_or_queue_access():
 
 def test_shared_voice_command_validates_before_saving(library, monkeypatch):
     from artifact_editor.characters.jobs import set_voice
-    record = {'tag': 'Narrator', 'tts_engine': 'kokoro'}
-    save = Mock()
+    class CharacterRecord(dict):
+        def as_dict(self): return dict(self)
+    record = CharacterRecord(tag='Narrator', tts_engine='kokoro')
+    save = Mock(side_effect=lambda chapter, tag, changes: (record.update(changes), record)[1])
     get = Mock(return_value=record)
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters',
-        SimpleNamespace(get_character=get, save_character=save))
+        SimpleNamespace(get_book_character=get, update_book_character=save))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.characters.audio',
+        SimpleNamespace(invalidate_changed_voice=Mock()))
     monkeypatch.setitem(sys.modules, 'artifact_editor.tts.source_audio',
         SimpleNamespace(sources=lambda _, tag=None: ['Paul Harvey']))
     ch = control.chapter_identity('Author', 'Book', 1)
@@ -95,7 +106,7 @@ def test_shared_voice_command_validates_before_saving(library, monkeypatch):
     save.assert_not_called()
     result = set_voice(ch, 'Narrator', 'source:Paul Harvey')
     assert result['tts_engine'] == 'source:Paul Harvey'
-    save.assert_called_once_with(ch, 'Narrator', record)
+    save.assert_called_once_with(ch, 'Narrator', {'tts_engine': 'source:Paul Harvey'})
 
 
 def test_job_lookup_skips_heartbeat_and_pending_keys(monkeypatch):

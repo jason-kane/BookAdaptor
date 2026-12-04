@@ -29,7 +29,7 @@ def my_url_defaults(endpoint, values):
 
 @bp.url_value_preprocessor
 def my_url_value_preprocessor(endpoint, values):
-    chapter_url_value_preprocessor(endpoint, values) 
+    chapter_url_value_preprocessor(endpoint, values)
 
 
 def as_branch_name(name) -> str:
@@ -49,24 +49,24 @@ def save():
 
     with open(".github_token", "w") as h:
         h.write(github_token)
-    
+
     commit_message = request.form.get("commit_message")
 
     # clone the repo to a temporary directory
     with tempfile.TemporaryDirectory() as tmpdir:
         repo = Repo.clone_from(git_url, tmpdir)
-    
+
         new_branch = as_branch_name(f"{g.chapter.author.name}_{g.chapter.title}_chapter_{chapter_number}")
         repo.git.checkout('HEAD', b=new_branch)
 
         # copy the chapter's files into the repo
         # chapter directory
         repo_chapter_dir = os.path.join(
-            tmpdir, 
-            "library", 
-            g.chapter.author.name, 
-            g.chapter.title, 
-            "chapter", 
+            tmpdir,
+            "library",
+            g.chapter.author.name,
+            g.chapter.title,
+            "chapter",
             f"{chapter_number:04}"
         )
 
@@ -74,12 +74,11 @@ def save():
             os.path.join(repo_chapter_dir, g.chapter.language),
             exist_ok=True
         )
-        
+
         # git doesn't care about directories, we're fine there.
         for fn in [
             'camera_portrait.png',
             'camera_widescreen.png',
-            'characters.json',
             'config.json',
             'cover.png',
             'masterplan.json',
@@ -99,7 +98,7 @@ def save():
 
         for paragraph in chapter.paragraphs():
             paragraph['index'] = int(paragraph['index'])
-            
+
             os.makedirs(
                 os.path.join(
                     repo_chapter_dir,
@@ -137,18 +136,18 @@ def save():
                         pronunciation_path,
                         os.path.join(
                             repo_chapter_dir,
-                            "paragraphs", 
+                            "paragraphs",
                             f"{paragraph['index']:06}",
                             pronunciation
                         )
                     )
-        
+
             # animation?
             # sources?
             # transitions?
 
         repo.index.add([repo_chapter_dir])
-        
+
         # commit the changes
         repo.index.commit(commit_message)
 
@@ -171,11 +170,11 @@ def save():
 
         # return a link to the pull request
         return f"Pull request created: {pr.html_url}"
-       
+
 
 
 @bp.route("/")
-def base():   
+def base():
     github_token = ""
     if os.path.exists(".github_token"):
         with open(".github_token", "r") as h:

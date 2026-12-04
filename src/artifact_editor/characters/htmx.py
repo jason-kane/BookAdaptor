@@ -13,8 +13,7 @@ from markupsafe import escape
 import audio_effects
 from .voices import KOKORO_VOICES
 from .characters import (
-    get_global_character,
-    get_all_characters,
+    get_book_catalog,
     condense_description,
     save_character,
     book_audio_durations,
@@ -149,7 +148,7 @@ def character_description_response(chapter, character_name, description):
     )
 
     return f"""
-    <wa-textarea 
+    <wa-textarea
         label="Description"
         name="description"
         id="{character_name}_description"
@@ -254,11 +253,11 @@ def accent_selector(
         character_tag=character_tag,
     )
 
-    out = f"""<wa-select 
-        label="Accent" 
+    out = f"""<wa-select
+        label="Accent"
         name="accent"
         value="{accent}"
-        hx-target="#{character_tag}_engine" 
+        hx-target="#{character_tag}_engine"
         hx-post="{set_accent_url}"
         hx-trigger="change">"""
 
@@ -293,11 +292,11 @@ def language_selector(chapter, character, character_tag, gender="all", language=
     gender = character.get("voice_gender", _voice_gender(character))
     language = character.get("voice_language", _voice_language(chapter, character))
 
-    out = f"""<wa-select 
+    out = f"""<wa-select
         label="Language"
         value="{language}"
         name="language"
-        hx-target="#{character_tag}_engine" 
+        hx-target="#{character_tag}_engine"
         hx-post="{set_language_url}"
         hx-trigger="change">"""
 
@@ -325,16 +324,16 @@ def gender_selector(chapter, character, character_tag):
 
     gender = _voice_gender(character)
 
-    return f"""<wa-select 
-        label="Gender" 
-        value="{gender}" 
-        name="gender" 
-        hx-target="#{character_tag}_engine" 
+    return f"""<wa-select
+        label="Gender"
+        value="{gender}"
+        name="gender"
+        hx-target="#{character_tag}_engine"
         hx-post="{set_voice_gender_url}"
         hx-trigger="change">
         <wa-option value="all">All</wa-option>
         <wa-option value="male">Male</wa-option>
-        <wa-option value="female">Female</wa-option>                        
+        <wa-option value="female">Female</wa-option>
     </wa-select>"""
 
 
@@ -365,7 +364,7 @@ def get_character_effects(chapter, character_name, character: dict | None = None
         <div class="wa-cluster wa-align-items-end">
             {effects_selector}
 
-            <wa-button 
+            <wa-button
                 hx-post="{url_for('library.book.chapter.characters.htmx_add_effect_to_character', character_tag=character_name, **chapter.kwargs)}"
                 hx-target="#{character_name}_effects"
                 hx-include="#{character_name}_effect_selector"
@@ -392,7 +391,7 @@ def single_voice_mixer(chapter, character_tag, voice_id, voice_name, voice_stren
             name="{voice_id}"
             orientation="vertical"
             value="{voice_strength}"
-            label="{voice_name}" 
+            label="{voice_name}"
             hx-put="{set_voice_strength_url}"
             hx-trigger="change"
             hx-target="#{character_tag}_{voice_id}_mixer"
@@ -403,7 +402,7 @@ def single_voice_mixer(chapter, character_tag, voice_id, voice_name, voice_stren
             step="1"
             with-tooltip
             with-markers>
-        </wa-slider> 
+        </wa-slider>
     """
     return mixer
 
@@ -425,8 +424,8 @@ def voice_blender(
     tts_engine = character.get("tts_engine") or "kokoro"
 
     if all_voices:
-        mixer = f"""<div 
-            id='{character_tag}_voice_selection_panel' 
+        mixer = f"""<div
+            id='{character_tag}_voice_selection_panel'
             class='wa-cluster'
         >"""
 
@@ -517,13 +516,13 @@ def voice_blender(
                     <wa-icon src="/static/fontawesome7/svgs/solid/refresh.svg" label="Generate"></wa-icon>
                 </wa-button>
 
-                <audio 
+                <audio
                     id="{character_tag}_audio_player"
                     hx-on::after-swap="console.log('loading...'); this.load(); this.play()"
                     controls
                 >
                 {audio_sample_source}
-                </audio> 
+                </audio>
             </div>
         </div>
     </form>"""
@@ -536,12 +535,12 @@ def voice_blender(
 
     kokoro_controls = f"""
                 <div class="wa-cluster wa-align-items-end">
-                    {gender_selector(chapter, character, character_tag)} 
-                    {language_selector(chapter, character, character_tag)} 
+                    {gender_selector(chapter, character, character_tag)}
+                    {language_selector(chapter, character, character_tag)}
                     {accent_selector(chapter, character, character_tag)}
                     {voice_selector(chapter, character, character_tag)}
 
-                    <wa-button 
+                    <wa-button
                         hx-post="{add_voice_url}"
                         hx-include="#{character_tag}_voice_selector"
                         hx-target="#character_{character_tag}"
@@ -679,7 +678,7 @@ def character_pronunciation_widget(chapter, tag, pronunciation):
         <span slot="reference">Early</span>
         <span slot="reference">Late</span>
         <span slot="reference">Now</span>
-    </wa-slider>  
+    </wa-slider>
     """
 
 
@@ -698,7 +697,7 @@ def regenerate_audio_control(chapter, tag, message=""):
     </div>"""
 
 
-def character_data(chapter, character, book_scope=False):
+def character_data(chapter, character, whole_book=False):
     """
     Full edit block for a single character.
     None for an invalid character
@@ -766,9 +765,10 @@ def character_data(chapter, character, book_scope=False):
 
     tts_engine = character.tts_engine or "kokoro"
     from artifact_editor.characters.appearance_counts import appearance_summary, character_has_voice, character_is_visible
-    appearances = appearance_summary(chapter, character.tag, book_scope)
+    appearances = appearance_summary(chapter, character.tag, whole_book)
     audio_duration_html = ""
-    if book_scope:
+    audio_duration_html = ""
+    if whole_book:
         seconds = book_audio_durations(chapter).get(character.tag, 0)
         hours, remainder = divmod(round(seconds), 3600)
         minutes, remaining_seconds = divmod(remainder, 60)
@@ -777,8 +777,8 @@ def character_data(chapter, character, book_scope=False):
             f'{hours}:{minutes:02d}:{remaining_seconds:02d}</p>'
         )
 
-    has_voice = character_has_voice(chapter, character, book_scope)
-    is_visible = character_is_visible(chapter, character, book_scope)
+    has_voice = character_has_voice(chapter, character, whole_book)
+    is_visible = character_is_visible(chapter, character, whole_book)
     blender = voice_blender(
         chapter=chapter,
         character=character,
@@ -830,15 +830,15 @@ def character_data(chapter, character, book_scope=False):
         <wa-tab panel="character-name">Character Name</wa-tab>
         <wa-tab-panel name="character-name">
             <wa-input label="Character Name" name="name" value="{character.name}"
-                hx-post="{url_for('library.book.rename_book_character', author=chapter.author.name, title=chapter.title, character_tag=character.tag) if book_scope else url_for('library.book.chapter.characters.set_name', **chapter.kwargs, character_tag=character.tag)}"
+                hx-post="{url_for('library.book.rename_book_character', author=chapter.author.name, title=chapter.title, character_tag=character.tag)}"
                 hx-trigger="change delay:500ms"
-                hx-target="{'#character_' + character.tag if book_scope else '#' + character.tag + '_scope'}"
-                hx-swap="{'outerHTML' if book_scope else 'innerHTML'}"></wa-input>
+                hx-target="'#character_' + character.tag"
+                hx-swap="'outerHTML'"></wa-input>
         </wa-tab-panel>'''
     if not is_narrator or narrator_character:
         identity_tabs += f'''<wa-tab panel="character-aliases">Aliases</wa-tab>
         <wa-tab-panel name="character-aliases">
-            {render_template('character_aliases.html', chapter=chapter, character=character, tag=character.tag, catalog=get_all_characters(chapter, is_global=book_scope), book_scope=book_scope)}
+            {render_template('character_aliases.html', chapter=chapter, character=character, tag=character.tag, catalog=get_book_catalog(chapter))}
         </wa-tab-panel>'''
     identity_tabs += '</wa-tab-group>'
 
@@ -875,8 +875,8 @@ def character_data(chapter, character, book_scope=False):
     """ if has_voice else ""
 
     return f"""
-    <div 
-        style="border: {'none' if book_scope else '1px solid #e0e0e0'}; padding: 16px; border-radius: var(--wa-border-radius-m); position: relative; {panel_background}"
+    <div
+        style="border: none; padding: 16px; border-radius: var(--wa-border-radius-m); position: relative; {panel_background}"
         id="character_{character.tag}"
         data-character-panel
         class="wa-stack"
@@ -884,8 +884,8 @@ def character_data(chapter, character, book_scope=False):
         <wa-button class="trashcan" type="button" size="small" variant="danger" appearance="plain" pill
             aria-label="Delete character" title="Delete character"
             style="position: absolute; top: 8px; right: 8px; z-index: 1"
-            hx-delete="{url_for('library.book.delete_book_character', author=chapter.author.name, title=chapter.title, character_tag=character.tag) if book_scope else url_for('library.book.chapter.characters.delete_character', **chapter.kwargs, character_tag=tag)}"
-            hx-target="{'#book-characters-panel' if book_scope else '#character_cards'}" hx-include="#{character.tag}_scope"
+            hx-delete="{url_for('library.book.delete_book_character', author=chapter.author.name, title=chapter.title, character_tag=character.tag)}"
+            hx-target="#book-characters-panel"
             hx-swap="outerHTML transition:true">
             <wa-icon name="trash" aria-hidden="true"></wa-icon>
         </wa-button>
@@ -937,7 +937,7 @@ def character_data(chapter, character, book_scope=False):
                     {'disabled' if is_narrator and not narrator_character else ''}
                     hx-post="{url_for('library.book.chapter.characters.set_is_visible', **chapter.kwargs, character_tag=character.tag)}"
                     hx-trigger="change" hx-include="#{character.tag}_scope"
-                    hx-vals='js:{{"is_visible": event.target.checked, "book_scope": {str(book_scope).lower()}}}'
+                    hx-vals='js:{{"is_visible": event.target.checked}}'
                     hx-target="#character_{character.tag}" hx-swap="outerHTML">Is Visible</wa-checkbox>
                 {voice_controls}
                 </div>
@@ -966,7 +966,7 @@ def drift_resolution_widget(chapter):
     <p>These should be so obvious as to make this feel stupid.</p>
     <div class="wa-stack">
     """
-    all_characters = get_all_characters(chapter)
+    all_characters = get_book_catalog(chapter)
     unattached_speakers = set()
     for phrase in chapter.get_xml().find_all("phrase"):
         character_name = phrase.get("speaker")
@@ -995,12 +995,12 @@ def drift_resolution_widget(chapter):
             out += f'<wa-option value="{ character }">{ c['name'] }</wa-option>'
 
         out += f"""  </wa-select>
-               
+
                   <wa-button
                     hx-post="{ url_for('library.book.chapter.characters.drift_resolution', **chapter.kwargs, character_name=speaker) }"
                     hx-target="#character_drift_resolution"
                     hx-swap="outerHTML transition:true">Rename</wa-button>
-                
-                </div>               
+
+                </div>
             </form>
             """

@@ -3,18 +3,18 @@ from collections import defaultdict
 from pathlib import Path
 
 
-def appearance_counts(chapter, book_scope=False):
+def appearance_counts(chapter, whole_book=False):
     from flask import g, has_request_context
     import const
-    from .characters import get_all_characters, resolve_character_tag
+    from .characters import get_book_catalog, resolve_character_tag
     from artifact_editor.chapter.chapter import Chapter
     from artifact_editor.tts.source_audio import tokens
 
-    key = (chapter.bookdir, chapter.number, chapter.language, book_scope)
+    key = (chapter.bookdir, chapter.number, chapter.language, whole_book)
     cache = g.get('character_appearance_counts', {}) if has_request_context() else {}
     if key in cache:
         return cache[key]
-    records = get_all_characters(chapter, is_global=True)
+    records = get_book_catalog(chapter)
 
     def identity(name):
         try:
@@ -24,11 +24,10 @@ def appearance_counts(chapter, book_scope=False):
             return None
 
     numbers = [chapter.number]
-    if book_scope:
-        root = Path(const.LIBRARY_DIR) / chapter.bookdir / 'chapter'
-        if root.is_dir():
-            numbers = sorted({chapter.number} | {int(p.name) for p in root.iterdir()
-                             if p.is_dir() and p.name.isdigit()})
+    root = Path(const.LIBRARY_DIR) / chapter.bookdir / 'chapter'
+    if whole_book and root.is_dir():
+        numbers = sorted({chapter.number} | {int(p.name) for p in root.iterdir()
+                         if p.is_dir() and p.name.isdigit()})
     counts = defaultdict(lambda: {'visual': 0, 'audio': 0})
     for number in numbers:
         local = chapter if number == chapter.number else Chapter(
@@ -52,14 +51,14 @@ def appearance_counts(chapter, book_scope=False):
     return result
 
 
-def appearance_summary(chapter, character_tag, book_scope=False):
-    counts = appearance_counts(chapter, book_scope).get(character_tag, {'visual': 0, 'audio': 0})
-    scope = 'Whole book' if book_scope else f'Chapter {chapter.number}'
-    return f"{scope}: {counts['visual']} visual appearances · {counts['audio']} spoken phrases"
+def appearance_summary(chapter, character_tag, whole_book=False):
+    counts = appearance_counts(chapter, whole_book).get(character_tag, {'visual': 0, 'audio': 0})
+    label = 'Whole book' if whole_book else f'Chapter {chapter.number}'
+    return f"{label}: {counts['visual']} visual appearances · {counts['audio']} spoken phrases"
 
 
-def sort_character_tabs(chapter, catalog, book_scope=False):
-    counts = appearance_counts(chapter, book_scope)
+def sort_character_tabs(chapter, catalog, whole_book=False):
+    counts = appearance_counts(chapter, whole_book)
     def key(item):
         tag, record = item
         appearances = counts.get(tag, {})
@@ -68,15 +67,15 @@ def sort_character_tabs(chapter, catalog, book_scope=False):
     return dict(sorted(catalog.items(), key=key))
 
 
-def character_has_voice(chapter, character, book_scope=False):
+def character_has_voice(chapter, character, whole_book=False):
     """Honor an explicit choice; otherwise use dialogue in the displayed scope."""
     if 'has_voice' in character:
         return character['has_voice']
-    counts = appearance_counts(chapter, book_scope).get(character['tag'], {})
+    counts = appearance_counts(chapter, whole_book).get(character['tag'], {})
     return counts.get('audio', 0) > 0
 
 
-def character_is_visible(chapter, character, book_scope=False, counts=None):
+def character_is_visible(chapter, character, whole_book=False, counts=None):
     """Use the explicit choice, otherwise derive visibility from illustration usage."""
     if character['tag'] == 'Narrator':
         from .narrator import narrator_is_character
@@ -84,5 +83,5 @@ def character_is_visible(chapter, character, book_scope=False, counts=None):
             return False
     if 'is_visible' in character:
         return character['is_visible']
-    counts = appearance_counts(chapter, book_scope) if counts is None else counts
+    counts = appearance_counts(chapter, whole_book) if counts is None else counts
     return counts.get(character['tag'], {}).get('visual', 0) > 0
