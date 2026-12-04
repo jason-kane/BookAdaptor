@@ -47,3 +47,25 @@ If a timeline job stays at “Submitting…”, first check whether the WebSocke
 service recognizes the action and whether a persisted job/queue entry exists.
 Do not assume this means the model is processing slowly. This previously
 happened when Assign Characters was added without restarting `websocket`.
+
+## Running the test suites
+
+Run the full Python and JavaScript unit suites from the **Tests** page in Home
+(`http://localhost:8080/tests/`) using **Run unit tests**. This launches the
+isolated `test_unit` Compose container and writes its logs, JUnit report, and
+coverage output under the ignored `test-runs/unit/<run-id>/` directory. The
+page shows live progress and links to the completed report. The unit suite runs
+with no network access and a temporary `/active` directory.
+
+Build or rebuild the unit and browser test runners when their dependencies or
+Dockerfiles change:
+
+```sh
+BUILDX_BUILDER=default docker compose --profile test build test_unit test_ui
+```
+
+The `test_ui` runner is launched from the same Tests page with **Run UI tests**;
+choose **Full journey** or **Editing checks** there. Start runs through Home so
+it can assign a run ID, create the results record, and publish the container's
+status and reports. The runner entrypoint expects those run arguments and is
+not intended to be invoked with a bare `docker compose run test_unit`.
