@@ -13,7 +13,6 @@ from functools import lru_cache
 from threading import Lock
 
 import redis
-from ascii_magic import AsciiArt
 from bs4 import BeautifulSoup, Tag
 from flask import url_for
 from PIL import Image, UnidentifiedImageError
@@ -52,34 +51,6 @@ CLAIM_SETTING_LENGTH = 40
 TIME_OF_DAY_CHOICES = scene_const.TIME_OF_DAY_CHOICES
 CAMERA_CHOICES = scene_const.CAMERA_CHOICES
 POSE_CHOICES = scene_const.POSE_CHOICES
-
-
-def text_to_clip_prompt(image, paragraph, text_to_next, t5_prompt=""):
-    prompt_fn = os.path.abspath(
-        os.path.join(
-            const.LIBRARY_DIR,
-            paragraph.attrs["dir"],
-            f"img_{image.attrs["fragdex"]}.prompt",
-        )
-    )
-
-    clip_prompt = text_to_image_clip_prompt(
-        text=text_to_next,
-        paragraph_text=get_surrounding_paragraphs(paragraph),
-        t5_prompt=t5_prompt,
-        prompt_fn=prompt_fn,
-    )
-
-    # strip and dedupe
-    clip_prompt = ",".join(
-        list(
-            # set comprehension to remove duplicates
-            {keyword.strip() for keyword in clip_prompt.split(",")}
-        )
-    )
-
-    image.attrs["clip_prompt"] = clip_prompt
-    return clip_prompt
 
 
 def assign_paragraph_dir_and_index(soup, chapterdir):
@@ -542,7 +513,7 @@ def generate_metadata_setting(image_xml, force=False):
     return image_xml.attrs.get("setting")
 
 
-def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, build_clip=False, all_props=None):
+def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, all_props=None):
     # Accept older callers that still pass the book directory explicitly.
     bookdir = image_or_bookdir if image_xml is not None else None
     if image_xml is None:
@@ -686,28 +657,6 @@ def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, b
                                                 else display_names[match.group()]), prompt)
 
     image_xml.attrs["prompt"] = prompt
-
-    if build_clip:
-        # build the clip prompt based on the t5 prompt and the surrounding text
-        image_xml.attrs["clip_prompt"] = text_to_image_clip_prompt(
-            text=image_xml.attrs["t5_prompt"],
-            paragraph_text=get_image_narration_context(image_xml),
-            t5_prompt=image_xml.attrs["t5_prompt"],
-            prompt_fn=os.path.abspath(
-                os.path.join(
-                    const.LIBRARY_DIR,
-                    mybook.soup.find("paragraph").attrs["dir"].lstrip("/"),
-                    f"img_{image_xml.attrs['fragdex']}.prompt",
-                )
-            ),
-        )
-
-        # pass the clip BACK through the style filter, otherwise it gets
-        # too diluted.
-        if prompt_filter:
-            image_xml.attrs["clip_prompt"] = prompt_filter.format(
-                prompt=image_xml.attrs["clip_prompt"]
-            )
 
 
 def OBSOLETE_generate_metadata_scene_characters(mybook, image_xml, chapterdir, force=False):
@@ -1613,87 +1562,10 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
     return animation_prompt.strip()
 
 
-def text_to_image_clip_prompt(text, paragraph_text, t5_prompt, prompt_fn):
-    if os.path.exists(prompt_fn):
-        os.unlink(prompt_fn)
-
-    with open("drawing.fifo", "a") as fifo:
-        fifo.write(
-            json.dumps(
-                [
-                    "text_to_image_clip_prompt",
-                    text,
-                    paragraph_text,
-                    t5_prompt,
-                    prompt_fn,
-                ]
-            )
-            + "\n\n"
-        )
-
-    log.info(f"Waiting for {prompt_fn} to generate...")
-    wait_for(prompt_fn)
-
-    if os.path.exists(prompt_fn):
-        log.info("Prompt file exists!")
-        with open(prompt_fn, "r") as h:
-            prompt = h.read()
-    return prompt
-
-
 def get_image_fn(prompt, loras, paragraph_dir, image_index, randomized=True):
     tag = get_tag(prompt, loras, randomized=randomized)
     image_fn = os.path.join(paragraph_dir, f"img_{image_index}_{tag}.png")
     return image_fn
-
-
-def get_flux_image(image_fn="", clip_prompt="", t5_prompt="", force=False):
-    """
-    FLUX based image generation with seperate CLIP and T5 prompts.
-    """
-    log.info(f"get_flux_image({image_fn=}, {clip_prompt=}, {t5_prompt=})")
-
-    if not force and os.path.exists(image_fn):
-        log.debug(f"Re-using existing image {image_fn}")
-        image = load_image(image_fn)
-        return image, False
-    else:
-        log.debug(f"Image {image_fn} does not exist.")
-
-    log.info(f"({force}) Creating new image {image_fn}")
-
-    # open the "draw a new AI image" fifo.  So this is just prompt-drawing
-    # as a simple service.  dump a properly formatted string (json list of
-    # the prompt text and a string for the path and filename of the image
-    # you want to write) to the FIFO.  The service side reads one entry at a
-    # time, renders it, writes it to disk then starts the next entry.  Perfectly
-    # suited to a local rough render with modest GPU support.
-    #
-
-    if os.path.exists(image_fn + ".tmp.png"):
-        os.unlink(image_fn + ".tmp.png")
-
-    # fmt: off
-    redis.Redis(host="redis").rpush("gpu_tasks", json.dumps(["get_flux_image", image_fn + ".tmp.png", clip_prompt, t5_prompt]))
-    # fmt: on
-
-    log.debug(f"Waiting for {image_fn}.tmp.png to generate...")
-    wait_for(image_fn + ".tmp.png")
-    log.debug("Image Exists!")
-    # give the image a moment to finish writing, when the sequence is
-    # too tight we get truncated images.
-    time.sleep(0.5)
-
-    image = load_image(image_fn + ".tmp.png")
-
-    # image.save(image_fn)
-    # os.unlink(image_fn + ".tmp.png")
-    shutil.move(image_fn + ".tmp.png", image_fn)
-
-    my_art = AsciiArt.from_pillow_image(image)
-    my_art.to_terminal()
-
-    return image, True
 
 
 def assign_fragdex_and_index(chapter):
@@ -2219,68 +2091,6 @@ def zmi_regenerate_image(
     image_module().generate_image(image_xml)
     mybook.save_xml()
 
-    # get_flux_image(
-    #     image_fn=os.path.join(
-    #         const.LIBRARY_DIR,
-    #         image_fn
-    #     ),
-    #     clip_prompt=clip_prompt,
-    #     t5_prompt=t5_prompt,
-    #     force=False
-    # )
-
-
-def tmi_regenerate_image(
-    mybook,
-    author,
-    title,
-    chapter,
-    image_xml,
-    chapterdir,
-    bookdir,
-):
-    """
-    FIXME
-    flux-specific pipeline
-    """
-    generate_metadata_from_text(
-        chapterdir,
-        image_xml,
-        force_all=True,
-    )
-    mybook.save_xml()
-
-    # start with all global characters
-    all_characters = characters.get_book_catalog(chapter)
-
-    # update with all chapter-specific characters
-
-
-    build_replacement_prompt(all_characters, image_xml)
-    mybook.save_xml()
-
-    clip_prompt = image_xml.attrs.get("clip_prompt", "")
-    t5_prompt = image_xml.attrs.get("t5_prompt", "")
-
-    paragraph = image_xml.find_parent("paragraph")
-
-    image_fn = get_image_fn(
-        prompt=f"{clip_prompt}_{t5_prompt}",
-        loras=[],
-        paragraph_dir=paragraph.attrs["dir"],
-        image_index=image_xml.attrs["index"],
-    )
-    image_xml.attrs["src"] = image_fn
-
-    get_flux_image(
-        image_fn=os.path.join(const.LIBRARY_DIR, image_fn),
-        clip_prompt=clip_prompt,
-        t5_prompt=t5_prompt,
-        force=False,
-    )
-
-    mybook.save_xml()
-
 
 def text_to_image_prompt(text, paragraph_text, meta_prompt="", prompt_fn=None):
     """
@@ -2340,5 +2150,5 @@ def text_to_prompt(image, paragraph, text_to_next, enhanced=False):
                 ),
             )
 
-    image.attrs["t5_prompt"] = prompt
+    image.attrs["prompt"] = prompt
     return prompt

@@ -145,68 +145,6 @@ class RetryableError(Exception):
     pass
 
 
-def _text_to_image_clip_prompt(text, paragraph_text, t5_prompt, prompt_fn):
-    ai = llm.Qwen2_1_5B_Instruct()
-    
-    background = ai.str_prompt(
-        prompt=f"Describe the setting for this paragraph of text {paragraph_text}"
-    )
-
-    foreground = ai.str_prompt(
-        prompt=f"To draw a quality, detailed illustration of this paragraph what must be included: {paragraph_text}"
-    )
-
-    meta_prompt = (
-        f"Create a CLIP sequence of comma separated keywords to help instruct another AI to draw a detailed image based on the phrase: \"{text}\". "
-        f"The detailed prompt for this image is: {t5_prompt}. "
-        f"Respond with a JSON list of keywords."
-        f"Consider both the background: {background} and foreground: {foreground}. "
-        f"Make sure to consider important details from the paragraph context: \"{paragraph_text}\".\n"
-        "Response must be a valid JSON list."
-    )
-
-    log.info('submitting prompt: %s', meta_prompt)
-    clip_prompt = ai.json_prompt(meta_prompt)
-    log.info('raw clip_prompt: %s', clip_prompt)
-
-    # dedupe but don't change the order
-    seen = set()
-    for x in clip_prompt:
-        # sometimes we get a nested list, just flatten it.
-        if isinstance(x, list):
-            if isinstance(x[0], str):
-                x = ','.join(x)
-        elif isinstance(x, dict):
-            # there are plenty of ways this could go..
-            if 'Keyword' in x.keys():
-                x = x['Keyword']
-            elif 'background' in x.keys() or 'foreground' in x.keys():
-                x = x.get('background', []) + x.get('foreground', [])
-            else:
-                # this will often be acceptable
-                try:
-                    x = str(" ".join(x.values()))
-                except TypeError as e:
-                    log.error('Error processing clip_prompt item %s: %s', x, e)
-                    raise RetryableError
-
-        x = x.strip()
-        if not x or x in seen:
-            continue
-        seen.add(x)
-
-    clip_prompt = ','.join(seen)
-    
-    # snip off any leading or trailing commas and whitespace.
-    #clip_prompt = clip_prompt.strip(',').strip()
-
-    with open(prompt_fn, "w") as h:
-        h.write(clip_prompt)
-
-    log.info('final clip_prompt: %s', clip_prompt)
-    return clip_prompt
-
-
 def _text_to_image_prompt_gemma(text, paragraph_text, meta_prompt, prompt_fn):
     """
     Lets try throwing this at Gemma

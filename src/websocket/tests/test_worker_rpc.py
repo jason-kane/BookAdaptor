@@ -132,10 +132,13 @@ def test_web_client_closes_on_failure(monkeypatch, response, error):
 
 def test_worker_calls_locally_without_websocket(monkeypatch):
     monkeypatch.setenv("VIDEO_WORKER_PROCESS", "1")
-    execute = MagicMock(return_value=["token"])
-    monkeypatch.setattr(worker_operations, "execute", execute)
-    assert worker_client.call_worker("t5_tokens", text="hello") == ["token"]
-    execute.assert_called_once_with("t5_tokens", {"text": "hello"})
+    execute = MagicMock(return_value=[{"text": "hello"}])
+    monkeypatch.setattr(worker_operations, "execute_isolated", execute)
+    service = MagicMock()
+    monkeypatch.setattr("gpu_service.use_gpu_service", service)
+    assert worker_client.call_worker("sentences", text="hello") == [{"text": "hello"}]
+    execute.assert_called_once_with("sentences", {"text": "hello"})
+    service.assert_called_once_with(None, "python")
 
 
 def test_worker_publishes_errors_and_expires_results(monkeypatch):

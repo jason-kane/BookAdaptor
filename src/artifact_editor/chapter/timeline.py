@@ -513,7 +513,6 @@ def detach_all_images(chapter):
 
         image.attrs.pop("src", None)
         image.attrs.pop("prompt", None)
-        image.attrs.pop("clip_prompt", None)
         image.attrs.pop("styled_prompt", None)
         for key in list(image.attrs):
             if key != "description" and key.endswith("_description"):
@@ -632,7 +631,7 @@ def remove_all_image_metadata(chapter):
     """Clear generated scene details and prompts while preserving assets and timing."""
     fields = {
         "style", "setting", "tod", "camera", "scene_characters", "focus_character",
-        "description", "animation_prompt", "prompt", "t5_prompt", "clip_prompt",
+        "description", "animation_prompt", "prompt",
         "styled_prompt", "negative_prompt", "styled",
     }
     character_suffixes = ("_pose", "_location", "_action", "_motivation", "_description")

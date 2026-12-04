@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import time
 
-import httpx
 import torch
 from ascii_magic import AsciiArt
 from diffusers import (
@@ -20,7 +19,6 @@ from diffusers import (
     StableDiffusion3Pipeline,
     StableDiffusionPipeline,
 )
-from openai import AzureOpenAI, BadRequestError
 from PIL import (
     Image,
     ImageDraw,
@@ -36,7 +34,6 @@ import logger
 
 log = logger.log(__name__)
 
-TEXT_TO_IMAGE = "flux-schnell"
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 POPPY_FPS = 25
@@ -218,127 +215,6 @@ def disabled_safety_checker(images, clip_input):
         return images, False
 
 
-
-def local_flux_schnell(
-        clip_prompt,  # short prompt 
-        t5_prompt=None,  # longer, more detailed prompt
-    ):
-
-    quantization_config = BitsAndBytesConfig(load_in_8bit=True)
-    if t5_prompt is None:
-        t5_prompt = clip_prompt
-
-    model_id = "black-forest-labs/FLUX.1-schnell"    #needs 4 steps only - it is faster than the dev version as the name implies
-    
-    text_encoder = T5EncoderModel.from_pretrained(
-        model_id,
-        subfolder="text_encoder_2",
-        quantization_config=quantization_config,
-        torch_dtype=torch.bfloat16   #bfloat16 and normal float16 both work - former gives a warning but seems to work                                
-    )
-
-    pipe = DiffusionPipeline.from_pretrained(
-        model_id, 
-        torch_dtype=torch.bfloat16,   #bfloat16 and float16 both work, must match the T5               
-        text_encoder_2=text_encoder,
-        device_map="balanced", 
-        max_memory={0:"11GiB", "cpu":"48GiB"},
-    )
-    #
-    # pipe.enable_xformers_memory_efficient_attention()
-    # not compatible with transformer_flux
-    #
-    pipe.safety_checker = disabled_safety_checker
-    pipe.vae.enable_tiling()   #less memory usage at VAE time
-
-    log.info(f'Using {clip_prompt=} and {t5_prompt=} to generate a new image...')
-    image = pipe(
-        clip_prompt,
-        prompt_2=t5_prompt,
-        num_images_per_prompt=1,
-        guidance_scale=0.0,    #must be 0.0 for schnell version, dev version can be as per SD                                                         
-        num_inference_steps=4,  #only need 4 for schnell version, dev version needs 50 or so                                                      
-        max_sequence_length=256,  #relates to the T5 encoder - text_encoder_2 - max 256 for schnell                                                   
-        generator=torch.Generator("cpu").manual_seed(int(random.randrange(4294967294)))
-    ).images[0]
-    
-    del pipe
-    del text_encoder
-    gc.collect()
-
-    torch.cuda.empty_cache()
-    torch.cuda.ipc_collect()
-    return image
-
-
-def local_flux(prompt):
-    from diffusers import AutoencoderKL, FlowMatchEulerDiscreteScheduler, FluxPipeline
-    from diffusers.models.transformers.transformer_flux import FluxTransformer2DModel
-    from diffusers.pipelines.flux.pipeline_flux import FluxPipeline
-    from optimum.quanto import freeze, qfloat8, qint4, quantize
-    from transformers import (
-        CLIPTextModel,
-        CLIPTokenizer,
-        T5EncoderModel,
-        T5TokenizerFast,
-    )
-
-    bfl_repo = "black-forest-labs/FLUX.1-dev"
-    #adapter_id = "alimama-creative/FLUX.1-Turbo-Alpha"
-    # revision = "refs/pr/1"
-    dtype = torch.bfloat16
-
-    scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(bfl_repo, subfolder="scheduler")
-    text_encoder = CLIPTextModel.from_pretrained("openai/clip-vit-large-patch14", torch_dtype=dtype)
-    tokenizer = CLIPTokenizer.from_pretrained("openai/clip-vit-large-patch14", torch_dtype=dtype)
-    text_encoder_2 = T5EncoderModel.from_pretrained(bfl_repo, subfolder="text_encoder_2", torch_dtype=dtype)
-    tokenizer_2 = T5TokenizerFast.from_pretrained(bfl_repo, subfolder="tokenizer_2", torch_dtype=dtype)
-    vae = AutoencoderKL.from_pretrained(bfl_repo, subfolder="vae", torch_dtype=dtype)
-    transformer = FluxTransformer2DModel.from_pretrained(bfl_repo, subfolder="transformer", torch_dtype=dtype)
-
-    #pipe.enable_model_cpu_offload() #save some VRAM by offloading the model to CPU. Remove this if you have enough GPU power
-    # pipe.load_lora_weights(adapter_id)
-    # pipe.fuse_lora()
-    quantize(transformer, weights=qfloat8)
-    # quantize(transformer, weights=qint4, exclude=[
-    #     "proj_out", "x_embedder", "norm_out", "context_embedder"
-    # ])
-    freeze(transformer)
-
-    quantize(text_encoder_2, weights=qfloat8)
-    freeze(text_encoder_2)
-
-    pipe = FluxPipeline(
-        scheduler=scheduler,
-        text_encoder=text_encoder,
-        tokenizer=tokenizer,
-        text_encoder_2=text_encoder_2,
-        tokenizer_2=tokenizer_2,
-        vae=vae,
-        transformer=transformer,
-    )
-    # pipe.text_encoder_2 = text_encoder_2
-    # pipe.transformer = transformer
-    pipe.enable_model_cpu_offload()
-    # pipe.enable_sequential_cpu_offload()
-    pipe = pipe.to("cuda")
-    
-    generator = torch.Generator().manual_seed(12345)
-
-    image = pipe(
-        prompt,
-        height=1024,
-        width=1024,
-        guidance_scale=3.5,
-        num_inference_steps=8,
-        max_sequence_length=512,
-        generator=generator
-    ).images[0]
-    
-    image.resize(const.IMG_TARGET_WIDTH, const.IMG_TARGET_HEIGHT)
-    return image
-
-
 def local_diffusion_14(prompt):
     """
     About the same speed as Meissonic (5 minutes +/-)
@@ -424,133 +300,6 @@ def local_diffusion_3(prompt):
     return image
 
 
-def get_dalle_client():
-    return AzureOpenAI(
-        api_version="2024-02-01",
-        api_key=const.EMILYD_API_KEY,
-        azure_endpoint=const.EMILYD_ENDPOINT
-    )
-
-
-
-def _get_image(text, image_path, detailed_prompt=None, negative_prompt=None):
-    success = False
-    lasterr = ValueError
-
-    prompt = text
-    text = text.replace('!', '')  # dalle doesn't seem to like exclaimations
-    wordcount = len(text.split())
-    if wordcount == 1:
-        # do a word-party image when we get a single word 'phrase'
-        log.info('Word party!')
-        prompt = f"In an amusing but wild and unhinged style present the letter sequence '{text}'"
-    else:
-        log.info(f"len(text.split()) = {wordcount}")
-    
-    log.info(f'Using engine: {TEXT_TO_IMAGE}')
-
-    if TEXT_TO_IMAGE == "flux":
-        # no negative prompt support
-        image = local_flux(prompt)
-        image.save(image_path, )
-        return image
-
-    elif TEXT_TO_IMAGE == "flux-schnell":
-        # no negative prompt support
-        image = local_flux_schnell(
-            prompt,
-            t5_prompt=detailed_prompt,
-        )
-        os.makedirs(os.path.dirname(image_path), exist_ok=True)
-        image.save(image_path)
-        return image
-
-    elif TEXT_TO_IMAGE == "stable-diffusion":
-        # can't do this in parallel.  this is gonna be slow. using a lock.
-
-        with open('.lock', "w+") as f:
-            # Acquire exclusive lock
-            success = False
-            while not success:
-                try:
-                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-                    try:
-                        image = local_diffusion_3(prompt)
-                        resized = image.resize((const.IMG_TARGET_WIDTH, const.IMG_TARGET_HEIGHT))
-                        resized.save(image_path)
-                        success = True
-                    except Exception as err:
-                        log.error(err)
-                        time.sleep(random.randrange(10, 40))
-                except IOError as e:
-                    log.info('Unable to lock: %s', e)
-                    time.sleep(random.randrange(2, 20))
-                finally:
-                    # Release the lock
-                    fcntl.flock(f, fcntl.LOCK_UN)
-
-        return image
-
-    elif TEXT_TO_IMAGE == "dall-e":
-        # will still fallback to local stable-diffusion
-        dalle_client = get_dalle_client()
-
-        try:
-            log.info(f'$$$ Drawing: {prompt}')
-            result = dalle_client.images.generate(
-                model="dalle3", # the name of your DALL-E 3 deployment
-                prompt=prompt,
-                n=1
-            )
-            success = True
-            
-        except BadRequestError as err:
-            if err.status_code == 400:
-                e = err.response.json()
-
-                cf = e['error'].get('inner_error', {}).get('content_filter_results', {})
-                for content_filter in cf:
-                    log.error(f'{content_filter}: {cf[content_filter]["filtered"]}')
-
-                log.error("BadRequestError: %s" % e)
-                image = local_diffusion_3(prompt)
-                resized = image.resize((const.IMG_TARGET_WIDTH, const.IMG_TARGET_HEIGHT))
-                resized.save(image_path)
-                return resized
-
-    if not success:
-        log.warning(f'{text=}')
-        raise lasterr
-
-    image_url = result.data[0].url  # extract image URL from response
-    generated_image = httpx.get(image_url).content  # download the image
-    with open(image_path, "wb") as image_file:
-        log.info(f'Saving as {image_path}')
-        image_file.write(generated_image)
-
-    image = Image.open(image_path)
-
-    # because it is fun
-    my_art = AsciiArt.from_pillow_image(image)
-    my_art.to_terminal()
-
-    image.load()
-    return image
-
-
-def _get_flux_image(image_path, clip_prompt=None, t5_prompt=None):
-    image = local_flux_schnell(
-        clip_prompt=clip_prompt,
-        t5_prompt=t5_prompt
-    )
-    os.makedirs(os.path.dirname(image_path), exist_ok=True)
-    
-    log.info('Saving image as %s', image_path)
-    image.save(image_path)
-    return image
-
-
 def _prompt_enhance(old_prompt, output_prompt_fn):
     """
     given a prompt, improve it.
@@ -586,8 +335,6 @@ def _prompt_enhance(old_prompt, output_prompt_fn):
     
     print(final_answer)
     return final_answer
-
-
 
 
 def zoom_in_to_frame(prompt, dir, first_frame=0, last_frame=10, step=400):

@@ -33,7 +33,6 @@ class ImagePlan:
         frames: int = 0,
         image: str = '',
         paragraph_dir: str = '',
-        clip_prompt: str = '',
         prompt: str = '',
         fullscreen: bool = True,
         tags: dict[str, bool] | None = None,
@@ -46,7 +45,6 @@ class ImagePlan:
         self.end_frame = start_frame + frames - 1
         self.image = image
         self.paragraph_dir = paragraph_dir
-        self.clip_prompt = clip_prompt
         self.prompt = prompt
         self.fullscreen = fullscreen
         if tags is None:
@@ -66,7 +64,6 @@ class ImagePlan:
             "end_frame": self.end_frame,
             "image": self.image,
             "paragraph_dir": self.paragraph_dir,
-            "clip_prompt": self.clip_prompt,
             "prompt": self.prompt,
             "fullscreen": self.fullscreen,
             "tags": self.tags,
@@ -363,7 +360,6 @@ def generate_masterplan(chapter: Chapter, force: bool=False) -> Plan:
                                 "paragraph_dir": chapter.get_paragraph_dir(
                                     as_int(paragraph.attrs.get("index"))
                                 ),
-                                "clip_prompt": as_str(fragment.attrs.get("clip_prompt", "")),
                                 "prompt": as_str(fragment.attrs.get("prompt", "")),
                                 "fullscreen": as_str(fragment.attrs.get("fullscreen", "false")).lower() == "true" or not tags.get('has-text', True),
                                 "tags": tags,
@@ -563,7 +559,6 @@ def frame_to_word(masterplan: Masterplan, frame_index: int) -> WordPlan| None:
             return word
 
     return None
-
 
 
 def from_frame(masterplan: Masterplan, frame_index:int) -> tuple[WordPlan| None, ImagePlan| None]:

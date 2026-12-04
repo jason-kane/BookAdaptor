@@ -2,7 +2,7 @@
 import base64
 from functools import lru_cache
 
-OPERATIONS = frozenset({"sentences", "whisper_ipa", "t5_tokens"})
+OPERATIONS = frozenset({"sentences", "whisper_ipa"})
 
 
 @lru_cache(maxsize=1)
@@ -26,18 +26,10 @@ def whisper_model():
     return WhisperProcessor.from_pretrained(name), model, WhisperFeatureExtractor.from_pretrained(name)
 
 
-@lru_cache(maxsize=1)
-def tokenizer():
-    from transformers import T5Tokenizer
-    return T5Tokenizer.from_pretrained("t5-small")
-
-
 def execute(operation, arguments):
     if operation == "sentences":
         return [{"text": sent.text, "text_with_ws": sent.text_with_ws}
                 for sent in sentence_model()(arguments["text"]).sents]
-    if operation == "t5_tokens":
-        return tokenizer().tokenize(arguments["text"])
     if operation == "whisper_ipa":
         import numpy as np
         import torch

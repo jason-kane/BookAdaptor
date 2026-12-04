@@ -51,7 +51,7 @@ def urls():
         ('phrases/views.py', 'reset_audio_cache_json', 'phrases', '/phrases'),
         ('phrases/views.py', 'audio_try_cmu_dict', 'phrases', '/phrases'),
         ('phrases/pronunciation/views.py', 'find_unpronouncable_words', 'phrases.pronunciation', '/phrases/pronunciation'),
-        ('images/views.py', 'create_t5_prompt', 'images', '/images'),
+        ('images/views.py', 'create_prompt', 'images', '/images'),
         ('images/views.py', 'set_meta_prompt', 'images', '/images'),
         ('images/views.py', 'generate_meta', 'images', '/images'),
         ('images/views.py', 'save_style', 'images', '/images'),
@@ -91,7 +91,7 @@ def test_audio_actions_use_registered_endpoint(urls, module, function, endpoint)
 
 
 @pytest.mark.parametrize('function,endpoint', [
-    ('create_prompt_button', 'images.create_t5_prompt'),
+    ('create_prompt_button', 'images.create_prompt'),
     ('meta_prompt', 'images.set_meta_prompt'),
     ('copy_from_previous_button', 'images.scene.copy_from_previous'),
 ])

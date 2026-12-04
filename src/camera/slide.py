@@ -237,7 +237,6 @@ class Slide(Camera):
         #     "camera_slide_frames": "44",
         #     "camera_slide_start_x": "65",
         #     "camera_slide_start_y": "29",
-        #     "clip_prompt": "north,Mombi,rivers,Tip,Gillikins,pumpkin head,mountains,Land of Oz,village of Mombi,forests",
         #     "focus_character": "Tip",
         #     "fragdex": "0",
         #     "frames": "44",
@@ -246,7 +245,6 @@ class Slide(Camera):
         #     "recenter_y1": "72",
         #     "setting": "Country of the Gillikins",
         #     "src": "img_2_image001.jpg",
-        #     "t5_prompt": 'The front cover of a detailed carved and painted cover of a masterfully crafted leather-bound handmade special edition of "The Marvelous Land of Oz" by "L. Frank Baum".',
         #     "tod": "dawn",
         # }
         #

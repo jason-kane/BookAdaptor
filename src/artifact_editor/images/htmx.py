@@ -240,7 +240,6 @@ def generate_all_animations_button(chapter):
     return out
 
 
-
 def generate_missing_image_metadata_button():
     return tools.generic_button(
         url_for("library.book.chapter.images.generate_missing_image_metadata"),
@@ -1317,7 +1316,7 @@ def scene_to_prompt_button(chapter, image_xml):
 def create_prompt_button(chapter, image_xml):
     button_id = "create-prompt-button"
     url = url_for(
-        "library.book.chapter.images.create_t5_prompt",
+        "library.book.chapter.images.create_prompt",
         image_index=image_xml.attrs["index"], **chapter.kwargs,
     )
 
@@ -1327,7 +1326,7 @@ def create_prompt_button(chapter, image_xml):
     id="{button_id}"
     hx-post="{url}"
     hx-target="#prompt"
-    hx-swap="none"
+    hx-swap="innerHTML"
     hx-on::before-request="beforeRequest(this,event)"
     hx-on::after-request="afterRequest(this,event)"
     variant="brand"
@@ -1532,13 +1531,6 @@ def scene_tab_panel(chapter, image_index, image_xml):
     """
     the old cruft at the bottom of the image page
     """
-    # a little backward compatability
-    if (
-        image_xml.attrs.get("t5_prompt", "") == ""
-        and image_xml.attrs.get("prompt", "") != ""
-    ):
-        image_xml.attrs["t5_prompt"] = image_xml.attrs["prompt"]
-
     imageurl = f"{chapter.url}/images/{image_xml.attrs['index']}"
 
     prompt_buttons = [
@@ -1562,38 +1554,11 @@ def scene_tab_panel(chapter, image_index, image_xml):
         tools.generic_button(
             imageurl,
             category=None,
-            tag="create_clip_prompt",
-            cosmetic="Create CLIP Prompt",
-            include="#prompt-textareas",
-            target="#prompt-textareas",
-            tooltip="Create a new prompt based on this portion of the story",
-        ),
-        # tools.generic_button(
-        #     imageurl,
-        #     category=None,
-        #     tag="create_t5_prompt",
-        #     cosmetic="Create T5 Prompt",
-        #     include="#prompt-textareas",
-        #     target="#prompt-textareas",
-        #     tooltip="Create a new prompt based on this portion of the story",
-        # ),
-        tools.generic_button(
-            imageurl,
-            category=None,
-            tag="rightsize_t5_prompt",
-            cosmetic="Rightsize T5 Prompt",
-            include="#prompt-textareas",
-            target="#prompt-textareas",
-            tooltip="Condense/Expand the prompt first the available window.",
-        ),
-        tools.generic_button(
-            imageurl,
-            category=None,
             tag="copy_previous",
             cosmetic="Copy Previous",
             include="#prompt-textareas",
             target="#prompt-textareas",
-            tooltip="Copy the previous clip/t5 prompt",
+            tooltip="Copy the previous prompt",
         ),
     ]
 

@@ -339,7 +339,8 @@ def test_delete_removes_all_languages_for_numbered_chapter(chapter, engine):
         assert all(session.get(m.Image, identity) is None for identity in identities)
 
 
-def test_legacy_upgrade_during_import_has_no_filesystem_cleanup(chapter, engine):
+@pytest.mark.parametrize("existing_prompt", ["", ' prompt="Current prompt"'])
+def test_legacy_upgrade_during_import_has_no_filesystem_cleanup(chapter, engine, existing_prompt):
     import ast
     import os
     import shutil
@@ -354,11 +355,14 @@ def test_legacy_upgrade_during_import_has_no_filesystem_cleanup(chapter, engine)
     chapter.get_paragraph_dir = lambda index: str(chapter.path.parent / 'paragraphs' / str(index))
     old_animation = Path(chapter.get_paragraph_dir(9)) / 'animation' / 'old-bug,'
     old_animation.mkdir(parents=True)
-    chapter.path.write_text(XML.replace('version="1.1"', 'version="0"'))
+    chapter.path.write_text(XML.replace('version="1.1"', 'version="0"').replace(
+        '<image ', '<image t5_prompt="Legacy prose" clip_prompt="old,tags"' + existing_prompt + ' '))
     original = chapter.path.read_bytes()
     tree = storage.load_content(chapter, engine=engine,
         upgrade=lambda c, tree: namespace['xml_upgrade'](c, tree, migrate_files=False))
     assert tree.chapter['version'] == '1.1'
+    assert tree.image['prompt'] == ('Current prompt' if existing_prompt else 'Legacy prose')
+    assert 't5_prompt' not in tree.image.attrs and 'clip_prompt' not in tree.image.attrs
     assert old_animation.is_dir()
     assert chapter.path.read_bytes() == original
 

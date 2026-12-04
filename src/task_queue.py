@@ -82,7 +82,7 @@ def task_provider(task: Mapping[str, Any]) -> str:
     if task.get("action") == "gpu_service_switch":
         return task.get("target_provider") or ("llama" if task.get("service_to") == "Llama" else "comfyui")
     if task.get("action") == "worker_rpc":
-        return "none" if task.get("operation") == "t5_tokens" else "python"
+        return "python"
     if task.get("action") == "worker_reset":
         return "none"
     return "llama" if task.get("action") in LLAMA_TASK_ACTIONS else "comfyui"

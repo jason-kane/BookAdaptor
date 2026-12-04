@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 
 IMAGE_FIELDS = {
     'description', 'setting', 'tod', 'camera', 'scene_characters', 'focus_character',
-    'scene_props', 'prompt', 'clip_prompt', 't5_prompt', 'animation_prompt',
+    'scene_props', 'prompt', 'animation_prompt',
     'extension_prompt', 'meta_prompt',
 }
 STRUCTURE_KEY = '__director_structure__'
@@ -218,7 +218,7 @@ def review_schema(chapter, character_tags, targets=None):
                    'properties': {
                        field: {'type': 'string', 'maxLength': (
                            1600 if field in {'animation_prompt', 'extension_prompt'} else
-                           900 if field in {'description', 'prompt', 'clip_prompt', 't5_prompt'} else 500)}
+                           900 if field in {'description', 'prompt'} else 500)}
                        for field in sorted(fields)}}
         if kind == 'image':
             # Editing a still description alone cannot repair an animation
@@ -680,13 +680,9 @@ def _apply_patches(draft, patches, catalog, props):
         if target.name == 'scene' and changes:
             changed_scenes.add(str(target['index']))
         if target.name == 'image' and target.get('workflow_image_template') != SOURCE_WORKFLOW:
-            visual_changes = set(changes) - {'animation_prompt', 'extension_prompt', 'prompt', 'clip_prompt', 't5_prompt'}
+            visual_changes = set(changes) - {'animation_prompt', 'extension_prompt', 'prompt'}
             if visual_changes and 'prompt' not in changes:
                 build_replacement_prompt(catalog, target, all_props=props)
-            if visual_changes:
-                for field in ('clip_prompt', 't5_prompt'):
-                    if field not in changes:
-                        target.attrs.pop(field, None)
 
     # Scene settings feed both structured workflows and legacy prompt strings.
     # Refresh inherited still prompts so a rebuild cannot reuse the old backdrop.
@@ -701,9 +697,6 @@ def _apply_patches(draft, patches, catalog, props):
         supplied = explicit.get(str(image['index']), {})
         if 'prompt' not in supplied:
             build_replacement_prompt(catalog, image, all_props=props)
-        for field in ('clip_prompt', 't5_prompt'):
-            if field not in supplied:
-                image.attrs.pop(field, None)
 
 
 def _commit_draft(chapter, draft, original, catalog, *, strict=False):

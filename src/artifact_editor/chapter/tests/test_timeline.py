@@ -445,7 +445,7 @@ class TimelineTests(unittest.TestCase):
                      'Alice_pose': 'standing', 'Alice_action': 'looking',
                      'Alice_location': 'left', 'Alice_description': 'Tall',
                      'Alice_motivation': 'curious', 'animation_prompt': 'Blink',
-                     'prompt': 'Old prompt', 't5_prompt': 'Old prose'}
+                     'prompt': 'Old prompt'}
         for image in self.soup.find_all('image'):
             image.attrs.update(generated)
         image = self.soup.find('image', index='4')

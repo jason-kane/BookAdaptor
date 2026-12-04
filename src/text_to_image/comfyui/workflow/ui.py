@@ -12,7 +12,6 @@ import const
 import logger
 from text_to_image.base import TextToImageProviderUI
 from text_to_image.registry import registry
-from PIL import Image
 from artifact_editor import config
 from artifact_editor.images.source import SOURCE_WORKFLOW, source_picker
 
@@ -280,50 +279,6 @@ class ComfyWorkflowUI(TextToImageProviderUI):
         #         <wa-button>Edit Scene</wa-button>
         #     </div>
         # </div>
-
-    def generate_image(self, image_xml, force=False) -> bytes:
-        # the old way, obsolete.
-        clip_prompt = image_xml.attrs.get("clip_prompt", "")
-        t5_prompt = image_xml.attrs.get("t5_prompt", "")
-
-        paragraph = image_xml.getparent("paragraph")
-
-        # fallback to the old "prompt" if there is one
-        if not clip_prompt and not t5_prompt:
-            if "prompt" in image_xml.attrs:
-                clip_prompt = image_xml.attrs["prompt"]
-                t5_prompt = clip_prompt
-                del image_xml.attrs["prompt"]
-                image_xml.attrs["clip_prompt"] = clip_prompt
-                image_xml.attrs["t5_prompt"] = t5_prompt
-
-        image_fn = images.get_image_fn(
-            prompt=f"{clip_prompt}_{t5_prompt}",  # for hash purposes
-            loras=[],
-            paragraph_dir=paragraph.attrs["dir"],
-            image_index=image_xml.attrs["index"],
-        )
-
-        src = os.path.basename(image_fn)
-
-        # retrieve, or build, the image.
-        images.get_flux_image(
-            image_fn=os.path.join(
-                const.LIBRARY_DIR, paragraph.attrs["dir"], os.path.basename(src)
-            ),
-            clip_prompt=clip_prompt,
-            t5_prompt=t5_prompt,
-            force=force,
-        )
-
-        image = Image.open(image_fn)
-        target_size = (const.IMG_TARGET_WIDTH, const.IMG_TARGET_HEIGHT)
-        if image.size != target_size:
-            log.info(f"Resizing image from {image.size} to {target_size}")
-            image = image.resize(target_size)
-            image.save(image_fn)
-
-        image_xml.attrs["src"] = src
 
 
 registry.add(ComfyWorkflowUI)

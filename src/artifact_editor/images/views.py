@@ -116,9 +116,6 @@ def scope_chapter_image_panel(response):
     return response
 
 
-MIN_TOKENS = 128
-MAX_TOKENS = 256
-
 # library.book.chapter.image.comfyui_workflow_choose
 
 
@@ -598,7 +595,9 @@ def rebuild_prompt(image_index=0):
     log.info(f"{request.form}")
     image_index = int(image_index)
 
-    image_xml = g.chapter.get_xml().findAll("image")[image_index]
+    image_xml = g.chapter.get_image(image_index)
+    if image_xml is None:
+        return "Image no longer exists; reload the chapter.", 404
     log.info("Rebuilding prompts for image:")
     log.info(f"""
     <{image_xml.name}
@@ -637,127 +636,18 @@ def save_style(image_index=0):
     return "", 200
 
 
-@bp.route("/<int:image_index>/actions/create_clip_prompt", methods=["POST"])
-def create_clip_prompt(image_index=0):
-    log.info(f"{request.form}")
-    image_xml = g.chapter.get_xml().findAll("image")[image_index]
-    paragraph = image_xml.find_parent("paragraph")
-
-    prompt_fn = os.path.abspath(
-        os.path.join(
-            const.LIBRARY_DIR,
-            g.chapter.get_paragraph_dir(paragraph.attrs["index"]),
-            f"img_{image_xml.attrs['fragdex']}.prompt",
-        )
-    )
-
-    # use meta_prompt combined with the text to try and generate an image_xml prompt.
-    # this is cringe, it drops most of the provided detail and makes up stupid stuff.
-    paragraph_text = get_surrounding_paragraphs(paragraph, context_min=400)
-
-    # create the t5 prompt based on the selected and paragraph text only if it
-    # doesn't already exist.
-    t5_prompt = image_xml.attrs.get("t5_prompt", "")
-    if not t5_prompt:
-        # kwargs don't work here (yet)
-        # gpu.text._text_to_image_prompt(text, paragraph_text, meta_prompt, prompt_fn):
-        t5_prompt = llm.trigger_llm_task_str(
-            "text_to_image_prompt",  # text,
-            paragraph_text,  # paragraph_text
-            "",  # meta_prompt
-            prompt_fn,  # prompt_fn
-        )
-
-        image_xml.attrs["t5_prompt"] = t5_prompt
-
-    text_to_next = get_text_to_next(
-        image_xml=image_xml, next_image_xml=image_xml.find_next("image")
-    )
-
-    # Now rebuild the CLIP prompt
-    clip_prompt = images.text_to_image_clip_prompt(
-        text=text_to_next,
-        paragraph_text=paragraph_text,
-        t5_prompt=t5_prompt,
-        prompt_fn=prompt_fn,
-    )
-
-    with open(prompt_fn, "w") as h:
-        h.write(
-            json.dumps(
-                {
-                    "t5_prompt": t5_prompt,
-                    "clip_prompt": clip_prompt,
-                }
-            )
-        )
-
-    image_xml.attrs["clip_prompt"] = clip_prompt
-
-    if "prompt" in image_xml.attrs:
-        del image_xml.attrs["prompt"]
-
-    g.chapter.save_image(image_xml)
-
-    return htmx.prompt_panel(g.chapter, image_xml), 200
-
-
 @bp.route("/<int:image_index>/actions/condense_prompt", methods=["POST"])
 def condense_prompt(image_index=0):
-    log.info(f"{request.form}")
-    image_xml = g.chapter.get_xml().findAll("image")[image_index]
-    paragraph = image_xml.find_parent("paragraph")
-
-    prompt_data = None
-    prompt_fn = g.chapter.get_image_prompt_filename(image_xml)
-    if os.path.exists(prompt_fn):
-        with open(prompt_fn, "r") as h:
-            try:
-                prompt_data = json.load(h)
-            except json.JSONDecodeError:
-                log.error(
-                    f"Failed to decode JSON from:\n\n{h.read()}\n\n. Cannot condense an empty prompt."
-                )
-                prompt_data = None
-
-    if prompt_data is None:
-        prompt_data = {
-            "prompt": image_xml.attrs.get("prompt", ""),
-            "clip_prompt": image_xml.attrs.get("clip_prompt", ""),
-        }
-
-        with open(os.path.join(const.LIBRARY_DIR, prompt_fn), "w") as h:
-            h.write(json.dumps(prompt_data))
-
-    text_to_next = get_text_to_next(
-        image_xml=image_xml, next_image_xml=image_xml.find_next_sibling("image")
+    image_xml = g.chapter.get_image(int(image_index))
+    if image_xml is None:
+        return "Image no longer exists; reload the chapter.", 404
+    prompt = llm.str_prompt(
+        image_xml.get("prompt", ""),
+        system_prompt="Tighten this image description while preserving its subjects, setting, "
+            "composition, and style. Return only the revised image prompt.",
     )
-
-    paragraph_text = get_surrounding_paragraphs(paragraph)
-
-    prompt = llm.trigger_llm_task_str(
-        "condense_image_prompt",
-        os.path.join(const.LIBRARY_DIR, prompt_fn),  # full path prompt_fn
-        text_to_next,  # text,
-        paragraph_text,  # paragraph_text
-        "",  # meta_prompt
-    )
-
-    with open(os.path.join(const.LIBRARY_DIR, prompt_fn), "w") as h:
-        h.write(
-            json.dumps(
-                {
-                    "prompt": prompt,
-                    "clip_prompt": prompt_data.get(
-                        "clip_prompt", image_xml.attrs.get("clip_prompt", "")
-                    ),
-                }
-            )
-        )
-
     image_xml.attrs["prompt"] = prompt
     g.chapter.save_image(image_xml)
-
     return htmx.prompt_panel(g.chapter, image_xml), 200
 
 
@@ -792,7 +682,6 @@ def set_fancyprompt(chapter, image_xml: Tag) -> Tag:
         "",  # meta_prompt
     )
 
-    clip_prompt = image_xml.attrs.get("clip_prompt", "")
 
     os.makedirs(os.path.dirname(prompt_fn), exist_ok=True)
     with open(prompt_fn, "w") as h:
@@ -800,13 +689,11 @@ def set_fancyprompt(chapter, image_xml: Tag) -> Tag:
             json.dumps(
                 {
                     "prompt": prompt,
-                    "clip_prompt": clip_prompt,
                 }
             )
         )
 
     image_xml.attrs["prompt"] = prompt
-    image_xml.attrs["clip_prompt"] = clip_prompt
     return image_xml
 
 
@@ -892,11 +779,13 @@ def create_fanciful_prompt(image_index=0):
     return htmx.prompt_panel(g.chapter, image_xml), 200
 
 
-@bp.route("/<int:image_index>/actions/create_t5_prompt", methods=["POST"])
-def create_t5_prompt(image_index=0):
+@bp.route("/<int:image_index>/actions/create_prompt", methods=["POST"])
+def create_prompt(image_index=0):
     log.info(f"{request.form}")
     image_index = int(image_index)
     image_xml = g.chapter.get_image(image_index)
+    if image_xml is None:
+        return "Image no longer exists; reload the chapter.", 404
     paragraph = image_xml.find_parent("paragraph")
 
     prompt_fn = os.path.abspath(
@@ -915,29 +804,23 @@ def create_t5_prompt(image_index=0):
     # this is cringe, it drops most of the provided detail and makes up stupid stuff.
     paragraph_text = get_surrounding_paragraphs(paragraph)
 
-    t5_prompt = llm.trigger_llm_task_str(
-        "text_to_image_prompt",
-        prompt_fn,  # prompt_fn
-        text_to_next,  # text,
-        paragraph_text,  # paragraph_text
-        "",  # meta_prompt
+    prompt = llm.generate_image_prompt(
+        text=text_to_next,
+        paragraph_text=paragraph_text,
+        meta_prompt=image_xml.get("meta_prompt", ""),
     )
 
-    clip_prompt = image_xml.attrs.get("clip_prompt", "")
 
     with open(prompt_fn, "w") as h:
         h.write(
             json.dumps(
                 {
-                    "t5_prompt": t5_prompt,
-                    "clip_prompt": clip_prompt,
+                    "prompt": prompt,
                 }
             )
         )
 
-    image_xml.attrs["prompt"] = t5_prompt
-    image_xml.attrs["t5_prompt"] = t5_prompt
-    image_xml.attrs["clip_prompt"] = clip_prompt
+    image_xml.attrs["prompt"] = prompt
 
     g.chapter.save_image(image_xml)
 
@@ -946,29 +829,16 @@ def create_t5_prompt(image_index=0):
 
 @bp.route("/<int:image_index>/actions/enhance_prompt", methods=["POST"])
 def enhance_prompt(image_index=0):
-    log.info(f"{request.form}")
-    image_index = int(image_index)
-    image_xml = g.chapter.get_image(image_index)
-    paragraph = image_xml.find_parent("paragraph")
-
-    t5_prompt = image_xml.attrs["t5_prompt"]
-
-    # use meta_prompt combined with the text to try and generate an image prompt.
-    # this is cringe, it drops most of the provided detail and makes up stupid stuff.
-    prompt = images.prompt_enhance(
-        prompt=t5_prompt,
-        prompt_fn=os.path.abspath(
-            os.path.join(
-                const.LIBRARY_DIR,
-                paragraph.attrs["dir"].lstrip("/"),
-                f"img_{image_xml.attrs["fragdex"]}.prompt",
-            )
-        ),
+    image_xml = g.chapter.get_image(int(image_index))
+    if image_xml is None:
+        return "Image no longer exists; reload the chapter.", 404
+    prompt = llm.str_prompt(
+        image_xml.get("prompt", ""),
+        system_prompt="Improve this image description with clear visual detail while preserving "
+            "its subjects, setting, composition, and style. Return only the revised image prompt.",
     )
-    image_xml.attrs["t5_prompt"] = prompt
-
+    image_xml.attrs["prompt"] = prompt
     g.chapter.save_image(image_xml)
-
     return htmx.image_strip_centerpiece(g.chapter, image_xml, default="image")
 
 
@@ -1186,66 +1056,12 @@ def copy_previous(image_index=0):
     image_index = int(image_index)
 
     image_xml = g.chapter.get_image(image_index)
-    previous_image = g.chapter.get_image(image_index - 1) if image_index > 0 else None
+    if image_xml is None:
+        return "Image no longer exists; reload the chapter.", 404
+    previous_image = image_xml.find_previous("image")
 
     if previous_image:
-        image_xml.attrs["clip_prompt"] = previous_image.attrs.get("clip_prompt", "")
-        image_xml.attrs["t5_prompt"] = previous_image.attrs.get("t5_prompt", "")
-    g.chapter.save_image(image_xml)
-
-    return htmx.prompt_panel(g.chapter, image_xml), 200
-
-
-# rightsize_t5_prompt
-@bp.route("/<int:image_index>/actions/rightsize_t5_prompt", methods=["POST"])
-def htmx_rightsize_t5_prompt(image_index):
-    """
-    This is called by the prompt textarea to set the prompt for an image.
-    """
-    image_index = int(image_index)
-
-    log.info("Rightsizing T5 prompt", chapter=g.chapter.kwargs, image_index=image_index)
-    image_xml = g.chapter.get_image(image_index)
-
-    t5_prompt = image_xml.attrs.get("t5_prompt", "")
-    if not t5_prompt:
-        return "No T5 prompt to rightsize.", 400
-
-    # we don't even _need_ the tokens, just the length.
-    from worker_client import call_worker
-    tokens = call_worker("t5_tokens", text=t5_prompt)
-    log.info(f"T5 prompt is {len(tokens)} tokens long.")
-
-    adjust_hint = ""
-    if len(tokens) > MAX_TOKENS:
-        adjust_hint = f"This promopt is too long.  It is {len(tokens)} tokens long.  We need to reduce it to {MAX_TOKENS} tokens or less.\n"
-    elif len(tokens) < MIN_TOKENS:
-        adjust_hint = f"This prompt is too short.  It is {len(tokens)} tokens long.  We need to expand it to at least {MIN_TOKENS} tokens.\n"
-
-    prompt = f"""
-        We need to rewrite this:
-
-        ```
-        {t5_prompt}
-        ```
-        {adjust_hint}
-        This needs to be rewritten as a description of an image that we want to draw.  Our description
-        needs to be shorter than {MAX_TOKENS} tokens and include as much of the provided description as possible.
-
-        Return only the rewritten description, with no additional commentary.
-    """
-
-    new_t5_prompt = llm.str_prompt(prompt)
-
-    log.info(f"New T5 prompt: {new_t5_prompt}")
-
-    if len(new_t5_prompt) < 80:
-        return "Failed to rightsize T5 prompt.", 500
-
-    if len(new_t5_prompt) > 500:
-        return "Failed to rightsize T5 prompt.", 500
-
-    image_xml.attrs["t5_prompt"] = new_t5_prompt
+        image_xml.attrs["prompt"] = previous_image.attrs.get("prompt", "")
     g.chapter.save_image(image_xml)
 
     return htmx.prompt_panel(g.chapter, image_xml), 200
@@ -1545,13 +1361,12 @@ def create_new_image(image_index=0, styled=False, force=True):
 
     from artifact_editor.loras import image_selection
     prompt = ""
-    clip_prompt = ""
     image_xml = g.chapter.get_image(image_index)
     if "lora" in request.form:
         image_xml.attrs["loras"] = json.dumps([v for v in request.form.getlist("lora") if v])
     image_selection(g.chapter, image_xml)
 
-    image_model = image_xml.attrs.get("t2i", "flux.schnell")
+    image_model = image_xml.attrs.get("t2i", "comfyui.workflow")
     paragraph = image_xml.find_parent("paragraph")
 
     if styled:
@@ -1598,7 +1413,7 @@ def create_new_image(image_index=0, styled=False, force=True):
     )
 
     with open(prompt_src, "w") as f:
-        f.write(json.dumps({"prompt": prompt, "clip_prompt": clip_prompt}))
+        f.write(json.dumps({"prompt": prompt}))
 
     if request.form.get("tab", "") == "prompt":
         return htmx.prompt_panel(g.chapter, image_xml, with_class="pulse-green"), 201

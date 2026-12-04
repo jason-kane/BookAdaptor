@@ -1881,11 +1881,8 @@ def run_worker_rpc(client, task):
     response = {"job_id": task["job_id"]}
     try:
         from gpu_service import use_gpu_service
-        if task.get("operation") == "t5_tokens":
+        with use_gpu_service(client, "python"):
             response["result"] = execute(task["operation"], task["arguments"])
-        else:
-            with use_gpu_service(client, "python"):
-                response["result"] = execute(task["operation"], task["arguments"])
     except Exception as exc:
         log.exception("Worker RPC failed", operation=task["operation"])
         response["error"] = str(exc)

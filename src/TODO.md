@@ -163,14 +163,6 @@ Sound Effects.  Think knocking on the door at the end of Monkeys Paw.
     DONE Pose/Action should be together
     DONE [Save] for Pose should htmx
     DONE Ability to delete image from previously generated
-    DONE !! Separate T5 and CLIP prompts !!
-        -----------------
-        CLIP Prompt:
-            Think of this as a list of tags, like "red roses, vibrant, close-up, photorealistic". It's ideal for specifying visual elements and artistic styles. 
-
-        T5 Prompt:
-            This is a more elaborate description, like "A vase of red roses sits on a wooden table near a window, bathed in warm afternoon light, photorealistic style". It helps define the scene's context and overall composition. 
-        ----------------
     DONE Draw All Missing Images (untested)
     DONE copy from previous (untested)
 
@@ -178,7 +170,6 @@ Sound Effects.  Think knocking on the door at the end of Monkeys Paw.
     TODO:
         DONE Apply Style targets the selected stable image ID, including reordered/sparse timelines, and handles deleted images without modifying another image.
         Re-Prompt and Redraw All Images (untested)
-        rebuild prompt from Metadata only updates the T5 prompt
         enhance prompt (untested)
 
     

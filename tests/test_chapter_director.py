@@ -1366,7 +1366,7 @@ def test_unrepairable_issue_blocks_generation(director):
 
 def test_metadata_corrections_rebuild_and_recheck_the_actual_image_prompt(director):
     module, chapter, _ = director
-    chapter.soup.image['t5_prompt'] = 'Stale cached prompt'
+    chapter.soup.image['prompt'] = 'Stale cached prompt'
     builder = sys.modules['artifact_editor.images.images'].build_replacement_prompt
     builder.side_effect = lambda catalog, image, **kwargs: image.attrs.update(prompt=image['description'])
     reviews = iter([correction(description='Fox reunited with her cub.'), {'summary': 'Accurate', 'issues': []}])
@@ -1378,7 +1378,6 @@ def test_metadata_corrections_rebuild_and_recheck_the_actual_image_prompt(direct
         return result
     module.direct_chapter(chapter, reviewer=review)
     assert chapter.soup.image['prompt'] == 'Fox reunited with her cub.'
-    assert 't5_prompt' not in chapter.soup.image.attrs
 
 
 def test_long_plan_batches_keep_full_source_and_cover_every_editable_item_once(director):

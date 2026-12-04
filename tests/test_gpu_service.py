@@ -45,11 +45,10 @@ class GPUServiceAdmissionTests(unittest.TestCase):
         switch.assert_not_called()
         client.lock.return_value.release.assert_called_once()
 
-    def test_python_rpc_provider_and_cpu_tokenizer(self):
+    def test_worker_rpc_uses_python_provider(self):
         from task_queue import task_provider
         for operation in ('sentences', 'whisper_ipa'):
             self.assertEqual(task_provider({'action': 'worker_rpc', 'operation': operation}), 'python')
-        self.assertEqual(task_provider({'action': 'worker_rpc', 'operation': 't5_tokens'}), 'none')
         self.assertEqual(task_provider({'provider': 'python'}), 'python')
 
     def test_active_provider_exception_restores_local_context(self):
