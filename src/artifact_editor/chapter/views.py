@@ -328,6 +328,32 @@ def timeline_image_editor(image_index):
     image = g.chapter.get_image(image_index)
     if image is None:
         return "Image no longer exists; reload the chapter", 404
+    if request.method == "POST" and request.form.get("action") == "director_correction":
+        from .director_correction import submit
+        from worker_startup import ensure_worker_services
+        try:
+            ensure_worker_services()
+            record = submit(g.chapter, image_index, request.form.get('feedback', ''),
+                            request.form.get('request_id'),
+                            {'image': request.form.get('scope_image') == 'true',
+                             'animation': request.form.get('scope_animation') == 'true'})
+            if record['status'] == 'queued':
+                task = dict(action='timeline_director_correction', job_id=record['id'],
+                            correction_id=record['id'], author=g.chapter.author.name,
+                            title=g.chapter.title, chapter_number=g.chapter.number,
+                            language=g.chapter.language)
+                import redis
+                client = redis.Redis(host=os.environ.get('REDIS_HOST', 'redis'), decode_responses=True)
+                enqueue_task(client, VIDEO_QUEUE, task, submission_nonce=record['id'])
+            return jsonify(record), 202
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+    if request.method == "GET" and request.args.get('director_correction'):
+        from .director_correction import read
+        try:
+            return jsonify(read(g.chapter, request.args['director_correction']))
+        except (ValueError, FileNotFoundError):
+            return jsonify(error='Correction job not found'), 404
     if request.method == "GET" and request.args.get("fragment") == "extension_redraw":
         from artifact_editor.images.extensions import branch_segments
         return render_template('chapter_timeline_extension_redraw.html', chapter=g.chapter,

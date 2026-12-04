@@ -58,6 +58,12 @@
         data-image-alt="{{ image.get('alt') or image.get('prompt') or 'Chapter image' }}" hx-swap-oob="outerHTML"></span>
     <div class="wa-stack wa-gap-s"
          hx-headers='{{ {"X-Chapter-Image-Panel": image["index"]|string}|tojson }}'>
+        <wa-button type="button" appearance="outlined" data-director-correction-open
+            data-image-index="{{ image['index'] }}"
+            data-image-label="Image {{ image['index'] }}"
+            data-animation-disabled="{{ 'true' if image.get('do_not_animate') == '1' else 'false' }}"
+            data-submit-url="{{ editor_url }}">
+            Director</wa-button>
         {% if image.get('sequence_parent') is not none %}
             {% include 'chapter_timeline_extension_editor.html' %}
         {% else %}

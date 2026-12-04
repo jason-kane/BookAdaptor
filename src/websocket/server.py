@@ -331,6 +331,7 @@ def run_video_job(client, task):
         "chapter_director_rebuild": "Preparing media changed by director",
         "chapter_director": "Preparing director review (no images or video)",
         "chapter_director_changes": "Preparing Director comparisons",
+        "timeline_director_correction": "Preparing focused Director correction",
         "chapter_missing_images": "Preparing missing images",
         "chapter_missing_animations": "Preparing missing animations",
         "chapter_missing_characters": "Finding missing characters",
@@ -498,6 +499,14 @@ def run_video_job(client, task):
                     client, job_id, percent, message))
             report_progress(client, job_id, 100,
                             f"{len(result['proposals'])} Director comparisons ready", "complete")
+            return
+        if task.get("action") == "timeline_director_correction":
+            from artifact_editor.chapter.director_correction import run
+            from query_trace import capture
+            with capture(chapter, job_id):
+                result = run(chapter, task['correction_id'], progress=lambda percent, detail: report_progress(
+                    client, job_id, percent, detail))
+            report_progress(client, job_id, 100, result.get('message', 'Focused Director correction complete'), 'complete')
             return
         if task.get("action") == "chapter_director":
             from artifact_editor.chapter.director import direct_chapter
@@ -761,6 +770,7 @@ def run_video_job(client, task):
             "chapter_director": "Director review",
         "chapter_director_changes": "Director comparisons",
             "chapter_director_rebuild": "Director media rebuild",
+            "timeline_director_correction": "Focused Director correction",
             "chapter_missing_images": "Image generation",
             "chapter_missing_animations": "Animation generation",
             "chapter_missing_characters": "Character extraction",

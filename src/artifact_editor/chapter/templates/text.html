@@ -1182,7 +1182,7 @@
     data-workflow-websocket="{{ websocket_url('/chapter-workflow-ws?' ~ {'author': chapter.author.name, 'title': chapter.title, 'chapter_number': chapter.number, 'language': chapter.language}|urlencode) }}" defer></script>
 <script src="{{ url_for('static', filename='js/custom-scrollbar.js', v='6') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-image-delete.js', v='1') }}" defer></script>
-<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='timeline-dinkus-1') }}" defer></script>
+<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='director-correction-3') }}" defer></script>
 <script src="{{ url_for('static', filename='js/injection-sources.js', v='1') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-typesetting.js', v='3') }}" defer></script>
 <script src="/static/js/chapter-preview-scroll.js?v=7" defer></script>
@@ -1520,6 +1520,24 @@
         <img id="chapter-image-full" alt="Chapter image">
         <wa-button id="chapter-image-next" aria-label="Next image" appearance="plain">❯</wa-button>
     </div>
+</wa-dialog>
+<wa-dialog id="director-correction-dialog" label="Director correction" style="--width: 38rem;">
+    <form id="director-correction-form" data-submit-url-template="">
+        <input type="hidden" name="image_index">
+        <input type="hidden" name="request_id">
+        <p id="director-correction-target"></p>
+        <fieldset class="wa-stack wa-gap-xs">
+            <legend>Apply this correction to</legend>
+            <wa-checkbox name="scope_image" value="true" checked>Image</wa-checkbox>
+            <wa-checkbox name="scope_animation" value="true" checked>Animation</wa-checkbox>
+        </fieldset>
+        <wa-textarea name="feedback" label="What needs correcting?" rows="5" required maxlength="4000"></wa-textarea>
+        <div id="director-correction-status" role="status" aria-live="polite"></div>
+        <div slot="footer" class="wa-cluster wa-gap-s">
+            <wa-button type="button" data-director-cancel>Cancel</wa-button>
+            <wa-button type="submit" variant="brand">Update prompts</wa-button>
+        </div>
+    </form>
 </wa-dialog>
 
 <wa-dialog id="chapter-delete-dialog" label="Delete chapter?" style="--width: 28rem;">

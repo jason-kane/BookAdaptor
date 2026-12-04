@@ -125,6 +125,70 @@ function updateTimelineSegmentOwnership(list) {
     }
 }
 
+// Focused Director correction: bind the modal to the clicked image before the
+// user types so later timeline navigation cannot change the target.
+if (typeof document !== 'undefined') {
+document.addEventListener('click', event => {
+    const button = event.target.closest('[data-director-correction-open]');
+    if (!button) return;
+    const dialog = document.getElementById('director-correction-dialog');
+    const form = document.getElementById('director-correction-form');
+    form.dataset.submitUrl = button.dataset.submitUrl;
+    form.elements.image_index.value = button.dataset.imageIndex;
+    form.elements.request_id.value = crypto.randomUUID();
+    document.getElementById('director-correction-target').textContent = button.dataset.imageLabel;
+    document.getElementById('director-correction-status').textContent = '';
+    form.elements.feedback.value = '';
+    form.querySelector('[name="scope_image"]').checked = true;
+    form.querySelector('[name="scope_animation"]').checked = button.dataset.animationDisabled !== 'true';
+    form.querySelector('[name="scope_animation"]').disabled = button.dataset.animationDisabled === 'true';
+    dialog.show();
+});
+document.addEventListener('click', event => {
+    if (event.target.closest('[data-director-cancel]')) document.getElementById('director-correction-dialog').hide();
+});
+document.addEventListener('submit', async event => {
+    const form = event.target.closest('#director-correction-form');
+    if (!form) return;
+    event.preventDefault();
+    const status = document.getElementById('director-correction-status');
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    status.textContent = 'Submitting correction…';
+    try {
+        const body = new FormData(form);
+        body.set('action', 'director_correction');
+        body.set('scope_image', String(form.querySelector('[name="scope_image"]').checked));
+        body.set('scope_animation', String(form.querySelector('[name="scope_animation"]').checked));
+        const response = await fetch(form.dataset.submitUrl, {method: 'POST', body});
+        const record = await response.json();
+        if (!response.ok) throw new Error(record.error || 'Director request failed');
+        status.textContent = record.message || 'Correction queued';
+        const poll = async () => {
+            const url = new URL(form.dataset.submitUrl, location.href);
+            url.searchParams.set('director_correction', record.id);
+            const latestResponse = await fetch(url, {cache: 'no-store'});
+            const latest = await latestResponse.json();
+            status.textContent = latest.error || latest.message || latest.status;
+            if (latest.status === 'queued' || latest.status === 'running') return setTimeout(poll, 1500);
+            if (latest.status === 'complete') {
+                const editor = document.getElementById(`timeline-image-editor-${form.elements.image_index.value}`);
+                if (editor) htmx.ajax('GET', form.dataset.submitUrl,
+                    {target: editor, swap: 'innerHTML'});
+                status.textContent = `${latest.reason || 'Correction applied.'} Prompts saved; rebuild the affected media when ready.`;
+            } else if (latest.status === 'failed') {
+                form.elements.request_id.value = crypto.randomUUID();
+            }
+            submit.disabled = false;
+        };
+        setTimeout(poll, 1500);
+    } catch (error) {
+        status.textContent = error.message;
+        submit.disabled = false;
+    }
+});
+}
+
 function chooseTimelineWord(panel, word) {
     panel.querySelectorAll('[data-word-cut]').forEach(item => {
         const selected = item === word;
