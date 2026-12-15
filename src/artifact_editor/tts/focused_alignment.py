@@ -175,6 +175,33 @@ def retry_windows(data, title, author, minimum_gap=2, maximum_gap=30, transcript
             pending = []
             previous = key, record
     # No retry extends into unknown trailing credits without a right anchor.
+    # Credits require exact, bounded transcript evidence, independently of
+    # story-gap plans. An absent credit must never consume an introduction.
+    heard_tokens, evidence = [], []
+    for word in transcript_words or []:
+        for token in alignment_tokens(word['text']):
+            heard_tokens.append(token)
+            evidence.append(word)
+    for key, record in list(data['phrases'].items())[:8]:
+        if not record.get('error') or tuple(record.get('tokens', [])) not in headings:
+            continue
+        wanted = alignment_tokens(spoken_record(record))
+        candidates = [(evidence[i]['start'], evidence[i + len(wanted) - 1]['end'])
+                      for i in range(len(heard_tokens) - len(wanted) + 1)
+                      if wanted and heard_tokens[i:i + len(wanted)] == wanted
+                      and 0 <= evidence[i]['start'] < evidence[i + len(wanted) - 1]['end'] <= 60]
+        if len(candidates) != 1:
+            continue
+        begin, end = candidates[0]
+        if end - begin > 8 or end > data['duration']:
+            continue
+        begin, end = max(0, begin - .15), min(data['duration'], end + .15)
+        text = spoken_record(record)
+        identity = [data['audio_sha256'], 'spoken-metadata-v1', key, begin, end, wanted]
+        plans.append({'start': begin, 'end': end, 'keys': [key], 'text': text,
+                      'cache_key': hashlib.sha256(json.dumps(identity).encode()).hexdigest(),
+                      'requires_speech_evidence': False, 'fallback_direct': False,
+                      'metadata_credit': True, 'left_anchor': None, 'right_anchor': None})
     return plans
 
 
@@ -272,6 +299,9 @@ def refine_gaps(manifests, book, output, selected, run, write_json, mfa='mfa', t
     cache = output / 'focused-retries'
     cache.mkdir(exist_ok=True)
     def fallback(data, plan, path, reason):
+        if plan.get('metadata_credit'):
+            write_json(path, {'status': 'rejected', 'reason': reason})
+            return
         metadata = create_fallback(book, data, plan, cache, run)
         if not apply_fallback(data, plan, metadata, book):
             raise ValueError('Could not validate the centered gap audio.')

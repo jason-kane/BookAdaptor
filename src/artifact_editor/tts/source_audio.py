@@ -123,7 +123,7 @@ def alignment_words(words, *, normalize_oh=False, possessives=()):
             index += 1
 
 
-def index_phrases(phrases, words, *, minimum_sentence_coverage=None):
+def index_phrases(phrases, words, *, minimum_sentence_coverage=None, chapter_number=None):
     """Locate sentences monotonically, estimating small gaps between anchors.
 
     MFA words are anchors, not an exact transcript requirement. Introductions
@@ -138,9 +138,22 @@ def index_phrases(phrases, words, *, minimum_sentence_coverage=None):
     expected, spans, sentences = [], [], []
     sentence = 0
     chapter_heading_seen = False
+    numbered_headings = {}
     for phrase_index, phrase in enumerate(phrases):
         start = len(expected)
         text = ' '.join(phrase.itertext())
+        heading = alignment_tokens('chapter ' + text)
+        standalone_heading = (
+            phrase_index < 8
+            and (phrase.get('type') == 'chapter_title'
+                 or tokens(text)[:1] in (['chapter'], ['section']))
+            and chapter_number is not None
+            and (len(tokens(text)) == 1 and heading == ['chapter', str(chapter_number)]
+                 or alignment_tokens(text) in (
+                     ['chapter', str(chapter_number)], ['section', str(chapter_number)])))
+        if standalone_heading:
+            sentence += 1
+            numbered_headings[start] = str(chapter_number)
         # Punctuation inside a quoted word is not a sentence boundary when
         # lowercase text continues the same construction: “Whoa!” means ...
         # Preserve it through splitting, then restore it before tokenizing.
@@ -161,7 +174,8 @@ def index_phrases(phrases, words, *, minimum_sentence_coverage=None):
             for part in re.split(r'''(?<=[.!?])["”’']*\s+''', paragraph.strip()):
                 for punctuation, placeholder in quote_continuations.items():
                     part = part.replace(placeholder, punctuation)
-                values = alignment_tokens(part.replace('\ue000', '.'))
+                values = ([str(chapter_number)] if standalone_heading else
+                          alignment_tokens(part.replace('\ue000', '.')))
                 # Separate the first spoken chapter heading from preceding
                 # book-title/author metadata, even when the source text only
                 # has single line breaks between those title-page phrases.
@@ -176,7 +190,9 @@ def index_phrases(phrases, words, *, minimum_sentence_coverage=None):
                     sentence += 1
         if len(expected) > start:
             spans.append((phrase, start, len(expected), tokens(text)))
-    actual, positions, times = [], [], []
+        if standalone_heading:
+            sentence += 1
+    actual, positions, times, unknown = [], [], [], []
     for index, word in enumerate(alignment_words(words, normalize_oh='oh' in expected,
                                                 possessives={t for t in expected if t.endswith("'s")})):
         values = alignment_tokens(word['text'])
@@ -184,6 +200,7 @@ def index_phrases(phrases, words, *, minimum_sentence_coverage=None):
         offset = 0
         for token in values:
             actual.append(token)
+            unknown.append(word.get('unknown', False))
             positions.append(index)
             duration = word['end'] - word['start']
             times.append((word['start'] + duration * offset / weight,
@@ -207,11 +224,44 @@ def index_phrases(phrases, words, *, minimum_sentence_coverage=None):
             sections = [(0, begin, 0, boundary),
                         (begin, len(expected), boundary, len(actual))]
         break
+    match_expected = [f'__heading_{i}__' if i in numbered_headings else token
+                      for i, token in enumerate(expected)]
     for start, end, first, last in sections:
-        for block in SequenceMatcher(None, expected[start:end], actual[first:last],
+        for block in SequenceMatcher(None, match_expected[start:end], actual[first:last],
                                      autojunk=False).get_matching_blocks():
             for offset in range(block.size):
                 matches[start + block.a + offset] = first + block.b + offset
+    heading_matches = set()
+    for position, number in numbered_headings.items():
+        # Locate a heading beside the first independently matched story passage,
+        # never by finding an arbitrary occurrence of "two" in the whole book.
+        following = next(((begin, end) for _, begin, end, _ in spans
+                          if begin > position and end - begin >= 3
+                          and all(i in matches for i in range(begin, end))), None)
+        if following is None:
+            continue
+        begin, end = following
+        anchor = matches[begin]
+        if any(matches[i + 1] != matches[i] + 1 for i in range(begin, min(end - 1, begin + 2))):
+            continue
+        candidates = []
+        for i in range(anchor):
+            if actual[i] != number or not 0 < times[i][1] - times[i][0] <= 2.5:
+                continue
+            if not .15 <= times[anchor][0] - times[i][1] <= 8:
+                continue
+            prefix = i > 0 and actual[i - 1] in {'chapter', 'section'}
+            left = i - 1 if prefix else i
+            if left and times[left][0] - times[left - 1][1] < .25:
+                continue
+            if i + 1 < len(times) and times[i + 1][0] - times[i][1] < .25:
+                continue
+            if unknown[i]:
+                continue
+            candidates.append(i)
+        if len(candidates) == 1:
+            matches[position] = candidates[0]
+            heading_matches.add(position)
     variants = {}
     # Resolve spelling differences only at the single ordered word between
     # exact anchors. Never search elsewhere in the recording for a similar name.
@@ -335,6 +385,12 @@ def index_phrases(phrases, words, *, minimum_sentence_coverage=None):
                     record['matched_variants'] = [
                         {'expected': expected[i], 'recorded': variants[i]}
                         for i in range(start, end) if i in variants]
+        if start in heading_matches and 'error' not in record:
+            record['heading_match'] = {
+                'method': 'chapter_number_before_story_anchor',
+                'chapter': chapter_number,
+                'window_seconds': 8,
+            }
         result[phrase_key(phrase)] = record
     return result
 
@@ -491,6 +547,32 @@ def _load_manifest(path, modified, size):
     return json.loads(Path(path).read_text())
 
 
+@lru_cache(maxsize=8)
+def _retimed_phrases(path, modified, size, number, rows):
+    """Adapt changed phrase boundaries without altering the reviewed manifest."""
+    from xml.etree.ElementTree import Element
+
+    data = _load_manifest(path, modified, size)
+    saved = data['phrases']
+    current = {key: tokens(text) for key, text, _ in rows}
+    if len(current) != len(rows) or any(not words for words in current.values()):
+        return None
+    if list(current.items()) == [(key, rec['tokens']) for key, rec in saved.items()]:
+        return None
+    if any(rec.get('error') or rec.get('reuse_from') or rec.get('fallback_audio')
+           for rec in saved.values()):
+        return None
+    if ([word for words in current.values() for word in words] !=
+            [word for rec in saved.values() for word in rec['tokens']]):
+        return None
+    phrases = []
+    for key, text, kind in rows:
+        phrase = Element('phrase', id=key, type=kind)
+        phrase.text = text
+        phrases.append(phrase)
+    return index_phrases(phrases, data['words'], chapter_number=number)
+
+
 def locate(chapter, phrase, voice):
     import const
     book = Path(const.LIBRARY_DIR) / chapter.bookdir
@@ -501,11 +583,19 @@ def locate(chapter, phrase, voice):
         raise ValueError('Source recording has not been aligned for this chapter.')
     metadata = manifest.stat()
     data = _load_manifest(str(manifest), metadata.st_mtime_ns, metadata.st_size)
-    record = data['phrases'].get(phrase_key(phrase))
+    records = data['phrases']
+    if data.get('words') and hasattr(chapter, 'get_xml'):
+        rows = tuple((phrase_key(p), p.get_text(' '), p.get('type', ''))
+                     for p in chapter.get_xml().find_all('phrase'))
+        records = _retimed_phrases(str(manifest), metadata.st_mtime_ns, metadata.st_size,
+                                   int(chapter.number), rows) or records
+    record = records.get(phrase_key(phrase))
     if record is None or record.get('tokens') != tokens(phrase.get_text(' ')):
-        raise ValueError('This phrase has changed or is absent from the source recording. Re-align the chapter.')
+        raise ValueError(f'Chapter {chapter.number}, phrase {phrase_key(phrase)}: '
+                         'This phrase has changed or is absent from the source recording. Re-align the chapter.')
     if record.get('error'):
-        raise ValueError(record['error'])
+        raise ValueError(f"Chapter {chapter.number}, phrase {phrase_key(phrase)} "
+                         f"({' '.join(record.get('tokens', []))}): {record['error']}")
     if 'reuse_from' in record:
         reference = record['reuse_from']
         number = int(reference['chapter'])

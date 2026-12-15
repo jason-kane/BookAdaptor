@@ -621,3 +621,125 @@ def test_metadata_recovery_retries_a_short_announcement_without_later_preface():
     assert recovered['segments'] == [announcement,later]
     assert commands[-1][commands[-1].index('-t')+1] == 12
     assert recovered['opening_recovery']['version'] == 4
+
+
+@pytest.mark.parametrize(('number', 'roman', 'spoken'), [(2, 'II', 'Two'), (3, 'III', 'Three')])
+def test_standalone_chapter_heading_matches_only_beside_story_anchor(number, roman, spoken):
+    phrases = ET.fromstring(f'<chapter><phrase id="title">The Story</phrase>'
+        f'<phrase id="heading" type="chapter_title">{roman}.</phrase>'
+        '<phrase id="story">Morning light filled the room.</phrase></chapter>')
+    words = timed_words('The Story')
+    words += [{'text': spoken, 'start': 691.2, 'end': 691.5}]
+    words += [dict(w, start=w['start'] + 693, end=w['end'] + 693)
+              for w in timed_words('Morning light filled the room')]
+    result = index_phrases(list(phrases), words, chapter_number=number)
+    heading = result['heading']
+    assert heading['tokens'] == [roman.lower()]
+    assert heading['spoken_tokens'] == [str(number)]
+    assert heading['start'] == 691.2
+    assert heading['sentence_anchor_coverage'] == 1
+    assert heading['heading_match']['chapter'] == number
+    assert result['story']['start'] == 693
+    # An omitted heading must not inherit title coverage or become interpolated.
+    missing = index_phrases(list(phrases), [w for w in words if w['start'] != 691.2],
+                            chapter_number=number)['heading']
+    assert 'error' in missing
+    assert missing['sentence_anchor_coverage'] == 0
+
+
+def test_heading_detection_requires_structure_number_and_isolated_unique_audio():
+    phrases = ET.fromstring('<chapter><phrase id="heading" type="chapter_title">II.</phrase>'
+                            '<phrase id="story">Morning light filled the room.</phrase></chapter>')
+    words = [{'text': 'two', 'start': 8, 'end': 8.3}]
+    words += [dict(w, start=w['start'] + 10, end=w['end'] + 10)
+              for w in timed_words('Morning light filled the room')]
+    for number in (None, 3):
+        assert 'error' in index_phrases(list(phrases), words, chapter_number=number)['heading']
+    phrases[0].attrib.pop('type')
+    assert 'error' in index_phrases(list(phrases), words, chapter_number=2)['heading']
+    phrases[0].set('type', 'chapter_title')
+    for additions in ([{'text': 'two', 'start': 6, 'end': 6.3}],
+                      [{'text': 'wanted', 'start': 7.7, 'end': 7.95}],
+                      [{'text': 'people', 'start': 8.35, 'end': 8.6}]):
+        heard = sorted(words + additions, key=lambda w: w['start'])
+        assert 'error' in index_phrases(list(phrases), heard, chapter_number=2)['heading']
+    far = [dict(words[0], start=0, end=.3), *words[1:]]
+    assert 'error' in index_phrases(list(phrases), far, chapter_number=2)['heading']
+
+
+def test_zero_duration_asr_word_is_kept_for_mfa():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('source_alignment_script',
+        Path(__file__).resolve().parents[1] / 'scripts/align_source_audio.py')
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    words = [{'text': 'by', 'start': 2.66, 'end': 3.26},
+             {'text': 'w', 'start': 3.26, 'end': 3.56},
+             {'text': 'w', 'start': 3.56, 'end': 4.28},
+             {'text': 'Jacobs', 'start': 4.86, 'end': 4.86}]
+    intervals = script.utterance_intervals(words, 10)
+    assert len(intervals) == 1
+    assert intervals[0][2] == 'by w w Jacobs'
+    assert intervals[0][0] < 2.66 and intervals[0][1] > 4.86
+
+
+def test_number_only_audio_can_supply_structured_chapter_one_heading():
+    phrases = ET.fromstring('<chapter><phrase id="h">Chapter 1</phrase>'
+                            '<phrase id="s">Without the night was cold.</phrase></chapter>')
+    words = [{'text': 'One', 'start': 23.86, 'end': 24.42}]
+    words += [dict(w, start=w['start'] + 25.9, end=w['end'] + 25.9)
+              for w in timed_words('Without the night was cold')]
+    record = index_phrases(list(phrases), words, chapter_number=1)['h']
+    assert record['tokens'] == ['chapter', '1']
+    assert record['spoken_tokens'] == ['1']
+    assert record['start'] == 23.86
+    assert record['end'] == 24.42
+
+
+def test_recording_reindexes_only_unchanged_chapter_words(tmp_path):
+    from artifact_editor.tts.source_audio import _retimed_phrases
+
+    manifest = tmp_path / '0001.json'
+    saved = {'0': {'tokens': ['she', 'said']}, '1': {'tokens': ['hello', 'again']}}
+    manifest.write_text(json.dumps(dict(phrases=saved, words=timed_words('she said hello again'))))
+    rows = (('0', 'She said hello', ''), ('1', 'again.', ''))
+    records = _retimed_phrases(str(manifest), 1, 1, 1, rows)
+    assert records['0']['end'] == pytest.approx(.9)
+    assert records['1']['start'] == pytest.approx(.9)
+    assert _retimed_phrases(str(manifest), 1, 1, 1, (rows[0], ('1', 'today.', ''))) is None
+    saved['1']['fallback_audio'] = {'path': 'reviewed.wav'}
+    manifest.write_text(json.dumps(dict(phrases=saved, words=timed_words('she said hello again'))))
+    assert _retimed_phrases(str(manifest), 2, 1, 1, rows) is None
+
+
+def test_locate_retries_changed_boundaries_once_and_preserves_manifest(tmp_path, monkeypatch):
+    from bs4 import BeautifulSoup
+    from artifact_editor.tts import source_audio
+    from unittest.mock import Mock
+
+    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
+    monkeypatch.setattr(source_audio, 'sources', lambda *_: ['Reader'])
+    root = tmp_path / 'Book/source/audio/Reader'
+    (root / 'alignment').mkdir(parents=True)
+    audio = root / 'chapter.mp3'
+    audio.write_bytes(b'recording')
+    manifest = root / 'alignment/0001.json'
+    original = json.dumps(dict(
+        audio='source/audio/Reader/chapter.mp3', duration=2,
+        audio_size=audio.stat().st_size, audio_mtime_ns=audio.stat().st_mtime_ns,
+        words=timed_words('she said hello again'),
+        phrases={'0': {'tokens': ['she', 'said']}, '1': {'tokens': ['hello', 'again']}}))
+    manifest.write_text(original)
+    soup = BeautifulSoup('<chapter><phrase index="0">She said hello</phrase>'
+                         '<phrase index="1">again.</phrase></chapter>', 'xml')
+    chapter = SimpleNamespace(bookdir='Book', number=1, get_xml=lambda: soup)
+    retry = Mock(wraps=source_audio.index_phrases)
+    monkeypatch.setattr(source_audio, 'index_phrases', retry)
+    first, second = soup.find_all('phrase')
+    assert source_audio.locate(chapter, first, 'Reader')[2] == pytest.approx(.9)
+    assert source_audio.locate(chapter, second, 'Reader')[1] == pytest.approx(.9)
+    retry.assert_called_once()
+    second.string = 'today.'
+    with pytest.raises(ValueError, match='Re-align'):
+        source_audio.locate(chapter, second, 'Reader')
+    assert manifest.read_text() == original

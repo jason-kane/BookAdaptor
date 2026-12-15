@@ -189,6 +189,27 @@ def spoken_reference_words(words, heading_number=None):
     return result, audit
 
 
+
+def utterance_intervals(words, duration):
+    """Keep zero-duration ASR tokens in bounded utterances for MFA to time."""
+    intervals, current, start, end = [], [], None, None
+    for word in words:
+        if word['end'] < word['start'] or not tokens(word['text']):
+            continue
+        if current and (word['end'] - start > 20 or word['start'] - end > .8):
+            intervals.append((start, end, ' '.join(current)))
+            current, start = [], None
+        if start is None:
+            start = max(0, word['start'] - .08)
+            if intervals:
+                start = max(start, intervals[-1][1])
+        current.append(word['text'].strip())
+        end = min(duration, max(end or 0, word['end'] + .08))
+    if current and end > start:
+        intervals.append((start, end, ' '.join(current)))
+    return intervals
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('book', type=Path)
@@ -300,20 +321,7 @@ def main():
             corrected_words, spoken_corrections = spoken_reference_words(corrected_words, number)
             corrections.extend(spoken_corrections)
             write_json(work / 'transcript_corrections.json', corrections)
-            for word in corrected_words:
-                if word['end'] <= word['start'] or not tokens(word['text']):
-                    continue
-                if current and (word['end'] - start > 20 or word['start'] - end > 0.8):
-                    intervals.append((start, end, ' '.join(current)))
-                    current, start = [], None
-                if start is None:
-                    start = max(0, word['start'] - 0.08)
-                    if intervals:
-                        start = max(start, intervals[-1][1])
-                current.append(word['text'].strip())
-                end = min(transcript['duration'], word['end'] + 0.08)
-            if current:
-                intervals.append((start, end, ' '.join(current)))
+            intervals = utterance_intervals(corrected_words, transcript['duration'])
             grid = textgrid.Textgrid()
             grid.addTier(textgrid.IntervalTier('narrator', intervals, minT=0, maxT=transcript['duration']))
             stem = f'chapter{number:04d}'
@@ -350,7 +358,7 @@ def main():
         for word in words:
             if not 0 <= word['start'] < word['end'] <= transcript['duration'] + 0.05:
                 raise ValueError(f'Invalid word timing: {word}')
-        indexed = index_phrases(phrases, words)
+        indexed = index_phrases(phrases, words, chapter_number=number)
         usable = sum('error' not in value for value in indexed.values())
         stat = audio.stat()
         manifest = {'version': 1, 'voice': args.voice, 'engine': 'Montreal Forced Aligner',
@@ -368,6 +376,9 @@ def main():
     from artifact_editor.tts.focused_alignment import refine_gaps
     refine_gaps(manifests, book, output, {item[1] for item in prepared}, run, write_json,
                 mfa=args.mfa, threads=args.threads, retry=args.retry_gaps or not args.reindex)
+    # Focused retries can recover a native credit after the initial reuse pass.
+    # Publish those recovered donors to dependent chapter headings too.
+    reuse_title_author(manifests, book.name, book.parent.name)
     snapshots = {int(path.stem): json.loads(path.read_text())
                  for path in (output / 'text').glob('[0-9][0-9][0-9][0-9].json')}
     reuse_adjacent_headings(manifests, snapshots)

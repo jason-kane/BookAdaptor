@@ -234,3 +234,25 @@ def test_alignment_submission_repairs_private_root_config_without_opening_permis
     assert job['state'] == 'queued'
     chown.assert_called_once_with(config, 1234, 2345)
     assert config.stat().st_mode & 0o777 == 0o600
+
+
+def test_alignment_submission_starts_stopped_worker_and_queues_during_startup(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    import worker_startup
+    book = SimpleNamespace(bookdir=str(tmp_path), author=SimpleNamespace(name='Writer'), title='Book')
+    monkeypatch.setattr(source, 'inventory', lambda _: ([], {'Reader': [{'chapter': 1}]}))
+    monkeypatch.setattr(source, 'prepare_source_directory', Mock())
+    start = Mock()
+    monkeypatch.setattr(worker_startup, 'ensure_worker_services', start)
+    client = Mock()
+    client.exists.return_value = False
+    client.eval.return_value = 1
+    assert source.enqueue(client, book, 'Reader')['state'] == 'queued'
+    start.assert_called_once_with(aligner_only=True)
+    client.eval.assert_called_once()
+    start.side_effect = RuntimeError('offline')
+    client.eval.reset_mock()
+    import pytest
+    with pytest.raises(ValueError, match='Unable to start the timing worker'):
+        source.enqueue(client, book, 'Reader')
+    client.eval.assert_not_called()

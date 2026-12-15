@@ -135,8 +135,61 @@ def test_shared_recording_reuses_verified_audio_without_another_download(tmp_pat
     assert citation['title'] == section['title']
     assert citation['location'] == edition['url_librivox']
     assert citation['cast'] == [{'character': 'Narrator', 'performer': 'Reader'}]
+    import json
+    receipt = json.loads(second.with_suffix('.librivox.json').read_text())
+    assert receipt['section'] == section
+    assert receipt['archive_file'] == metadata['files'][0]
+    assert receipt['archive_metadata'] == metadata['metadata']
+    assert receipt['local_chapter'] == 2
     first.write_bytes(b'corrupted')
     with pytest.raises(ValueError, match='checksum mismatch'):
         librivox._save_track(client, book, SimpleNamespace(number=3), edition, section,
                              'edition', metadata, voice, ['Reader'], cached_audio=first)
     assert not first.with_name('chapter_0003.mp3').exists()
+
+
+def test_collection_whole_story_recording_covers_all_local_chapters():
+    from artifact_editor.book.librivox import _edition_plan
+    import pytest
+    chapters = [SimpleNamespace(number=n, title='The Monkeys Paw', chapter_title=f'Chapter {n}')
+                for n in range(1, 4)]
+    story = {'id': '353498', 'section_number': '4', 'title': "The Monkey's Paw"}
+    unrelated = {'id': '353495', 'section_number': '1', 'title': 'Lost Hearts'}
+    edition = {'title': 'Short Ghost and Horror Collection 028',
+               'sections': [unrelated, story]}
+    assert _edition_plan(edition, chapters) == [(chapter, story) for chapter in chapters]
+    for sections in ([unrelated], [story, dict(story, id='another-reading')]):
+        with pytest.raises(ValueError, match='Cannot uniquely match'):
+            _edition_plan(dict(edition, sections=sections), chapters)
+
+
+def test_collection_prefers_128kb_recording():
+    section = {'listen_url': 'https://archive.org/download/edition/story_64kb.mp3',
+               'file_name': 'story_128kb.mp3'}
+    high = {'name': 'story_128kb.mp3', 'sha1': 'a' * 40}
+    low = {'name': 'story_64kb.mp3', 'sha1': 'b' * 40}
+    assert _recording(section, 'edition', {'files': [low, high]}) == high
+
+
+def test_catalog_retains_collection_row_metadata():
+    from artifact_editor.book.librivox import _catalog_edition
+    from unittest.mock import Mock
+    section = {'id': '4', 'title': "The Monkey's Paw",
+               'listen_url': 'https://www.archive.org/download/edition/story_64kb.mp3'}
+    page = Mock(text="""<a href="https://librivox.org/rss/10323">RSS</a>
+        <table><tr><td><a href="https://www.archive.org/download/edition/other.mp3">Other</a></td></tr>
+        <tr><td><a href="https://www.archive.org/download/edition/story_64kb.mp3">Play</a>04</td>
+        <td>The Monkey's Paw</td><td><a href="https://librivox.org/author/924">W. W. Jacobs</a></td>
+        <td><a href="http://www.gutenberg.org/files/12122/12122-h/12122-h.htm">Etext</a></td>
+        <td><a href="https://librivox.org/reader/10459">Dillon McFarlane</a></td>
+        <td>00:24:08</td></tr></table>""")
+    api = Mock()
+    api.json.return_value = {'books': [{'id': '10323', 'sections': [section]}]}
+    client = Mock()
+    client.get.side_effect = [page, api]
+    edition = _catalog_edition(client, 'https://librivox.org/collection/')
+    row = edition['sections'][0]['catalog_row']
+    assert '00:24:08' in row['text']
+    assert {'text': 'Dillon McFarlane', 'url': 'https://librivox.org/reader/10459'} in row['links']
+    assert any(link['text'] == 'Etext' for link in row['links'])
+    assert 'Other' not in row['text']

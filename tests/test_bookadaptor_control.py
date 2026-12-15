@@ -119,3 +119,13 @@ def test_job_lookup_skips_heartbeat_and_pending_keys(monkeypatch):
     assert control.get_job_status(nonce)['state'] == 'complete'
     redis.get.assert_called_once_with(key)
     assert control.get_job_status('00000000000000000000000000000002')['state'] == 'not_found'
+
+
+def test_unresolved_author_credit_is_reviewed_even_when_marked_diagnostic(library):
+    folder = library / 'source/audio/Paul Harvey/alignment'
+    folder.mkdir(parents=True)
+    (folder / '0001.json').write_text(json.dumps({'phrases': {
+        '1': {'tokens': ['by', 'author'], 'error': 'missing boundary', 'diagnostic': True}}}))
+    result = control.get_alignment_review('Author', 'Book', 'Paul Harvey', 1)
+    assert result['total'] == 1
+    assert result['items'][0]['phrase_index'] == '1'

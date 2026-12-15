@@ -95,13 +95,10 @@ def alignment(author, title, voice, chapter):
 
 
 def get_alignment_review(author, title, voice, chapter, offset=0, limit=100):
-    from artifact_editor.tts.source_audio import is_unspoken_book_heading
     b = book(author, title)
     data = alignment(author, title, voice, chapter)
     return page([{'phrase_index': key, **record} for key, record in data['phrases'].items()
-                 if record.get('tokens') and record.get('error')
-                 and not record.get('diagnostic')
-                 and not is_unspoken_book_heading(record, b.title, b.author.name)], offset, limit)
+                 if record.get('tokens') and record.get('error')], offset, limit)
 
 
 def inspect_source_passage(author, title, voice, chapter, phrase_index):

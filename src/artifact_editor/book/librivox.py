@@ -142,7 +142,8 @@ def _recording(section, identifier, metadata):
     name = unquote(path.path)[len(prefix):]
     files = {item['name']: item for item in metadata['files']}
     preferred = re.sub(r'_64kb\.mp3$', '.mp3', name, flags=re.I)
-    track = files.get(preferred) or files.get(name)
+    high_bitrate = re.sub(r'_64kb\.mp3$', '_128kb.mp3', name, flags=re.I)
+    track = files.get(preferred) or files.get(high_bitrate) or files.get(name)
     if (not track or not track['name'].lower().endswith('.mp3')
             or not re.fullmatch(r'[a-fA-F0-9]{40}', track.get('sha1', ''))):
         raise ValueError('Archive listing lacks a verifiable MP3')
@@ -211,6 +212,11 @@ def _save_track(client, book, chapter, edition, section, identifier, metadata, v
             'archive_filename': track['name'],
             'sha1': track['sha1'],
             'readers': section.get('readers', []),
+            'edition': {key: value for key, value in edition.items() if key != 'sections'},
+            'section': section,
+            'archive_metadata': metadata.get('metadata', {}),
+            'archive_file': track,
+            'local_chapter': chapter.number,
         }
         with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
             pending = Path(scratch) / provenance.name
@@ -299,7 +305,8 @@ def catalog_url(value):
 def _catalog_edition(client, url):
     response = client.get(catalog_url(url))
     response.raise_for_status()
-    rss = BeautifulSoup(response.text, 'html.parser').select_one('a[href^="https://librivox.org/rss/"]')
+    catalog = BeautifulSoup(response.text, 'html.parser')
+    rss = catalog.select_one('a[href^="https://librivox.org/rss/"]')
     match = re.fullmatch(r'https://librivox.org/rss/(\d+)/?', rss['href']) if rss else None
     if not match:
         raise ValueError('This LibriVox page does not contain an audiobook RSS feed.')
@@ -308,7 +315,22 @@ def _catalog_edition(client, url):
     editions = response.json().get('books', [])
     if not editions:
         raise ValueError('This LibriVox edition is unavailable.')
-    return editions[0]
+    edition = editions[0]
+    # API sections omit anthology authors, text sources, and reader profile URLs.
+    # Preserve the matching catalog row without relying on a fixed column layout.
+    for section in edition.get('sections', []):
+        rows = [row for row in catalog.select('tr')
+                if any(unquote(urlsplit(link['href']).path) ==
+                       unquote(urlsplit(section['listen_url']).path)
+                       for link in row.select('a[href]'))]
+        if len(rows) == 1:
+            section['catalog_row'] = {
+                'text': rows[0].get_text(' ', strip=True),
+                'links': [{'text': link.get_text(' ', strip=True), 'url': link['href']}
+                          for link in rows[0].select('a[href]')],
+            }
+    edition['url_librivox'] = catalog_url(url)
+    return edition
 
 
 def _edition_plan(edition, chapters):
@@ -316,6 +338,13 @@ def _edition_plan(edition, chapters):
     plan = []
     same_work = all(_title(edition['title']) == _title(chapter.title) for chapter in chapters)
     sections = edition.get('sections', [])
+    # A collection row names the whole work, even when local text has several
+    # chapters. Never use its position in the collection as a chapter number.
+    whole_work = [section for section in sections
+                  if chapters and all(_work_title(section['title']) == _title(chapter.title)
+                                      for chapter in chapters)]
+    if not same_work and len(whole_work) == 1:
+        return [(chapter, whole_work[0]) for chapter in chapters]
     local_preface = (same_work and chapters and chapters[0].number == 1
                      and _key(chapters[0].chapter_title) == 'preface')
     combined = [section for section in sections

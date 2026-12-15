@@ -279,8 +279,6 @@ def enqueue(client, book, voice, chapter=None, retry_only=False):
     _, voices = inventory(book)
     if voice not in voices:
         raise ValueError('Choose an available narrator recording.')
-    if not client.exists('source_audio:worker'):
-        raise ValueError('The timing worker is unavailable. Start the source_aligner service.')
     if any(item['chapter'] is None for item in voices[voice]):
         raise ValueError('Each recording filename must contain its chapter number.')
     numbers = [item['chapter'] for item in voices[voice]]
@@ -288,6 +286,12 @@ def enqueue(client, book, voice, chapter=None, retry_only=False):
         raise ValueError('There is more than one recording for a chapter. Give each chapter one audio file.')
     if chapter is not None and chapter not in numbers:
         raise ValueError('No recording exists for this chapter.')
+    if not client.exists('source_audio:worker'):
+        from worker_startup import ensure_worker_services
+        try:
+            ensure_worker_services(aligner_only=True)
+        except RuntimeError as error:
+            raise ValueError('Unable to start the timing worker. Please try again.') from error
     prepare_source_directory(book, root(book) / 'audio' / voice / 'alignment')
     # recording_chapter reads SINGLE_CHAPTER in the unprivileged worker too.
     # Old root-created configs can be mode 0600; retain that mode while giving
@@ -319,7 +323,6 @@ def enqueue(client, book, voice, chapter=None, retry_only=False):
 
 
 def timing_status(client, book, selected_voice=None):
-    from artifact_editor.tts.source_audio import is_unspoken_book_heading
     _, voices = inventory(book)
     result = []
     for voice, files in voices.items():
@@ -375,9 +378,7 @@ def timing_status(client, book, selected_voice=None):
                                       'coverage': p.get('sentence_anchor_coverage'),
                                       'required': p.get('minimum_sentence_anchor_coverage', .5)}
                                      for p in data['phrases'].values()
-                                     if 'error' in p and not p.get('diagnostic')
-                                     and not is_unspoken_book_heading(
-                                         p, book.title, book.author.name)])
+                                     if 'error' in p])
             chapters.append(entry)
         result.append({'voice': voice, 'job': job, 'chapters': chapters})
     return result

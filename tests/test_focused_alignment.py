@@ -295,3 +295,20 @@ def test_retry_cache_changes_when_compound_interpretation_changes():
         data['audio_sha256'], plan['start'], plan['end'],
         [('b', ['saw', 'horse'])]], sort_keys=True).encode()).hexdigest()
     assert plan['cache_key'] != old_key
+
+
+def test_spoken_author_credit_retry_is_bounded_by_transcript_evidence():
+    data = {'audio_sha256': 'identity', 'duration': 60, 'phrases': {
+        'title': {'tokens': ['story'], 'start': .5, 'end': 2},
+        'author': {'tokens': ['by', 'w', 'w', 'jacobs'], 'error': BOUNDARY_ERROR,
+                   'diagnostic': True},
+        'chapter': {'tokens': ['chapter', '1'], 'start': 27, 'end': 28}},
+        'words': [{'text': 'by', 'start': 3, 'end': 3.3}]}
+    heard = [{'text': t, 'start': a, 'end': b} for t,a,b in
+             [('by',2.66,3.26),('W',3.26,3.56),('W',3.56,4.28),('Jacobs',4.86,4.86)]]
+    plans = retry_windows(data, 'Story', 'W. W. Jacobs', transcript_words=heard)
+    assert len(plans) == 1
+    assert plans[0]['keys'] == ['author']
+    assert plans[0]['start'] == pytest.approx(2.51)
+    assert plans[0]['end'] == pytest.approx(5.01)
+    assert not retry_windows(data, 'Story', 'W. W. Jacobs', transcript_words=heard[:-1])
