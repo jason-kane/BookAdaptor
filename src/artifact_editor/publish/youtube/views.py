@@ -5,6 +5,7 @@ from flask import Blueprint, current_app, g, jsonify, render_template, request, 
 from artifact_editor.publish.youtube.oauth import connected, get_youtube_client, start_connection
 from artifact_editor.publish.youtube.upload import upload_body, upload_video
 from artifact_editor.publish.youtube.metadata import description_default, title_defaults
+from artifact_editor.publish.youtube.credits import append_credits, book_credits, cast_credits, research_url
 from artifact_editor.publish.youtube.settings import DEFAULTS, load_settings, save_settings
 
 from artifact_editor.chapter.chapter import (
@@ -27,6 +28,19 @@ def my_url_defaults(endpoint, values):
 def my_url_value_preprocessor(endpoint, values):
     chapter_url_value_preprocessor(endpoint, values) 
 
+def _publish_credits(chapter):
+    from artifact_editor.chapter.sound_effects import sound_credits
+
+    author = chapter.config.get("author") or g.author.pretty_name
+    return dict(book=book_credits(chapter.config, author), cast=cast_credits(chapter),
+                sounds=sound_credits(chapter))
+
+
+@bp.get('/credits')
+def credits():
+    return jsonify(_publish_credits(g.chapter))
+
+
 @bp.route('/')
 def base():
     chapter = g.chapter
@@ -39,10 +53,10 @@ def base():
                     description=description_default(book_title, author_name, chapter_title,
                                                     chapter.number, chapter.load_txt(), chapter.config))
     settings.update(load_settings(chapter))
-    from artifact_editor.chapter.sound_effects import sound_credits
-    credits = sound_credits(chapter)
-    if credits and credits not in settings['description']:
-        settings['description'] += '\n\nSound effects:\n' + credits
+    attribution = _publish_credits(chapter)
+    settings['description'] = append_credits(
+        settings['description'], (attribution['book'], attribution['cast']), sounds=attribution['sounds'],
+    )
     for field, options in (('title_category', 'title_categories'), ('title_format', 'title_formats')):
         if settings[field] and settings[field] not in defaults[options]:
             defaults[options] += (settings[field],)
@@ -57,6 +71,8 @@ def base():
         youtube_connected=connected(),
         youtube_connection=request.args.get("youtube_connection"),
         settings=settings,
+        attribution=attribution,
+        research_url=research_url(book_title, author_name),
         **defaults,
     )
 

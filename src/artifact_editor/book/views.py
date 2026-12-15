@@ -250,10 +250,25 @@ def set_book_metadata(author, title):
     if not book.bookdir:
         return render_template("404.html"), 404
 
+    if 'genres' in request.form:
+        from artifact_editor.genres import normalize
+        try:
+            selected_genres = normalize(json.loads(request.form['genres']))
+        except (ValueError, TypeError):
+            return 'Invalid genre selection', 400
+
     if 'default_image_template' in request.form:
         from artifact_editor.textoviva.workflow import image_engine_choices
         if request.form['default_image_template'] not in dict(image_engine_choices()):
             return "Invalid image generation engine", 400
+
+    if 'default_i2v_template' in request.form:
+        from artifact_editor.textoviva.workflow import video_engine_choices
+        if request.form['default_i2v_template'] not in dict(video_engine_choices()):
+            return "Invalid video generation engine", 400
+
+    if 'vignette_chapters' in request.form and request.form['vignette_chapters'] not in {'true', 'false'}:
+        return "Invalid vignette chapters setting", 400
 
     if 'auto_chapter_title_pan' in request.form:
         if request.form['auto_chapter_title_pan'] not in {'true', 'false'}:
@@ -269,11 +284,14 @@ def set_book_metadata(author, title):
             return "Invalid LoRA selection", 400
         book.config["default_loras"] = selected
 
+    if 'genres' in request.form:
+        book.config['genres'] = selected_genres
+
     for name, value in request.form.items():
-        if name == "default_loras":
+        if name in {"default_loras", "genres"}:
             continue
         match name:
-            case "auto_chapter_title_pan":
+            case "auto_chapter_title_pan" | "vignette_chapters":
                 book.config[name] = value == 'true'
             case "style":
                 log.info('Setting book config "default_style" to "%s"', value)
@@ -547,8 +565,43 @@ def lora_field(book):
 
 
 
+def genres_field(book):
+    """Edit book-wide genre selections through the existing metadata endpoint."""
+    from artifact_editor.genres import GENRES, normalize
+    selected = normalize(book.config.get('genres', []))
+    options = ''.join(
+        f'<wa-option value="{key}" {"selected" if key in selected else ""}>{escape(label)}</wa-option>'
+        for key, label in GENRES.items())
+    # Web Awesome 3.14 hydrates a multi-select from selected options. A joined
+    # value attribute is treated as one option and overrides those defaults.
+    return f'''<div class="wa-cluster">
+        <wa-select label="Genres" multiple with-clear
+            placeholder="Choose genres"
+            hint="Applies to all chapters. Leave empty for general story interpretation."
+            hx-put="{book.set_book_metadata_url}" hx-trigger="change"
+            hx-target="#book_metadata" hx-swap="outerHTML"
+            hx-vals='js:{{genres: JSON.stringify(this.value)}}'>
+            {options}</wa-select>
+        </div>'''
+
+
+def publication_metadata_fields(book):
+    from markupsafe import escape
+    from artifact_editor.publish.youtube.credits import FIELDS, metadata_values, research_url
+    values = metadata_values(book.config, book.author.pretty_name)
+    fields = ''.join(
+        f'<wa-input label="{escape(label)}" name="{key}" value="{escape(values[key])}" '
+        f'hx-put="{escape(book.set_book_metadata_url)}" hx-trigger="change" '
+        'hx-target="#book_metadata" hx-swap="outerHTML"></wa-input>'
+        for key, label in FIELDS)
+    return ('<wa-details summary="Source and publication credits">' + fields +
+            f'<wa-button href="{escape(research_url(book.title, values["author"]))}" '
+            'target="_blank" rel="noopener noreferrer">Research</wa-button>'
+            '<p>Look up the source edition and enter verified credits. These appear in YouTube descriptions.</p></wa-details>')
+
+
 def get_book_metadata(book):
-    from artifact_editor.textoviva.workflow import default_image_workflow, image_engine_choices
+    from artifact_editor.textoviva.workflow import default_image_workflow, image_engine_choices, default_video_workflow, video_engine_choices
     body_font_choices = [
         ("Helvetica", "Helvetica"),
         ("Cardo", "Cardo"),
@@ -590,6 +643,8 @@ def get_book_metadata(book):
             book.input_field(
                 "Subtitle:", "subtitle", book.config.get("subtitle", book.subtitle)
             ),
+            publication_metadata_fields(book),
+            genres_field(book),
             book.choice_field(
                 "Style:",
                 "default_style",
@@ -599,6 +654,10 @@ def get_book_metadata(book):
             book.choice_field(
                 "T2I engine:", "default_image_template",
                 default_image_workflow(book, const.DEFAULT_IMAGE_TEMPLATE), image_engine_choices(),
+            ),
+            book.choice_field(
+                "Video engine:", "default_i2v_template",
+                default_video_workflow(book), video_engine_choices(),
             ),
             lora_field(book),
             book.choice_field(
@@ -612,6 +671,14 @@ def get_book_metadata(book):
                 "Body font size:", "default_body_font_size",
                 book.config.get("default_body_font_size", "16px"), body_size_choices,
             ),
+            f'''<wa-checkbox name="vignette_chapters"
+                {'checked' if book.config.get('vignette_chapters') is True else ''}
+                hint="Treat each chapter as a separate story. Characters start from their book appearance and keep their shared voices. Changes stay within the chapter."
+                hx-put="{book.set_book_metadata_url}" hx-trigger="change"
+                hx-target="#book_metadata" hx-swap="outerHTML"
+                hx-vals='js:{{vignette_chapters: this.checked ? "true" : "false"}}'>
+                Vignette Chapters
+            </wa-checkbox>''',
             f'''<wa-checkbox name="auto_chapter_title_pan"
                 {'checked' if book.config.get('auto_chapter_title_pan') is True else ''}
                 hint="Keep the opening artwork and decorative title, remove body text, and pan left to right. Existing manual framing is preserved."

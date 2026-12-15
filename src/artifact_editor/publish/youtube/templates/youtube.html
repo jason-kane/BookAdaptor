@@ -3,7 +3,7 @@
 {% extends "column_fragment.html" if request.args.get('embedded') == '1' else "base.html" %}
 
 {% block scripts %}
-<script src="/static/js/youtube.js"></script>
+<script src="/static/js/youtube.js?v=publish-credits-2"></script>
 {% endblock %}
 
 {% block title %}
@@ -24,6 +24,8 @@
         {% else %}Connect your YouTube account to authorize video uploads.{% endif %}
     </p>
     <form id="youtube-upload-form" class="wa-stack" action="{{ url_for('.upload') }}" method="post"
+        data-credits='{{ attribution | tojson }}'
+        data-credits-url="{{ url_for('.credits') }}"
         data-title-title="{{ title_title }}" data-title-author="{{ title_author }}"
         data-author-hashtag="{{ author_hashtag }}" data-generated-title="{{ upload_title }}">
         <wa-input name="title" label="Title" value="{{ settings.title }}" maxlength="100" required
@@ -42,9 +44,12 @@
             <wa-option value="{{ format }}">{{ format }}</wa-option>
             {% endfor %}
         </wa-select>
+        <wa-button href="{{ research_url }}" target="_blank" rel="noopener noreferrer">Research book credits</wa-button>
+        <p>Edit source and publication credits in the book’s metadata. Research opens a web search for the source edition.</p>
         <wa-textarea name="description" label="Description" value="{{ settings.description }}"
             rows="12" resize="vertical"
-            hint="Pieces under 1,024 characters include the full text and hashtags. Edit to add your own notes."></wa-textarea>
+            hint="Book, cast and sound effect credits are included when available. Edit to add your own notes."></wa-textarea>
+        <p data-credits-warning role="alert" hidden>Could not refresh all credits. Check the description before uploading.</p>
         <wa-select name="privacy_status" label="Visibility" value="{{ settings.privacy_status }}">
             <wa-option value="private">Private</wa-option>
             <wa-option value="unlisted">Unlisted</wa-option>
