@@ -1481,6 +1481,9 @@ def run_tracked_task(client, callback, *args):
                         queue, front = IDLE_QUEUE, False
                     else:
                         queue, front = VIDEO_QUEUE, True
+                elif priority and task.get("action") == "styler_style_description":
+                    # Keep the prerequisite ahead of the image tags waiting for it.
+                    queue, front = PRIORITY_QUEUE, True
                 elif provider == "llama" and task.get("action") in (
                     "styler_tag_sample",
                     "styler_tag_group",

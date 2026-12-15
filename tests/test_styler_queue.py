@@ -398,3 +398,24 @@ def test_dedicated_lora_trainer_appears_in_shared_gpu_snapshot(monkeypatch):
     snapshot = functions['styler_queue_snapshot'](client_with_queues(), 'priority', 'tags')
     assert snapshot['jobs'][0]['job_id'] == 'training'
     assert snapshot['jobs'][0]['externally_managed'] is True
+
+
+def test_worker_owned_task_cannot_remain_queued_from_submission_payload():
+    client = client_with_queues(running=job('character-fill', 'character_image',
+        state='queued', message='Queued to fill missing images', percent=0))
+    client.hgetall.return_value = {'state':'running', 'percent':'95', 'message':'Filling LoRA image 20/20'}
+    running = queue_functions()['styler_queue_snapshot'](client, 'priority', 'tags')['running']
+    assert running['state'] == 'running'
+    assert running['message'] == 'Filling LoRA image 20/20'
+    assert float(running['percent']) == 95
+
+
+@pytest.mark.parametrize('started, expected', [(99, 'switch'), (101, 'inference')])
+def test_only_current_switch_takes_precedence_over_worker(started, expected):
+    client = client_with_queues(running=job('inference', 'gpu_llama', provider='llama_context',
+                                            queue_started_at=started))
+    lookup = client.get.side_effect
+    transition = job('switch', 'gpu_service_switch', provider='llama_context', queue_started_at=100)
+    client.get.side_effect = lambda key: json.dumps(transition) if key == 'gpu:service-transition' else lookup(key)
+    snapshot = queue_functions()['styler_queue_snapshot'](client, 'priority', 'tags')
+    assert snapshot['running']['job_id'] == expected

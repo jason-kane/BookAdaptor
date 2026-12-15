@@ -229,6 +229,7 @@ def pop_tag_job(
             local ok, task = pcall(cjson.decode, payload)
             if not ok or type(task) ~= 'table' then return false end
             local provider = task.provider
+            if task.action == 'styler_style_description' then provider = 'llama' end
             if not provider then
                 if task.action == 'styler_tag_sample'
                     or task.action == 'styler_tag_group'
@@ -1879,8 +1880,8 @@ def run_tag_group(
     library_dir: str | Path,
 ) -> None:
     """Keep analysis and normalization on Llama for the entire style batch."""
-    # A missing historical description may trigger ComfyUI work and requeue the
-    # group. Resolve that dependency before taking ownership of the GPU for Llama.
+    # A missing historical description queues a separate Llama job. Let it
+    # run before this group acquires the GPU for image analysis.
     from styler.styles import Style
 
     if not _current_style_description(Style(group["style_tag"])):

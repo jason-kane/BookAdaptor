@@ -3,13 +3,14 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('src/artifact_editor/static/js/queue-panels.js', 'utf8');
 const saved = new Map();
-function load(disabled = false) {
+function load(disabled = false, inline = false) {
     const panels = ['cpu', 'gpu'].map(name => {
         const classes = new Set();
         const attributes = {};
         const toggle = {setAttribute: (key, value) => {attributes[key] = value;},
             addEventListener: (name, callback) => {toggle[name] = callback;}};
         return {id: `${name}-job-queue`, toggle, attributes,
+            closest: () => inline ? {} : null,
             getAttribute: () => `${name.toUpperCase()} queue`,
             querySelector: selector => selector.includes('-queue-toggle') ? toggle : null,
             classList: {contains: value => classes.has(value), toggle: (name, enabled) => {
@@ -37,3 +38,7 @@ assert.equal(gpu.attributes['aria-expanded'], 'false');
 assert.equal(gpu.attributes['aria-label'], 'Expand GPU queue');
 assert.doesNotThrow(() => load(true)[0].toggle.click());
 console.log('Independent CPU/GPU toggle state survives reload; disabled storage is safe');
+
+[cpu, gpu] = load(false, true);
+assert.equal(cpu.classList.contains('is-minimized'), false);
+assert.equal(gpu.classList.contains('is-minimized'), false);

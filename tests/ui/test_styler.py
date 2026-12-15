@@ -57,15 +57,22 @@ def test_rebuild_error_is_displayable(styler_ui):
 
 
 def test_search_short_query_avoids_loading_full_index(styler_ui):
-    styler_ui.scope['_styler_style_search_index'] = lambda: pytest.fail('unnecessary full index')
+    styler_ui.scope['_redis_style_names'] = lambda: pytest.fail('unnecessary full index')
     assert styler_ui.client.get('/styles/search_suggestions?q=a').json == {'results': []}
 
 
 def test_search_matches_styles_and_taxonomy_ranked_by_name(styler_ui):
-    styler_ui.scope['_styler_style_search_index'] = lambda: [{'kind': 'style', 'name': 'Ink wash', 'style_tag': 'ink_wash'}]
+    client = styler_ui.scope['styles'].r
+    client.scan_iter.return_value = ['alias', 'deleted', 'ink_id', 'unrelated']
+    client.pipeline.return_value.execute.side_effect = [
+        [('Ink alias', None, 'ink_id'), ('Ink deleted', '{prompt}', None),
+         ('Ink wash', '{prompt}', None), ('Ink job', None, None)],
+        [('Ink wash', None), (None, None)],
+    ]
     results = styler_ui.client.get('/styles/search_suggestions?q=ink').json['results']
     assert [r['name'] for r in results] == ['ink', 'Ink wash']
     assert results[0]['kind'] == 'tag'
+    assert results[1]['style_tag'] == 'ink_id'
 
 
 def test_target_card_and_navigation_preserve_selected_prompt(styler_ui):

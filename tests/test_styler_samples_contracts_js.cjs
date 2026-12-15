@@ -164,6 +164,9 @@ function setup(markup = '') {
         const h = setup('<div data-style-history-description data-style-tag="artist"></div><wa-slider id="styler-maintenance-rate" value="1"></wa-slider><div class="styler-queue-rate"></div>');
         const {window, hooks, socket} = h;
         const description = window.document.querySelector('[data-style-history-description]');
+        assert.equal(hooks.queueProvider({action: 'styler_style_description'}), 'llama');
+        assert.equal(hooks.queueProvider({action: 'styler_style_description', provider: 'comfyui'}), 'llama');
+        assert.equal(hooks.queueProvider({action: 'styler_sample'}), 'comfyui');
         hooks.updateStyleHistoryDescription({state: 'ignored', style_tag: 'artist', description: 'no'});
         assert.equal(description.textContent, '');
         hooks.updateStyleHistoryDescription({action: 'styler_style_description', state: 'complete', style_tag: 'artist', description: 'A description'});

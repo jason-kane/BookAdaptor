@@ -223,7 +223,7 @@ def all_favorite_styles():
     """
     All styles in the "Custom" category.  This is what we show in the UI.
     """
-    return styles_in_group("Custom", "custom")
+    return all_styles()
 
 
 def all_loras():
@@ -1259,68 +1259,27 @@ def all_categories():
     return categories
 
 
-# styles.mark_style_as_chosen(style_tag, category)
-def mark_style_as_chosen(category_name, style_tag, chosen=True):
-    style_file, style = get_style(category_name, style_tag)
-    if not style:
-        log.error("Style %s not found in category %s", style_tag, category_name)
-        return
+def matches_favorite(style, entry):
+    if entry.get("tag"):
+        return entry["tag"] == style.style_tag
+    return entry["name"] == style.name
 
-    style["chosen"] = "True" if chosen else "False"
-    fn = os.path.join(const.STYLES_DIR, category_name, style_file)
 
-    lock = FileLock(fn + ".lock")
-    with lock:
-        with open(fn, "r") as h:
-            try:
-                all_styles = json.loads(h.read())
-            except json.JSONDecodeError as e:
-                log.error("Error decoding JSON from %s: %s", fn, e)
-                raise
-
-        for s in all_styles:
-            if s["tag"] == style_tag:
-                s["chosen"] = "True" if chosen else "False"
-                break
-
-        with open(fn, "w") as f:
-            json.dump(all_styles, f, indent=4)
-
-    # and copy it into the "Custom" category if chosen, or remove it if not chosen
-    custom_category = "Custom"
-    if chosen:
-        # copy the style into the Custom category
-        custom_fn = os.path.join(const.STYLES_DIR, custom_category, "custom.json")
-        lock = FileLock(custom_fn + ".lock")
-        with lock:
-            if not os.path.exists(custom_fn):
-                with open(custom_fn, "w") as f:
-                    json.dump([style], f, indent=4)
-            else:
-                with open(custom_fn, "r") as f:
-                    custom_styles = json.loads(f.read())
-
-                # check if the style is already in the custom styles
-                if not any(s["tag"] == style_tag for s in custom_styles):
-                    custom_styles.append(style)
-                    with open(custom_fn, "w") as f:
-                        json.dump(custom_styles, f, indent=4)
-
-    else:
-        # remove this style from the Custom category
-        custom_fn = os.path.join(const.STYLES_DIR, custom_category, "custom.json")
-        lock = FileLock(custom_fn + ".lock")
-        with lock:
-            if os.path.exists(custom_fn):
-                with open(custom_fn, "r") as f:
-                    custom_styles = json.loads(f.read())
-
-                # filter out the selected style
-                custom_styles = [s for s in custom_styles if s["tag"] != style_tag]
-
-                with open(custom_fn, "w") as f:
-                    json.dump(custom_styles, f, indent=4)
-
-    log.info(
-        "Marked style %s in category %s as chosen=%s", style_tag, category_name, chosen
-    )
+def mark_style_as_chosen(style, chosen):
+    """Update the Custom list shared with the style picker under its file lock."""
+    path = os.path.join(const.STYLES_DIR, "Custom", "custom.json")
+    with FileLock(path + ".lock"):
+        with open(path) as source:
+            favorites = json.load(source)
+        remaining = [item for item in favorites if not matches_favorite(style, item)]
+        if chosen == (len(remaining) != len(favorites)):
+            return
+        if chosen:
+            remaining.append({
+                "tag": style.style_tag,
+                "name": style.name,
+                "prompt": style.style["prompt"],
+                "negative_prompt": style.style["negative_prompt"],
+            })
+        with open(path, "w") as output:
+            json.dump(remaining, output, indent=4)

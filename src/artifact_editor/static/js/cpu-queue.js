@@ -38,8 +38,8 @@
         return `/library/${encodeURIComponent(author)}/${encodeURIComponent(title)}/${encodeURIComponent(number)}/${encodeURIComponent(language)}/images/128/${index}.png`;
     }
     function taskLabel(task) {
-        const label = task.action === 'textoviva_one_shot'
-            ? `One Shot · ${task.title} · Chapter ${task.chapter_number}`
+        const label = ['textoviva_one_shot', 'textoviva_six_shooter', 'textoviva_score'].includes(task.action)
+            ? `${task.action === 'textoviva_score' ? 'Score' : task.action === 'textoviva_six_shooter' ? 'Six Shooter' : 'One Shot'} · ${task.title} · Chapter ${task.chapter_number}`
             : task.label || [task.title, task.chapter_number && `Chapter ${task.chapter_number}`].filter(Boolean).join(' · ') || 'Chapter render';
         const pid = Number(task.pid);
         return task.state === 'running' && Number.isSafeInteger(pid) && pid > 0
@@ -409,9 +409,9 @@
         if (!group) return;
         let task;
         try { task = JSON.parse(event.detail.message); } catch (_) { return; }
-        if (!task?.job_id || !(task.action?.startsWith('chapter_') || task.action === 'textoviva_one_shot')) return;
+        if (!task?.job_id || !(task.action?.startsWith('chapter_') || ['textoviva_one_shot', 'textoviva_six_shooter', 'textoviva_score'].includes(task.action))) return;
         submitted.set(task.job_id, {...task,
-            label: task.action === 'textoviva_one_shot' ? `One Shot · ${task.title} · Chapter ${task.chapter_number}` : task.label,
+            label: ['textoviva_one_shot', 'textoviva_six_shooter', 'textoviva_score'].includes(task.action) ? `${task.action === 'textoviva_score' ? 'Score' : task.action === 'textoviva_six_shooter' ? 'Six Shooter' : 'One Shot'} · ${task.title} · Chapter ${task.chapter_number}` : task.label,
             state: 'submitting', message: 'Submitting…'});
         renderPlan(lastPlan);
         panel.classList.remove('is-minimized');

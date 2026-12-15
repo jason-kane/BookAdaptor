@@ -17,7 +17,6 @@ from text_to_image.registry import registry as t2i_registry
 
 import styler.styles as styles
 import artifact_editor.images.images as images
-import artifact_editor.chapter.chapter as chapter
 
 from flask import (
     Blueprint,
@@ -153,19 +152,14 @@ def _style_sample_image(style, prompt, *, include_lora=True):
     return image, prompt
 
 
+def _sample_chapter():
+    """Use the Test Book for global Styler workflows that have no owning book."""
+    return Chapter(author=Author("Test Author"), title="Test Book", number=1, language="english")
+
+
 def draw_sample(style_tag, engine="zit", base_style_prompt="classic"):
     log.info("draw_sample(%s, engine=%s)", style_tag, engine)
 
-    chapter = Chapter(
-        author=Author(""),
-        title="",
-        number=0,
-        language="english",
-    )
-
-    # workflow = comfy.load_workflow_template(
-    #     "api", "t2i", f"{engine}_style_sample",
-    # )
     style = styles.Style(style_tag=style_tag)
     cachebreak = random.randint(0, 999999999)
     if base_style_prompt not in BASE_STYLE_PROMPTS:
@@ -174,7 +168,7 @@ def draw_sample(style_tag, engine="zit", base_style_prompt="classic"):
     image_xml, sample_prompt = _style_sample_image(style, sample_prompt, include_lora=engine == 'zit')
 
     # this is a UI style workflow
-    workflow_fn = chapter.get_workflow(
+    workflow_fn = _sample_chapter().get_workflow(
         image_xml=image_xml,
         workflow_name=f"{engine}_sampler",
         video_index=None,
@@ -355,34 +349,14 @@ def add_tag():
     return flask.jsonify(tag=tag, count=styles.r.scard(tag + '/tags'))
 
 
-def get_favorite_control_button(style, favorite_styles):
-    """
-    Returns button suitable for toggling the 'favorite' status of a style.
-    """
-    log.info(
-        "get_favorite_control_button(style, favorite_styles)",
-        style_name=style.name,
-        favorite_styles=favorite_styles,
-    )
-    # convert favorite_styles, a [] of {} with attributes including
-    # 'name', into a dict indexed by style names
-    # that isn't very efficient.
-    # hwo about this
-    for s in favorite_styles:
-        if style.name == s["name"]:
-            return f"""<wa-button
-                hx-delete="choice"
-                hx-vals="js:{{style: '{style.name}'}}"
-                variant="warning"
-                pill
-            >Ignore</wa-button>"""
-    else:
-        return f"""<wa-button
-            hx-post="choice"
-            hx-vals="js:{{style: '{style.name}'}}"
-            variant="success"
-            pill
-        >Favorite</wa-button>"""
+def get_favorite_control_button(style, chosen):
+    from html import escape
+    values = escape(json.dumps({"style_tag": style.style_tag}), quote=True)
+    return f"""<wa-button
+        hx-{'delete' if chosen else 'post'}="{url_for('styles.choose_this_style')}"
+        hx-vals="{values}" hx-target="this" hx-swap="outerHTML"
+        variant="{'warning' if chosen else 'success'}" pill
+    >{'Remove from favorites' if chosen else 'Favorite'}</wa-button>"""
 
 
 def style_tier_slider(style, engine):
@@ -491,7 +465,9 @@ def style_details(oob=False):
     tag_cloud += tag_search + tag_chips + '</div>'
 
 
-    favorite_control_button = get_favorite_control_button(style, favorite_styles)
+    favorite_control_button = get_favorite_control_button(
+        style, any(styles.matches_favorite(style, item) for item in favorite_styles)
+    )
     lora_control = style_lora_control(style)
 
     engines = (('zit', 'Z-Image'), ('krea2', 'Krea 2'), ('qwen', 'Qwen 2.1'))
@@ -705,28 +681,11 @@ def regenerate_ui():
     style = styles.Style(style_tag=style_tag)
     log.info("style retrieved", style=style)
 
-    # Chapter stub
-    c = chapter.Chapter(
-        author=Author(""),
-        title="",
-        number=0,
-        language="english",
-    )
-
-    # image_xml = BeautifulSoup(
-    #     "<chapter></chapter>", "xml"
-    # ).find("image")
-    # image_xml.attrs = {
-    #     "index": 0,
-    #     "prompt": style["prompt"].format(prompt=base_prompt),
-    #     "seed": str(random.randint(0, 999999999)),
-    #     "style": style_tag,
-    # }
     cachebreak = random.randint(0, 999999999)
     sample_prompt = style.prompt.format(prompt=get_base_style_prompt())
     image_xml, sample_prompt = _style_sample_image(style, sample_prompt, include_lora=engine == 'zit')
 
-    workflow_fn = c.get_workflow(
+    workflow_fn = _sample_chapter().get_workflow(
         image_xml=image_xml,
         workflow_name=f"{engine}_sampler",
         video_index=None,
@@ -797,9 +756,7 @@ def set_style_tier(style_tag, category_name=None):
 # # @cache.cached(timeout=60 * 60 * 24)
 class Card:
     """
-    Legacy card adapter still used by the reachable Favorite action.
-
-    Keep until choose_this_style is migrated to styles.Style.
+    Legacy card adapter.
 
     """
 
@@ -1240,19 +1197,21 @@ def style_categories():
     return flask.jsonify(style_tag=style.style_tag, paths=paths)
 
 
-@cache.memoize(timeout=60 * 60)
-def _styler_style_search_index():
-    """Build a compact searchable name index without loading style cards."""
-    entries = {}
-    for category in styles.all_categories():
-        for group in styles.style_groups_in_category(category['category']):
-            for style in styles.styles_in_group(category['category'], group):
-                name = str(style.get('name', '')).strip()
-                if not name:
-                    continue
-                key = styles.as_id(name)
-                entries.setdefault(key, {'kind': 'style', 'name': name, 'style_tag': key})
-    return list(entries.values())
+@cache.memoize(timeout=60)
+def _redis_style_names():
+    """Share a short-lived name index across keystrokes and web workers."""
+    keys = sorted({key for key in styles.r.scan_iter(_type='HASH', count=1000)
+                   if key == styles.as_id(key)})
+    entries = []
+    for start in range(0, len(keys), 500):
+        batch = keys[start:start + 500]
+        pipe = styles.r.pipeline(transaction=False)
+        for key in batch:
+            pipe.hmget(key, 'name', 'prompt', 'merged_into')
+        for key, (name, prompt, merged) in zip(batch, pipe.execute()):
+            if name and name.strip() and prompt is not None and not merged:
+                entries.append({'kind': 'style', 'name': name.strip(), 'style_tag': key})
+    return entries
 
 
 @bp.get('/search_suggestions')
@@ -1272,7 +1231,7 @@ def styler_search_suggestions():
             for tag in category.get('tags', []):
                 results.append({'kind': 'tag', 'name': tag,
                                 'parent': topic['name'], 'category': category['name']})
-    results.extend(_styler_style_search_index())
+    results.extend(_redis_style_names())
     needle = query.casefold()
 
     def rank(item):
@@ -1287,7 +1246,24 @@ def styler_search_suggestions():
 
     matches = [item for item in results if needle in item['name'].casefold()]
     matches.sort(key=rank)
-    return flask.jsonify(results=matches[:16])
+    # A style may have been deleted or merged since the index was built.
+    suggestions = []
+    for start in range(0, len(matches), 16):
+        batch = matches[start:start + 16]
+        pipe = styles.r.pipeline(transaction=False)
+        for item in batch:
+            if item['kind'] == 'style':
+                pipe.hmget(item['style_tag'], 'name', 'merged_into')
+        live = iter(pipe.execute())
+        for item in batch:
+            if item['kind'] == 'style':
+                name, merged = next(live)
+                if merged or not name or name.strip() != item['name']:
+                    continue
+            suggestions.append(item)
+        if len(suggestions) >= 16:
+            break
+    return flask.jsonify(results=suggestions[:16])
 
 
 @bp.get('/find_target')
@@ -1611,25 +1587,16 @@ def delete_sample(image_name, base_style_prompt=None):
     return "", 200
 
 
-# http://localhost:8080/styles/choice
-@bp.route("/choice", methods=["POST"])
+@bp.route("/choice", methods=["POST", "DELETE"])
 def choose_this_style():
-    style_cosmetic = request.form.get("style")
-    category = request.form.get("category")
-    style_tag = request.form.get("style_tag")
+    style_tag = request.values.get("style_tag", "").strip()
+    if not style_tag:
+        return "No style tag provided", 400
+    try:
+        style = styles.Style(style_tag)
+    except ValueError:
+        return "Style not found", 404
 
-    if not style_cosmetic:
-        return "No style name provided", 400
-
-    style = Card.from_style_name(style_cosmetic)
-    if not style:
-        return f"No style found for {style_cosmetic}", 404
-
-    # Mark the style as chosen
-    styles.mark_style_as_chosen(category, style_tag, True)
-
-    from styler.image_tags import prioritize_style_tags
-    prioritize_style_tags(styles.r, style_tag, const.LIBRARY_DIR)
-
-    favorite_styles = styles.get_favorite_styles()
-    return get_favorite_control_button(style_tag, favorite_styles), 200
+    chosen = request.method == "POST"
+    styles.mark_style_as_chosen(style, chosen)
+    return get_favorite_control_button(style, chosen)

@@ -377,6 +377,7 @@
 
     // Return the provider label used in queue-row tooltips and accessible text.
     function queueProvider(job) {
+        if (job.action === 'styler_style_description') return 'llama';
         if (['comfyui', 'llama', 'llama_context', 'training', 'python', 'none'].includes(job.provider)) return job.provider;
         if (job.provider === 'comfy') return 'comfyui';
         return ['styler_tag_sample', 'styler_tag_group', 'styler_scan_image_tags'].includes(job.action)

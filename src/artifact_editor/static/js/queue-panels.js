@@ -13,7 +13,7 @@
                 toggle.title = labelFor(expanded);
             };
             try {
-                const saved = localStorage.getItem(stateKey);
+                const saved = panel.closest('.character-queues') ? 'expanded' : localStorage.getItem(stateKey);
                 if (saved === 'expanded' || saved === 'minimized') applyExpanded(saved === 'expanded');
             } catch (_) { /* optional storage */ }
             toggle.addEventListener('click', () => {
@@ -23,7 +23,7 @@
             });
         }
         const handle = panel.querySelector('[data-queue-drag-handle]');
-        if (!handle) continue;
+        if (!handle || panel.closest('.character-queues')) continue;
         const key = `bookadaptor:queue-panel:${panel.id}`;
         let position = null;
         let drag = null;
