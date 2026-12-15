@@ -45,7 +45,7 @@
             </div>
         </section>
             <section class="chapter-action-group chapter-action-group-danger" aria-labelledby="timeline-remove-heading">
-            <h3 id="timeline-remove-heading">Remove generated data</h3>
+            <h3 id="timeline-remove-heading">Remove data</h3>
             <div class="chapter-action-grid">
                 <div class="chapter-action-item">
                     <wa-button variant="danger" appearance="accent"
@@ -58,6 +58,14 @@
                         hx-target="#chapter-phrase-list" hx-swap="innerHTML"
                         hx-disabled-elt="this">Remove all Audio</wa-button>
                 </div>
+                {% for kind, label in [('silence', 'Remove all Silence'), ('scene', 'Remove all Scenes')] %}
+                <div class="chapter-action-item">
+                    <wa-button variant="danger" appearance="accent"
+                        hx-post="{{ url_for('library.book.chapter.remove_all_markers', kind=kind, **chapter.kwargs) }}"
+                        hx-target="#chapter-phrase-list" hx-swap="innerHTML"
+                        hx-disabled-elt="this">{{ label }}</wa-button>
+                </div>
+                {% endfor %}
                 <div class="chapter-action-item">
                     <wa-button variant="danger" appearance="accent"
                         hx-post="{{ url_for('library.book.chapter.remove_all_metadata', **chapter.kwargs) }}"
@@ -66,6 +74,13 @@
                 </div>
                 <div class="chapter-action-item">
                     <wa-button variant="danger" appearance="accent"
+                        hx-post="{{ url_for('library.book.chapter.remove_all_generated_images', **chapter.kwargs) }}"
+                        hx-target="#chapter-phrase-list" hx-swap="innerHTML"
+                        hx-disabled-elt="this">Remove all Generated Images</wa-button>
+                </div>
+                <div class="chapter-action-item">
+                    <wa-button variant="danger" appearance="accent"
+                        hx-confirm="Remove every image slot, including its prompts and sequence links? To keep the slots, cancel and choose Remove all Generated Images."
                         hx-post="{{ url_for('library.book.chapter.remove_all_images', **chapter.kwargs) }}"
                         hx-target="#chapter-phrase-list" hx-swap="innerHTML"
                         hx-disabled-elt="this">Remove all Images</wa-button>

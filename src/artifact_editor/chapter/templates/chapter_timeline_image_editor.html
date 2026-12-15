@@ -141,7 +141,8 @@
                         hx-post="{{ url_for('library.book.chapter.textoviva.regenerate_animation', image_index=image['index'], **chapter.kwargs) }}"
                         hx-include="#timeline-animation-description-{{ image['index'] }}, #timeline-animation-workflow-{{ image['index'] }}, #timeline-animation-quality-{{ image['index'] }}"
                         hx-target="#timeline-animation-status-{{ image['index'] }}" hx-swap="innerHTML"
-                        hx-disabled-elt="this" variant="brand">Re-render</wa-button>
+                        hx-disabled-elt="this" variant="brand" {% if missing_sound_effects %}disabled title="Missing sound"{% endif %}>Re-render</wa-button>
+                    {% for effect in missing_sound_effects|default([]) %}<a href="#timeline-sound-{{ effect['index'] }}">Missing sound</a>{% endfor %}
                     <wa-button href="{{ animation_workflow_url }}" target="_blank"
                         data-workflow-url="{{ animation_workflow_url }}"
                         onclick="this.href = this.dataset.workflowUrl + '?' + new URLSearchParams({animation_prompt: document.getElementById('timeline-animation-description-{{ image['index'] }}').value, workflow_i2v_template: document.getElementById('timeline-animation-workflow-{{ image['index'] }}').value})"

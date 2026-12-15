@@ -273,7 +273,10 @@ function initializeChapterTimeline() {
             });
             if (!response.ok) throw new Error(await response.text());
             const preview = form.closest('[data-timeline-type="dinkus"]').querySelector('.chapter-dinkus-preview');
-            preview.src = `/static/images/dinkus_${select.value}.svg`;
+            const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.setAttribute('aria-label', 'Generated recording preview');
+        audio.src = `/static/images/dinkus_${select.value}.svg`;
             preview.alt = `${select.value} dinkus`;
         } catch (error) {
             if (status) { status.hidden = false; status.textContent = error.message; }
@@ -607,7 +610,10 @@ document.addEventListener('chapter:image-event', ({detail: event}) => {
     // in place while preserving the current prompt and controls.
     const editor = document.getElementById(`timeline-image-editor-${imageIndex}`);
     panel.querySelectorAll('.chapter-mini-image-preview').forEach(preview => {
-        preview.src = previewUrl.href.replace(/\/640\//, '/360/');
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.setAttribute('aria-label', 'Generated recording preview');
+        audio.src = previewUrl.href.replace(/\/640\//, '/360/');
     });
     editor?.querySelector('.chapter-image-viewer-open')?.removeAttribute('disabled');
 });
@@ -830,6 +836,18 @@ async function refreshTimelineScene(panel) {
     }
 }
 function refreshCompletedTimelineImages() {
+    document.querySelectorAll('[data-extension-description-status] [data-video-job]').forEach(status => {
+        const container = status.closest('[data-extension-description-status]');
+        const form = container.closest('form');
+        const button = form?.querySelector('[data-extension-description-button]');
+        const target = document.getElementById(container.dataset.extensionDescriptionTarget);
+        const busy = ['queued', 'running'].includes(status.dataset.videoState);
+        if (button) { button.disabled = busy; button.loading = busy; }
+        if (target) target.disabled = busy;
+        if (busy || status.dataset.videoState !== 'complete' || status.dataset.descriptionRefreshed || !target) return;
+        status.dataset.descriptionRefreshed = 'true';
+        htmx.ajax('GET', container.dataset.extensionDescriptionRefreshUrl, { target, swap: 'outerHTML' });
+    });
     document.querySelectorAll('[data-animation-description-status] [data-video-job]').forEach(status => {
         const container = status.closest('[data-animation-description-status]');
         const button = container.closest('.chapter-mini-image-editor')
@@ -849,7 +867,7 @@ function refreshCompletedTimelineImages() {
         });
     });
     document.querySelectorAll('[data-image-editor-url] [data-video-job]').forEach(status => {
-        if (status.closest('[data-animation-description-status]')) return;
+        if (status.closest('[data-animation-description-status], [data-extension-description-status]')) return;
         const editor = status.closest('.chapter-mini-image-editor');
         const redrawButton = editor?.querySelector('[data-redraw-extensions-button]');
         if (redrawButton) redrawButton.disabled = ['queued', 'running'].includes(status.dataset.videoState);
@@ -1078,24 +1096,63 @@ function initializeTimelineImageNavigation(list) {
     rebuild();
 }
 
-// Preview only the saved source range, including after seeking with native controls.
-document.addEventListener('play', event => {
-    const audio = event.target;
-    if (!audio.matches?.('[data-sound-preview]')) return;
-    if (audio.currentTime < Number(audio.dataset.start) || audio.currentTime >= Number(audio.dataset.stop)) {
-        audio.currentTime = Number(audio.dataset.start);
-    }
-}, true);
-document.addEventListener('timeupdate', event => {
-    const audio = event.target;
-    if (!audio.matches?.('[data-sound-preview]')) return;
-    if (audio.currentTime >= Number(audio.dataset.stop)) audio.pause();
-}, true);
-
 document.addEventListener('htmx:responseError', event => {
     const panel = event.detail.elt?.closest('[data-timeline-type="sound"]');
     const error = panel?.querySelector('[data-sound-error]');
     if (!error) return;
     error.hidden = false;
     error.textContent = event.detail.xhr.responseText || 'Could not save sound effect.';
+});
+
+// Sound panels are inserted and replaced by HTMX. Keep generation local to the
+// clicked row and leave its saved recording and mixer intact until Save.
+document.addEventListener('click', async event => {
+    const button = event.target.closest('[data-generate-sound]');
+    if (!button || button.disabled) return;
+    const panel = button.closest('[data-timeline-type="sound"]');
+    const description = panel.querySelector('[name="requested_description"]');
+    const prompt = description.value.trim();
+    const status = panel.querySelector('[data-generation-status]');
+    if (!prompt) {
+        panel.querySelector('.sound-request').open = true;
+        status.textContent = 'Enter a Requested sound description first.';
+        description.focus();
+        return;
+    }
+    const save = button.closest('form').querySelector('[type="submit"]');
+    button.disabled = true;
+    save.disabled = true;
+    status.textContent = 'Generating with Stable Audio 3 Medium…';
+    try {
+        const response = await fetch(button.dataset.generateSound, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({prompt, duration: 6})
+        });
+        const result = await response.json();
+        if (!response.ok || !result.filename) {
+            throw new Error(result.error || 'Could not generate a recording.');
+        }
+        const select = panel.querySelector('[name="sound_file"]');
+        const option = document.createElement('wa-option');
+        option.value = result.filename;
+        option.textContent = prompt.slice(0, 80);
+        select.append(option);
+        await option.updateComplete;
+        select.value = result.filename;
+        panel.querySelector('[name="freesound_url"]').value = '';
+        const preview = panel.querySelector('[data-generated-preview]');
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.setAttribute('aria-label', 'Generated recording preview');
+        audio.src = button.dataset.audioUrl.replace('__filename__', encodeURIComponent(result.filename));
+        preview.replaceChildren(audio);
+        preview.hidden = false;
+        status.textContent = 'Preview the new recording, then choose Save sound effect to use it.';
+    } catch (error) {
+        status.textContent = error.message || 'Could not generate a recording.';
+    } finally {
+        button.disabled = false;
+        save.disabled = false;
+    }
 });

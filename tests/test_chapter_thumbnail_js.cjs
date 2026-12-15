@@ -3,11 +3,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function setup() {
+function setup(withPicker = false) {
     const calls = [];
     const context = {drawImage: (...args) => calls.push(args), measureText: text => ({width: text.length * 20}), strokeText() {}, fillText() {}};
     const controls = {};
-    for (const name of ['save', 'canvas', 'status', 'title', 'size', 'color', 'position', 'capture', 'image', 'download', 'resolution', 'format', 'copy-status', 'stage', 'mobile', 'small', 'guides', 'overlay', 'zoom', 'zoom-label', 'pan-x', 'pan-y', 'reset']) {
+    for (const name of ['save', 'canvas', 'status', 'title', 'size', 'color', 'position', 'capture', 'image', 'download', 'resolution', 'format', 'copy-status', 'stage', 'mobile', 'small', 'guides', 'overlay', 'zoom', 'zoom-label', 'pan-x', 'pan-y', 'reset', 'capture-image']) {
         controls[name] = {value: '', style: {}, handlers: {}, addEventListener(event, handler) {this.handlers[event] = handler;}};
     }
     controls.zoom.value = '100';
@@ -26,7 +26,15 @@ function setup() {
     controls.size.value = '7';
     controls.position.value = 'bottom';
     const player = {videoWidth: 1920, videoHeight: 1080, readyState: 2, pause() {calls.push('pause');}};
-    const workshop = {dataset: {filename: 'chapter-thumbnail.png'}, querySelector(selector) {return controls[selector.slice(16, -1)];}};
+    const choices = [0, 1].map(index => ({
+        dataset: {thumbnailChoice: `/images/${index}.png`}, handlers: {}, attributes: {},
+        addEventListener(event, handler) {this.handlers[event] = handler;},
+        setAttribute(name, value) {this.attributes[name] = value;},
+    }));
+    if (withPicker) for (const name of ['picker', 'choose', 'cancel', 'picker-status']) {
+        controls[name] = {handlers: {}, addEventListener(event, handler) {this.handlers[event] = handler;}};
+    }
+    const workshop = {querySelectorAll: () => choices, dataset: {filename: 'chapter-thumbnail.png', frameUrl: '/original-frame'}, querySelector(selector) {return controls[selector.slice(16, -1)];}};
     const downloads = [];
     const document = {
         getElementById: () => workshop,
@@ -42,7 +50,7 @@ function setup() {
         document, URL: {createObjectURL: () => 'blob:test', revokeObjectURL() {}},
         Image: function () {images.push(this);}, setTimeout: callback => callback(),
     });
-    return {controls, player, calls, downloads, images};
+    return {controls, player, calls, downloads, images, choices};
 }
 
 test('capture and PNG export use the 1280 by 720 preset', () => {
@@ -180,4 +188,44 @@ test('reset and a newly selected image restore centered fill framing', () => {
     s.images[0].onload();
     assert.equal(s.controls.zoom.value, '100');
     assert.equal(s.calls.at(-1)[2], -920);
+});
+
+
+test('chapter chooser loads the selected image into the workshop without saving', () => {
+    const s = setup(true);
+    s.controls.choose.handlers.click();
+    assert.equal(s.controls.picker.open, true);
+    s.choices[1].handlers.click();
+    assert.equal(s.choices[1].attributes['aria-pressed'], 'true');
+    assert.equal(s.images[0].src, '/images/1.png');
+    Object.assign(s.images[0], {naturalWidth: 1920, naturalHeight: 1080});
+    s.images[0].onload();
+    assert.equal(s.controls.picker.open, false);
+    assert.equal(s.controls.canvas.hidden, false);
+    assert.equal(s.controls.save.disabled, false);
+    assert.equal(s.downloads.length, 0);
+});
+
+test('closing the chooser cancels a pending image selection', () => {
+    const s = setup(true);
+    s.controls.choose.handlers.click();
+    s.choices[0].handlers.click();
+    s.controls.cancel.handlers.click();
+    s.controls.picker.handlers['wa-hide']({target: s.controls.picker});
+    s.images[0].onload();
+    assert.equal(s.controls.picker.open, false);
+    assert.equal(s.controls.canvas.width, undefined);
+});
+
+
+test('capture current image requests the exact paused video position from the original', () => {
+    const s = setup();
+    s.player.currentTime = 12.56;
+    s.controls['capture-image'].handlers.click();
+    assert.equal(s.images[0].src, '/original-frame?time=12.56');
+    assert.equal(s.calls.includes('pause'), true);
+    Object.assign(s.images[0], {naturalWidth: 1024, naturalHeight: 1024});
+    s.images[0].onload();
+    assert.equal(s.calls[1][0], s.images[0]);
+    assert.equal(s.controls.canvas.hidden, false);
 });

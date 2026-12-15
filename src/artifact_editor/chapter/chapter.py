@@ -3236,44 +3236,16 @@ class Chapter:
             for position, frame in enumerate(active_frames):
                 _frame_to_camera[frame] = min(max_scroll, position * rate)
         else:
-            key_times = np.array([frame for frame, _ in camera_keyframes], dtype=float)
-            key_offsets = np.array([offset for _, offset in camera_keyframes], dtype=float)
-            active_frames: list[int] = []
-            target_offsets: list[float] = []
-            for current_frame in range(last_frame + 1):
-                word = self.frame_to_word(mplan, current_frame)
-                if word.fullscreen:
-                    continue
-                active_frames.append(current_frame)
-                target_offsets.append(float(np.interp(current_frame, key_times, key_offsets)))
+            from artifact_editor.chapter.scroll import scroll_offsets
 
-            # Smooth the per-frame camera velocity over a longer window. A
-            # low-pass filter keeps phrase timing as the target while spreading
-            # rate changes across several seconds instead of applying them at
-            # each phrase boundary.
-            raw_offsets = np.asarray(target_offsets, dtype=float)
-            if raw_offsets.size:
-                raw_rates = np.diff(raw_offsets, prepend=raw_offsets[0])
-                smoothing_frames = max(1, round(const.FPS * 5))
-                alpha = 1.0 / smoothing_frames
-                smoothed_rates = np.empty_like(raw_rates)
-                smoothed_rates[0] = raw_rates[0]
-                for index in range(1, raw_rates.size):
-                    smoothed_rates[index] = (
-                        smoothed_rates[index - 1]
-                        + alpha * (raw_rates[index] - smoothed_rates[index - 1])
-                    )
-
-                # Preserve the original start and end positions after filtering.
-                raw_distance = raw_offsets[-1] - raw_offsets[0]
-                smoothed_distance = smoothed_rates.sum()
-                if abs(smoothed_distance) > 1e-9:
-                    smoothed_rates *= raw_distance / smoothed_distance
-                smoothed_offsets = raw_offsets[0] + np.cumsum(smoothed_rates)
-                smoothed_offsets += raw_offsets[-1] - smoothed_offsets[-1]
-
-                for frame, offset in zip(active_frames, smoothed_offsets):
-                    _frame_to_camera[frame] = float(offset)
+            active_frames = [
+                frame
+                for frame in range(last_frame + 1)
+                if not self.frame_to_word(mplan, frame).fullscreen
+            ]
+            offsets = scroll_offsets(active_frames, camera_keyframes, const.FPS)
+            for frame, offset in zip(active_frames, offsets):
+                _frame_to_camera[frame] = float(offset)
 
         log.info(
             "Built phrase-aligned camera using %s rainbow geometry keyframes",

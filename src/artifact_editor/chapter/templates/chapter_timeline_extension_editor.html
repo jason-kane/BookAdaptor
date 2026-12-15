@@ -32,8 +32,24 @@
         </div>
         <small>Choose a base image or the final frame at its timeline cut.</small>
     </fieldset>
-    <wa-textarea label="Image transformation" name="extension_prompt" rows="3"
-        value="{{ image.get('extension_prompt', '') }}" hint="Leave empty to use the chosen source frame directly, without image-to-image generation."></wa-textarea>
+    <div class="wa-stack wa-gap-xs">
+        <div class="wa-cluster">
+            <strong>Image transformation</strong>
+            <wa-button type="button" size="small" appearance="plain"
+                aria-label="Regenerate image transformation description" title="Regenerate image transformation description"
+                data-extension-description-button
+                hx-post="{{ extension_url }}" hx-include="closest form" hx-vals='{"action":"regenerate_description"}'
+                hx-target="#extension-description-status-{{ image['index'] }}" hx-swap="innerHTML"
+                hx-disabled-elt="this">
+                <wa-icon name="wand-magic-sparkles" aria-hidden="true"></wa-icon>
+            </wa-button>
+        </div>
+        {% include 'chapter_timeline_extension_description.html' %}
+        <div id="extension-description-status-{{ image['index'] }}" role="status" aria-live="polite"
+            data-extension-description-status
+            data-extension-description-target="extension-description-{{ image['index'] }}"
+            data-extension-description-refresh-url="{{ url_for('library.book.chapter.timeline_image_editor', image_index=image['index'], fragment='extension_description', **chapter.kwargs) }}"></div>
+    </div>
     <wa-input label="Seed" name="extension_seed" type="number" min="0" max="4294967295"
         value="{{ image.get('extension_seed', '0') }}"></wa-input>
     <div class="wa-cluster">

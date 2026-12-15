@@ -1,13 +1,36 @@
 <div class="wa-stack wa-gap-m" id="chapter-thumbnail-workshop" data-filename="{{ chapter.nice }}-thumbnail.png"
+    data-frame-url="{{ url_for('library.book.chapter.thumbnail_original_frame', **chapter.kwargs) }}"
     data-save-url="{{ url_for('library.book.chapter.set_chapter_thumbnail', **chapter.kwargs) }}">
     <div>
         <h3>Thumbnail workshop</h3>
         <p>Create a 1280 × 720 still for YouTube, or keep the chapter video’s resolution. Pause Textoviva on a frame, then capture it here, or choose an image to fill the frame.</p>
     </div>
-    <div class="wa-cluster">
+    <div class="wa-stack wa-gap-s">
         <wa-button type="button" data-thumbnail-capture>Capture current frame</wa-button>
-        <label>Choose image <input type="file" accept="image/*" data-thumbnail-image></label>
+        <wa-button type="button" data-thumbnail-choose>Choose Image</wa-button>
+        <wa-button type="button" data-thumbnail-capture-image>Capture current image</wa-button>
+        <label>Upload image <input type="file" accept="image/*" data-thumbnail-image></label>
     </div>
+    <style>
+        [data-thumbnail-picker] { --width: min(92vw, 1400px); }
+        .thumbnail-image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: .75rem; }
+        .thumbnail-image-choice { display: block; width: 100%; height: auto; min-height: 220px; max-height: none; aspect-ratio: 1; padding: 0; border: 3px solid transparent; border-radius: var(--wa-border-radius-m); overflow: hidden; cursor: pointer; background: var(--wa-color-surface-lowered); }
+        .thumbnail-image-choice:hover, .thumbnail-image-choice:focus-visible { border-color: var(--wa-color-focus); outline: none; }
+        .thumbnail-image-choice img { display: block; width: 100%; height: 100%; aspect-ratio: 1; object-fit: contain; }
+        .thumbnail-image-choice:active img, .thumbnail-image-choice[aria-pressed="true"] img { filter: invert(1); }
+    </style>
+    <wa-dialog label="Choose Image" data-thumbnail-picker>
+        <div class="thumbnail-image-grid" data-thumbnail-grid>
+        {% for image in chapter.get_xml().find_all('image') if image.get('src') %}
+            <button type="button" class="thumbnail-image-choice" aria-label="Choose image {{ loop.index }}" aria-pressed="false"
+                data-thumbnail-choice="{{ url_for('library.book.chapter.images.show_image_by_index', height=0, image_index=image['index'], v=image.get('src'), **chapter.kwargs) }}">
+                <img loading="lazy" src="{{ url_for('library.book.chapter.images.show_image_by_index', height=360, image_index=image['index'], v=image.get('src'), **chapter.kwargs) }}" alt="Chapter image {{ loop.index }}">
+            </button>
+        {% else %}<p>No chapter images yet.</p>{% endfor %}
+        </div>
+        <p data-thumbnail-picker-status role="status" aria-live="polite"></p>
+        <wa-button slot="footer" type="button" data-thumbnail-cancel>Cancel</wa-button>
+    </wa-dialog>
     <wa-select data-thumbnail-resolution label="Output size" value="youtube">
         <wa-option value="youtube">YouTube · 1280 × 720 (16:9)</wa-option>
         <wa-option value="video">Same as chapter video</wa-option>

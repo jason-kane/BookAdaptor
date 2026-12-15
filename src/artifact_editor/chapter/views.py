@@ -131,6 +131,27 @@ def set_chapter_cover():
     )
 
 
+@bp.get("/thumbnail/original-frame")
+def thumbnail_original_frame():
+    """Return the recorded source of a rendered frame, before text composition."""
+    from .thumbnail import original_frame
+    from flask import send_file
+
+    import math
+    seconds = request.args.get('time', type=float)
+    if seconds is None or not math.isfinite(seconds) or seconds < 0:
+        return jsonify(error='Choose a valid video frame.'), 400
+    frame = math.floor(seconds * const.FPS)
+    try:
+        image = original_frame(g.chapter, frame)
+    except (OSError, ValueError, KeyError, TypeError):
+        return jsonify(error='The original for this frame is unavailable. Choose an image or render the chapter again.'), 404
+    output = BytesIO()
+    image.save(output, format='PNG')
+    output.seek(0)
+    return send_file(output, mimetype='image/png', max_age=0)
+
+
 @bp.route("/set_chapter_thumbnail", methods=["POST"])
 def set_chapter_thumbnail():
     """Save the thumbnail workshop export as the chapter cover image."""
@@ -1254,11 +1275,23 @@ def remove_all_metadata():
     )
 
 
-@bp.post("/timeline/remove-all-images")
-def remove_all_images():
+@bp.post("/timeline/remove-all-generated-images")
+def remove_all_generated_images():
     from .timeline import detach_all_images
 
     detach_all_images(g.chapter)
+    return render_template(
+        "chapter_phrase_list.html",
+        chapter=g.chapter,
+        speakers=g.chapter.speakers(),
+    )
+
+
+@bp.post("/timeline/remove-all-images")
+def remove_all_images():
+    from .timeline import remove_all_image_panels
+
+    remove_all_image_panels(g.chapter)
     return render_template(
         "chapter_phrase_list.html",
         chapter=g.chapter,
@@ -1276,6 +1309,21 @@ def remove_all_animations():
         chapter=g.chapter,
         speakers=g.chapter.speakers(),
     )
+
+
+@bp.post("/timeline/remove-all-silence", defaults={"kind": "silence"})
+@bp.post("/timeline/remove-all-scenes", defaults={"kind": "scene"})
+def remove_all_markers(kind):
+    from .timeline import remove_timeline_markers
+    from artifact_editor.phrases.htmx import chapter_timing_updates
+
+    remove_timeline_markers(g.chapter, kind)
+    html = render_template(
+        "chapter_phrase_list.html",
+        chapter=g.chapter,
+        speakers=g.chapter.speakers(),
+    )
+    return html + chapter_timing_updates(g.chapter) if kind == "silence" else html
 
 
 @bp.post("/timeline/remove-all-audio")

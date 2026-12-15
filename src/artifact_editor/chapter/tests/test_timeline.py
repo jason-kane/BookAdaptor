@@ -257,6 +257,20 @@ class TimelineTests(unittest.TestCase):
                           for tag in soup.find_all('silence')],
                          [('0', '0.500', '4'), ('1', '0.500', '4'), ('2', '2.000', '16')])
 
+    def test_import_periods_add_minor_silence(self):
+        soup = BeautifulSoup('<chapter><paragraph>'
+                             '<phrase index="0">First. </phrase>'
+                             '<phrase index="1">“Second.”\n</phrase>'
+                             '<phrase index="2">A fragment</phrase>'
+                             '<phrase index="3">Last.</phrase>'
+                             '</paragraph></chapter>', 'xml')
+        module.add_import_silences(soup, 24)
+        self.assertEqual([(tag['duration'], tag['frames'])
+                          for tag in soup.find_all('silence')],
+                         [('0.250', '6'), ('0.250', '6'), ('2.000', '48')])
+        self.assertEqual(soup.find('phrase', index='2').find_next_sibling().name,
+                         'phrase')
+
     def test_import_single_line_breaks_only_add_final_silence(self):
         soup = BeautifulSoup('<chapter><paragraph><phrase index="0">\n\nFirst\n</phrase>'
                              '<phrase index="1">Second\n\n</phrase></paragraph></chapter>', 'xml')

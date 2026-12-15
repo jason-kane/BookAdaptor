@@ -120,6 +120,63 @@
                 status.textContent = 'Could not capture this frame. Try choosing an image instead.';
             }
         });
+        find('capture-image')?.addEventListener('click', () => {
+            const player = video();
+            if (!player?.videoWidth || player.readyState < 2 || player.seeking) {
+                status.textContent = 'Load a chapter video and pause on the frame to capture.';
+                return;
+            }
+            if (!dimensions()) return;
+            player.pause();
+            const time = player.currentTime;
+            const request = ++imageRequest;
+            status.textContent = 'Loading original frame image…';
+            const image = new Image();
+            image.onload = () => {
+                if (request !== imageRequest) return;
+                source = image;
+                resetFraming();
+            };
+            image.onerror = () => {
+                if (request === imageRequest) status.textContent = 'The original for this frame is unavailable. Choose an image or render the chapter again.';
+            };
+            image.src = `${workshop.dataset.frameUrl}?time=${encodeURIComponent(time)}`;
+        });
+        const picker = find('picker');
+        if (picker) {
+            const choices = Array.from(workshop.querySelectorAll('[data-thumbnail-choice]'));
+            find('choose').addEventListener('click', () => {
+                find('picker-status').textContent = '';
+                for (const choice of choices) choice.setAttribute('aria-pressed', 'false');
+                picker.open = true;
+            });
+            find('cancel').addEventListener('click', () => { picker.open = false; });
+            picker.addEventListener('wa-hide', event => {
+                if (event.target === picker) imageRequest++;
+            });
+            for (const choice of choices) choice.addEventListener('click', () => {
+                if (!dimensions()) {
+                    find('picker-status').textContent = status.textContent;
+                    return;
+                }
+                const request = ++imageRequest;
+                for (const item of choices) item.setAttribute('aria-pressed', String(item === choice));
+                find('picker-status').textContent = 'Loading image…';
+                const image = new Image();
+                image.onload = () => {
+                    if (request !== imageRequest) return;
+                    source = image;
+                    resetFraming();
+                    picker.open = false;
+                };
+                image.onerror = () => {
+                    if (request !== imageRequest) return;
+                    choice.setAttribute('aria-pressed', 'false');
+                    find('picker-status').textContent = 'This image could not be opened. Choose another image.';
+                };
+                image.src = choice.dataset.thumbnailChoice;
+            });
+        }
         find('image').addEventListener('change', () => {
             const file = find('image').files[0];
             if (!file || !dimensions()) { find('image').value = ''; return; }

@@ -357,7 +357,7 @@ def chapter_audio_tracks(chapter, library_dir, make_silence):
 
 
 def add_import_silences(soup, fps):
-    """Add paragraph pauses and a final pause to a freshly imported chapter."""
+    """Add sentence, paragraph, and final pauses to a freshly imported chapter."""
     import re
 
     phrases = [tag for tag in soup.find_all("phrase") if tag.get_text().strip()]
@@ -377,6 +377,8 @@ def add_import_silences(soup, fps):
         whitespace = before[len(before.rstrip()):] + after[:len(after) - len(after.lstrip())]
         if re.search(r"\n[^\S\n]*\n", whitespace):
             append_pause(previous, 0.5)
+        elif before.rstrip().rstrip('\"\'”’»)]}').endswith('.'):
+            append_pause(previous, 0.25)
     if phrases:
         append_pause(phrases[-1], 2.0)
 
@@ -406,43 +408,84 @@ def phrase_audio_missing(chapter, phrase, library_dir):
     return not (directory / Path(source).name).is_file()
 
 
-def place_image_slots(chapter):
+def place_image_slots(chapter, *, long_phrases_only=False):
     """Place generated slots once narration timing is available."""
     soup = chapter.get_xml()
+    original_images = list(soup.find_all('image'))
+    original_indices = {str(image['index']) for image in original_images}
     if any("duration" not in phrase.attrs or "frames" not in phrase.attrs
            for phrase in soup.find_all("phrase")):
         raise ValueError("Add missing audio before placing image slots")
     planned = soup.find('phrase', visual_scene=True) is not None
-    if planned:
+    if planned and not long_phrases_only:
         from artifact_editor.images.import_sequences import pace_visual_beats
         pace_visual_beats(soup)
     existing = {str(image['index']) for image in soup.find_all('image')}
-    add_import_images(soup)
+    add_import_images(soup, long_phrases_only=long_phrases_only)
     if planned:
         from artifact_editor.images.import_sequences import configure_sequences
         configure_sequences(soup, new_indices={str(image['index']) for image in soup.find_all('image')} - existing)
         update_image_frames(soup)
+    # A split moves the old segment's final displayed moment to its new tail.
+    # Keep existing endpoint consumers attached to that moment within the same
+    # sequence, and regenerate motion directions for the shortened source shot.
+    for image in original_images:
+        if image.parent is None:
+            continue
+        inserted = []
+        following = image.find_next('image')
+        while following is not None and str(following['index']) not in original_indices:
+            inserted.append(following)
+            following = following.find_next('image')
+        if not any(slot.get('duration_boundary') == 'long_phrase' for slot in inserted):
+            continue
+        image.attrs.pop('animation_prompt', None)
+        root = str(image.get('sequence_parent', image['index']))
+        previous = image
+        for slot in inserted:
+            if slot.get('duration_boundary') == 'long_phrase':
+                slot['sequence_parent'] = root
+                slot['extension_source_image'] = str(previous['index'])
+                slot['extension_source_frame'] = 'displayed_end'
+                slot['workflow_image_template'] = 'extend'
+                slot['extension_prompt'] = slot.get('extension_prompt') or slot.get('description', '')
+                if slot.get('sequence_seed'):
+                    slot['extension_seed'] = slot.attrs.pop('sequence_seed')
+            previous = slot
+        tail = inserted[-1]
+        if str(tail.get('sequence_parent', tail['index'])) == root:
+            for consumer in original_images:
+                if (consumer.parent is not None
+                        and consumer.get('extension_source_image') == str(image['index'])
+                        and consumer.get('extension_source_frame', 'displayed_end') == 'displayed_end'):
+                    consumer['extension_source_image'] = str(tail['index'])
     chapter.save_timeline()
 
 
-def add_import_images(soup):
-    """Place slots at phrase starts nearest eight-second chapter marks."""
+def add_import_images(soup, *, long_phrases_only=False):
+    """Place timed slots, isolating long phrases after at least two seconds."""
     # Chapter.get_xml() can return either a document or its <chapter> tag.
     # Only BeautifulSoup documents implement new_tag, including for detached tags.
     document = soup if isinstance(soup, BeautifulSoup) else BeautifulSoup("", "xml")
     elapsed = Decimal(0)
     starts, anchors = [], []
+    audio_times = {}
     for tag in soup.find_all(["phrase", "silence", "sound", "illustration", "image"]):
         if tag.name in ("illustration", "image"):
             anchors.append((elapsed, tag))
         elif tag.name == "phrase":
             starts.append((elapsed, tag))
         if tag.name in ("phrase", "silence", "sound"):
+            audio_times[id(tag)] = elapsed
             elapsed += Decimal(str(tag.get("duration", 0)))
     if not starts and not anchors:
         return
 
-    if anchors:
+    if long_phrases_only:
+        entries = [(time, tag, True) for time, tag in anchors]
+        if starts and not any(time == starts[0][0] for time, _ in anchors):
+            entries.append((starts[0][0], starts[0][1], False))
+    elif anchors:
         # Fixed source illustrations take precedence. Fill each interval evenly
         # so a generated slot cannot crowd the upcoming illustration.
         selected = []
@@ -474,11 +517,40 @@ def add_import_images(soup):
             mark += MAX_ANIMATION_DURATION_SECONDS
         entries = [(starts[position][0], starts[position][1], False) for position in sorted(selected)]
 
+    # A long phrase is indivisible here: give it a dedicated shot rather than
+    # combining it with earlier/later speech. These boundaries override the
+    # usual six-second spacing used for optional evenly distributed slots.
+    required = set()
+    for time, phrase in starts:
+        if Decimal(str(phrase.get('duration', 0))) <= MAX_ANIMATION_DURATION_SECONDS:
+            continue
+        previous = max((at for at, _, _ in entries if at <= time), default=Decimal(0))
+        if time != previous and time - previous < Decimal('2'):
+            continue
+        targets = [(time, phrase)]
+        following = phrase.find_next(['phrase', 'sound'])
+        if following is not None and id(following) in audio_times:
+            targets.append((audio_times[id(following)], following))
+        for at, target in targets:
+            matches = [(existing_target, fixed) for existing_time, existing_target, fixed in entries
+                       if existing_time == at]
+            if not matches:
+                entries.append((at, target, False))
+                required.add(id(target))
+            for existing_target, fixed in matches:
+                if fixed and existing_target.name == 'image':
+                    existing_target['duration_boundary'] = 'long_phrase'
+                elif not fixed:
+                    required.add(id(existing_target))
+    entries.sort(key=lambda item: item[0])
+
     next_index = max((int(image["index"]) for image in soup.find_all("image")), default=-1) + 1
     for _, target, fixed in entries:
         if fixed and target.name == "image":
             continue  # Keep source assets and their persisted identities stable.
         image = document.new_tag("image", attrs={"index": str(next_index)})
+        if id(target) in required:
+            image['duration_boundary'] = 'long_phrase'
         next_index += 1
         if fixed:
             image["source_image"] = target["source_image"]
@@ -487,6 +559,28 @@ def add_import_images(soup):
             target.insert_before(image)
     ensure_opening_image(soup)
     update_image_frames(soup)
+
+
+def remove_timeline_markers(chapter, kind):
+    if kind not in ("silence", "scene"):
+        raise ValueError("Invalid timeline marker")
+    soup = chapter.get_xml()
+    markers = soup.find_all(kind)
+    if not markers:
+        return
+    for marker in markers:
+        marker.decompose()
+    if kind == "silence":
+        update_image_frames(soup)
+    chapter.save_timeline()
+
+
+def remove_all_image_panels(chapter):
+    """Remove every image slot, including sequence extensions, in one edit."""
+    soup = chapter.get_xml()
+    for image in soup.find_all('image'):
+        image.decompose()
+    chapter.save_timeline()
 
 
 def detach_all_images(chapter):

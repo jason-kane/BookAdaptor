@@ -12,7 +12,7 @@
             alt="{{ thumbnail.filename }}">
     </button>
     {% endfor %}
-    {% if recent_frame_choices|default([]) %}
+    {% if image.get('sequence_parent') is none and recent_frame_choices|default([]) %}
     <small class="chapter-recent-frame-heading">Frames from previous images</small>
     {% for choice in recent_frame_choices %}
     {% if loop.first or loop.previtem.index != choice.index %}
