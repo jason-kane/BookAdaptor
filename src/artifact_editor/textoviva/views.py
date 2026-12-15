@@ -188,6 +188,7 @@ def animation_panel(image_xml, oob=False):
 @bp.post("/animation/<int:image_index>/director")
 def director_chat(image_index):
     """Discuss a shot using its paused rendered frame and chapter context."""
+    from artifact_editor.textoviva.workflow import default_video_workflow
     g.chapter.load_xml(force=True)
     image_xml = g.chapter.get_image(index=image_index)
     if image_xml is None:
@@ -203,7 +204,7 @@ def director_chat(image_index):
         return {"error": "Choose an available director profile first."}, 400
     from text_to_image.comfyui.workflow.ui import get_workflow_templates
     workflow_options = [template.id for template in get_workflow_templates(mode="i2v")]
-    workflow_options.append(const.DEFAULT_I2V_TEMPLATE)
+    workflow_options.append(default_video_workflow(g.chapter))
     frame_index = body.get("frame_index")
     frame_path = None
     if frame_index is not None:
@@ -231,7 +232,7 @@ def director_chat(image_index):
             "index": int(shot.attrs.get("index", -1)),
             "metadata": dict(shot.attrs),
             "scene": scene,
-            "workflow": shot.attrs.get("workflow_i2v_template", const.DEFAULT_I2V_TEMPLATE),
+            "workflow": shot.attrs.get("workflow_i2v_template", default_video_workflow(g.chapter)),
             "available_workflows": workflow_options,
         })
     context = {
@@ -308,6 +309,7 @@ def director_chat(image_index):
 
 @bp.route("/animation/<int:image_index>/workflow")
 def open_animation_workflow(image_index):
+    from artifact_editor.textoviva.workflow import default_video_workflow
     g.chapter.load_xml(force=True)
     image_xml = g.chapter.get_image(index=image_index)
     if image_xml is None:
@@ -318,7 +320,7 @@ def open_animation_workflow(image_index):
     workflow_template = animation_workflow_name(
         request.args.get("workflow_i2v_template")
         or image_xml.attrs.get("workflow_i2v_template")
-        or const.DEFAULT_I2V_TEMPLATE
+        or default_video_workflow(g.chapter)
     )
     template_environment = {"ANIMATION_PROMPT": prompt}
     if workflow_template == "h3turbo":
@@ -383,10 +385,15 @@ def save_animation_preference(image_index):
 
 @bp.route("/animation/<int:image_index>/regenerate", methods=["POST"])
 def regenerate_animation(image_index):
+    from artifact_editor.textoviva.workflow import default_video_workflow
     g.chapter.load_xml(force=True)
     image_xml = g.chapter.get_image(index=image_index)
     if image_xml is None:
         return "Image not found", 404
+    from artifact_editor.chapter.sound_effects import missing_sounds
+    unresolved = missing_sounds(g.chapter, image_xml)
+    if unresolved:
+        return f'<a href="#timeline-sound-{int(unresolved[0]["index"])}">Missing sound</a>', 409
     prompt = request.form.get("animation_prompt", "")
     if not prompt.strip():
         return "Enter an animation description."
@@ -401,7 +408,7 @@ def regenerate_animation(image_index):
     if request.form.get("workflow_i2v_template"):
         from text_to_image.comfyui.workflow.ui import get_workflow_templates
         allowed = {template.id for template in get_workflow_templates(mode="i2v")}
-        allowed.add(const.DEFAULT_I2V_TEMPLATE)
+        allowed.add(default_video_workflow(g.chapter))
         workflow = request.form["workflow_i2v_template"]
         if workflow not in allowed:
             return "Invalid animation workflow", 400
@@ -450,11 +457,18 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
         ),
         quote=True,
     )
+    sound_link = ''
+    if reason == 'Missing sound':
+        from artifact_editor.chapter.sound_effects import missing_sounds
+        unresolved = missing_sounds(chapter)
+        if unresolved:
+            sound_link = f'<a data-missing-sound-link href="#timeline-sound-{int(unresolved[0]["index"])}">Missing sound</a>'
     notice = f"""<div id="video-generation-notice" class="wa-stack"
         hx-ext="ws" ws-connect="{websocket_url()}">
         <div class="wa-cluster" style="align-items: center;" data-workflow-control{tooltip}>
             <wa-button ws-send hx-trigger="click" hx-vals='{task}'
                 variant="brand" appearance="accent" data-workflow-action="textoviva_rerender"{disabled}{tooltip}>Generate Video</wa-button>
+            {sound_link}
             <wa-button href="{url_for('library.book.chapter.video.download_video', **chapter.kwargs)}"
                 appearance="outlined" download>Download MP4 for VLC</wa-button>
         </div>
@@ -532,11 +546,71 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
             {one_shot_status or f'<div id="video-progress-{one_shot_id}" role="status" aria-live="polite"></div>'}
         </div>"""
 
+    if embedded:
+        from artifact_editor.chapter.six_shooter import read as read_six_shooter
+        workflow_state = read_six_shooter(chapter)
+        active_action = 'textoviva_score' if workflow_state.get('rounds') == 20 else 'textoviva_six_shooter'
+        workflow_job = {}
+        client = redis.Redis(host=os.environ.get("REDIS_HOST", "redis"), decode_responses=True)
+        try:
+            from task_queue import RENDER_QUEUE
+            candidates = [client.get("chapter_render:running")]
+            candidates.extend(client.lrange(RENDER_QUEUE, 0, -1))
+            for raw in candidates:
+                if not raw:
+                    continue
+                try:
+                    candidate = json.loads(raw)
+                    matches = (candidate.get('action') in ('textoviva_six_shooter', 'textoviva_score')
+                        and candidate.get('author') == chapter.author.name and candidate.get('title') == chapter.title
+                        and int(candidate.get('chapter_number', -1)) == chapter.number
+                        and candidate.get('language') == chapter.language)
+                except (TypeError, ValueError):
+                    continue
+                if matches:
+                    active_action = candidate["action"]
+                    workflow_job = client.hgetall(f"video_job:{candidate['job_id']}") or dict(candidate, state='queued')
+                    break
+            if not workflow_job and workflow_state.get('job_id') and workflow_state.get('status') != 'complete':
+                workflow_job = client.hgetall(f"video_job:{workflow_state['job_id']}")
+        except redis.RedisError:
+            log.exception("Could not restore Six Shooter progress")
+        finally:
+            client.close()
+        pending = workflow_state.get('status') in ('running', 'paused')
+        for rounds, label, slug, action in (
+            (6, 'Six Shooter', 'textoviva-six-shooter', 'textoviva_six_shooter'),
+            (20, 'Score', 'textoviva-score', 'textoviva_score'),
+        ):
+            run_state = workflow_state if pending and workflow_state.get('rounds', 6) == rounds else {}
+            run_job = workflow_job if active_action == action else {}
+            blocked = (pending or workflow_job.get('state') in ('queued', 'running')) and active_action != action
+            run_busy = run_job.get('state') in {'queued', 'running'}
+            run_id = run_job.get('job_id') if run_busy else uuid.uuid4().hex
+            run_task = escape(json.dumps(dict(action=action, job_id=run_id,
+                author=chapter.author.name, title=chapter.title, chapter_number=chapter.number,
+                language=chapter.language)), quote=True)
+            run_status = ''
+            status_id = run_job.get('job_id') or run_id
+            if run_job or run_state:
+                run_status = (f'<div id="video-progress-{escape(status_id)}" data-video-job="{escape(status_id)}" '
+                    f'data-video-action="{action}" data-video-state="{escape(run_job.get("state", "failed"))}" '
+                    f'role="status" aria-live="polite">{escape(run_job.get("message") or run_state.get("error") or "Resume from the saved checkpoint.")}</div>')
+            run_label = f'Resume {label}' if run_state and not run_busy else label
+            one_shot += f"""<div id="{slug}" class="wa-stack" hx-ext="ws" ws-connect="{websocket_url()}">
+                <wa-button ws-send hx-trigger="click" hx-vals='{run_task}' data-workflow-action="{action}"
+                    variant="brand" appearance="accent"{' disabled' if run_busy or blocked else ''}>{run_label}</wa-button>
+                <small>{rounds} Director passes, then a complete video. Resume from saved checkpoints after a failure.</small>
+                {run_status or f'<div id="video-progress-{run_id}" role="status" aria-live="polite"></div>'}
+            </div>"""
+
     pause_url = (
         ""
         if embedded
         else url_for("library.book.chapter.textoviva.pause", **chapter.kwargs)
     )
+    video_url = escape(url_for('library.book.chapter.video.deliver_video', filename='chapter'), quote=True)
+    source = f'src="{video_url}"' if os.path.isfile(chapter.get_video_filename()) else ''
     return f"""<div id="player-stack" class="wa-stack">
     <video
         id="chapter-video"
@@ -544,15 +618,35 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
         aria-label="Chapter {escape(chapter.title, quote=True)} Video"
         controls playsinline preload="metadata"
         data-pause-url="{escape(pause_url, quote=True)}"
+        data-original-frame-url="{url_for('library.book.chapter.thumbnail_original_frame', **chapter.kwargs)}"
+        data-frame-metadata-url="{url_for('library.book.chapter.textoviva.frame_metadata', **chapter.kwargs)}"
         data-timeline-url="{url_for('library.book.chapter.textoviva.playback_timeline', **chapter.kwargs)}"
         poster="{url_for('library.book.chapter.frames.frame_image', aspect=chapter.get_aspect(), frame_index=1, **chapter.kwargs)}"
-        src="{ url_for('library.book.chapter.video.deliver_video', filename='chapter') }"
+        data-video-url="{video_url}" {source}
     >
         <p class="vjs-no-js">Enable JavaScript to use the video player.</p>
     </video>
+    {render_template('textoviva_frame_inspector.html', chapter=chapter)}
     {notice}
     {one_shot}
 </div>"""
+
+
+@bp.get("/frame-metadata")
+def frame_metadata():
+    try:
+        frame = int(request.args.get("frame", "0"))
+    except ValueError:
+        return {"error": "Invalid frame number"}, 400
+    if frame < 0:
+        return {"error": "Invalid frame number"}, 400
+    filename = (Path(const.LIBRARY_DIR) / g.chapter.chapterdir / "frames"
+                / g.chapter.get_aspect() / f"frame_{frame:06d}.json")
+    try:
+        metadata = json.loads(filename.read_text())
+    except FileNotFoundError:
+        return {"frame": frame, "metadata": None}
+    return {"frame": frame, "metadata": metadata}
 
 
 @bp.get("/playback-timeline")
@@ -678,6 +772,7 @@ def expand_image_workshop():
 @bp.route("/")
 def base():
     from artifact_editor.chapter.workflow import prerequisite_message
+    from artifact_editor.chapter.sound_effects import missing_sounds
     # Keep page loads responsive. Video generation is started explicitly by
     # the Re-render action so the controls remain available while no video exists.
     g.chapter.load_xml(force=True)
@@ -693,6 +788,7 @@ def base():
         small_image_workshop=small_image_workshop(image_xml),
         animation_panel=animation_panel(image_xml),
         video_prerequisite=prerequisite_message(g.chapter, 'textoviva_rerender'),
+        missing_sound_effects=missing_sounds(g.chapter),
         rerender_task={
             "action": "textoviva_rerender",
             "job_id": uuid.uuid4().hex,

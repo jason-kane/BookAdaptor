@@ -115,7 +115,7 @@
             const reported = numeric(job.percent);
             value = total > 0 ? Math.max(0, Math.min(100, completed / total * 100)) : null;
             // One Shot reports a percentage across the whole pipeline.
-            if (job.action === 'textoviva_one_shot' && reported !== null) value = reported;
+            if (['textoviva_one_shot', 'textoviva_six_shooter', 'textoviva_score'].includes(job.action) && reported !== null) value = reported;
             label = `${completed} of ${total} images complete`;
         }
         const audioProgress = message.match(/Generated audio for\s+(\d+)\s+of\s+(\d+)\s+phrases?/i)

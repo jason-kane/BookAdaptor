@@ -103,7 +103,7 @@
 
 {% block scripts %}
 <script src="https://vjs.zencdn.net/8.23.8/video.min.js" defer></script>
-<script src="{{ url_for('static', filename='js/textoviva-player.js', v='playback-timing-changes-3') }}" defer></script>
+<script src="{{ url_for('static', filename='js/textoviva-player.js', v='video-ready-1') }}" defer></script>
 <script>
     // The image editor page normally provides this helper through images.js;
     // Textoviva uses the same selector without loading that page's scripts.
@@ -195,6 +195,9 @@
                 appearance="accent"
                 {% if video_prerequisite %}disabled title="{{ video_prerequisite }}"{% endif %}
             >Re-render</wa-button>
+            {% for sound in missing_sound_effects|default([]) %}
+            <a href="{{ url_for('library.book.chapter.chapter_base', **chapter.kwargs) }}#timeline-sound-{{ sound['index'] }}">Missing sound</a>
+            {% endfor %}
             <div id="video-progress-{{ rerender_task.job_id }}" role="status" aria-live="polite"></div>
         </div>
         <div id="image-base">

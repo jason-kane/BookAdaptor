@@ -18,12 +18,12 @@ def rerender_chapter(chapter, progress=None, image_index=None, animation_prompt=
         chapter.save_image(image_xml)
     # Keep frame PNGs and their metadata; draw_frame invalidates changed inputs.
 
-    # Theater's rough film is intentionally quick; the final film replaces its
-    # Turbo animations at the higher preset. The initial rough draft remains a
-    # still-and-audio cut so it is quick to review before animation.
+    # Theater uses the book video engine when selected, retaining Turbo for
+    # existing books. Rough/final films use low/high quality respectively.
+    # The initial rough draft remains a still-and-audio cut.
     if theater_stage in ("rough_film", "final"):
         for image in chapter.images():
-            image.attrs["workflow_i2v_template"] = "i2v.h3turbo"
+            image.attrs["workflow_i2v_template"] = chapter.config.get("default_i2v_template") or "i2v.h3turbo"
             image.attrs["animation_quality"] = "low" if theater_stage == "rough_film" else "high"
         chapter.save_images()
 
@@ -68,7 +68,7 @@ def rerender_chapter(chapter, progress=None, image_index=None, animation_prompt=
             update_project(theater_project_id, "rough_film_rendering", render_error="")
             animation_indices = [int(image["index"]) for image in chapter.images()]
             from gpu_tasks import task_label
-            with task_label("Theater rough film · MiniMax H3 Turbo Low animation"):
+            with task_label("Theater rough film · Low quality animation"):
                 chapter.textoviva.create_video(
                     force=False, rebuild=True, progress=progress,
                     regenerate_image_indices=animation_indices,
@@ -81,7 +81,7 @@ def rerender_chapter(chapter, progress=None, image_index=None, animation_prompt=
             update_project(theater_project_id, "final_rendering", render_error="")
             animation_indices = [int(image["index"]) for image in chapter.images()]
             from gpu_tasks import task_label
-            with task_label("Theater final film · MiniMax H3 Turbo High animation"):
+            with task_label("Theater final film · High quality animation"):
                 chapter.textoviva.create_video(
                     force=False, rebuild=True, progress=progress,
                     regenerate_image_indices=animation_indices,

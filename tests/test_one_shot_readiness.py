@@ -113,6 +113,7 @@ def test_one_shot_player_restores_recent_failure_and_debug_details(monkeypatch):
     import flask
     import pytest
 
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.six_shooter', SimpleNamespace(read=lambda _: {}))
     entry = {
         'job_id': 'failed-one-shot', 'action': 'textoviva_one_shot',
         'author': 'Writer', 'title': 'Book', 'chapter_number': 11,
@@ -129,7 +130,7 @@ def test_one_shot_player_restores_recent_failure_and_debug_details(monkeypatch):
         prerequisite_message=lambda *_: None))
     chapter = SimpleNamespace(
         author=SimpleNamespace(name='Writer'), title='Book', number=11,
-        language='english', kwargs={}, get_aspect=lambda: 'widescreen',
+        language='english', kwargs={}, get_aspect=lambda: 'widescreen', get_video_filename=lambda: '/missing.mp4',
     )
     node = next(n for n in ast.parse((ROOT / 'src/artifact_editor/textoviva/views.py').read_text()).body
                 if isinstance(n, ast.FunctionDef) and n.name == 'player_stack')

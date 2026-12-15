@@ -341,6 +341,7 @@ def update_phrase():
 
 @bp.route("/timeline/image/<int:image_index>", methods=["GET", "POST"])
 def timeline_image_editor(image_index):
+    from artifact_editor.textoviva.workflow import default_video_workflow
     from artifact_editor.textoviva.workflow import default_image_workflow
     from pathlib import Path
     from .timeline import recent_image_candidates
@@ -468,7 +469,7 @@ def timeline_image_editor(image_index):
 
             selected = request.form.get("workflow_i2v_template", "")
             allowed = {template.id for template in get_workflow_templates(mode="i2v")}
-            allowed.add(const.DEFAULT_I2V_TEMPLATE)
+            allowed.add(default_video_workflow(g.chapter))
             if selected not in allowed:
                 return "Invalid i2v workflow", 400
             image["workflow_i2v_template"] = selected
@@ -626,7 +627,7 @@ def timeline_image_editor(image_index):
         format_wall_time,
         is_turbo_workflow,
     )
-    selected_i2v_template = image.get("workflow_i2v_template") or const.DEFAULT_I2V_TEMPLATE
+    selected_i2v_template = image.get("workflow_i2v_template") or default_video_workflow(g.chapter)
     animation_quality = image.get("animation_quality", "low")
     from artifact_editor.images.animation_quality import animation_output_size
     target_width, target_height = animation_output_size(g.chapter, image)

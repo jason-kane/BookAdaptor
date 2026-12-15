@@ -32,7 +32,7 @@ def run_pipeline(monkeypatch, failures=(), director_error=False):
         extract_all_description_timelines=operation('appearances', {'failures': failures})))
     monkeypatch.setitem(sys.modules, 'artifact_editor.props.props', SimpleNamespace(extract_props=operation('props')))
     monkeypatch.setitem(sys.modules, 'artifact_editor.images.images', SimpleNamespace(generate_missing_metadata=operation('metadata')))
-    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.director', SimpleNamespace(direct_chapter=operation('director')))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.director_changes', SimpleNamespace(prepare_and_process=operation('director')))
     monkeypatch.setitem(sys.modules, 'artifact_editor.images.source_layout', SimpleNamespace(prepare_chapter_sources=Mock()))
     monkeypatch.setitem(sys.modules, 'artifact_editor.phrases.phrases', SimpleNamespace(generate_all_audio=operation('audio')))
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.timeline', SimpleNamespace(place_image_slots=operation('slots')))
@@ -42,6 +42,10 @@ def run_pipeline(monkeypatch, failures=(), director_error=False):
     spec.loader.exec_module(workflow)
     ACTIONS = workflow.ACTIONS
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.workflow', SimpleNamespace(ACTIONS=ACTIONS, complete_step=Mock()))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.director_media', SimpleNamespace(
+        generate_missing_media=lambda chapter, kind, progress=None: getattr(chapter.textoviva,
+            'generate_missing_images' if kind == 'image' else 'generate_missing_animations')(
+                progress=progress, **({'regenerate_insufficient': True} if kind == 'animation' else {}))))
     monkeypatch.setitem(sys.modules, 'gpu_tasks', SimpleNamespace(task_label=lambda _: nullcontext()))
     progress = Mock()
     scope = dict(chapter=SimpleNamespace(textoviva=SimpleNamespace(

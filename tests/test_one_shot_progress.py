@@ -7,8 +7,11 @@ from threading import Lock
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
 
-def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch):
+
+@pytest.mark.parametrize("six_shooter", [False, True])
+def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch, six_shooter):
     completed = []
     calls = []
 
@@ -20,6 +23,10 @@ def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch
             return {'failures': []}
         return run
 
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.director_media', SimpleNamespace(
+        generate_missing_media=lambda chapter, kind, progress=None: getattr(chapter.textoviva,
+            'generate_missing_images' if kind == 'image' else 'generate_missing_animations')(
+                progress=progress, **({'regenerate_insufficient': True} if kind == 'animation' else {}))))
     modules = {
         'artifact_editor.characters.characters': {
             'extract_characters': operation('characters'),
@@ -27,7 +34,7 @@ def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch
             'extract_all_description_timelines': operation('appearances')},
         'artifact_editor.props.props': {'extract_props': operation('props')},
         'artifact_editor.images.images': {'generate_missing_metadata': operation('metadata')},
-        'artifact_editor.chapter.director': {'direct_chapter': operation('director')},
+        'artifact_editor.chapter.director_changes': {'prepare_and_process': operation('director')},
         'artifact_editor.images.source_layout': {'prepare_chapter_sources': Mock()},
         'artifact_editor.phrases.phrases': {'generate_all_audio': operation('audio')},
         'artifact_editor.chapter.timeline': {'place_image_slots': operation('slots')},
@@ -46,17 +53,27 @@ def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch
         generate_missing_images=operation('images'),
         generate_missing_animations=operation('animations')))
     report = Mock()
-    namespace['run_chapter_add_all'](chapter, report, step_offset=1, total_steps=12)
+    saved = set()
+    def checkpoint(name, operation):
+        if name not in saved:
+            operation()
+            saved.add(name)
+    namespace['run_chapter_add_all'](chapter, report, step_offset=1, total_steps=12,
+        include_director=not six_shooter, checkpoint=checkpoint if six_shooter else None)
     assert completed == ['chapter_missing_characters', 'chapter_assign_characters',
                          'chapter_character_appearances', 'chapter_missing_audio',
                          'chapter_place_image_slots', 'chapter_missing_props',
                          'chapter_missing_metadata', 'chapter_missing_images',
                          'chapter_missing_animations']
-    assert calls[-3:] == ['director', 'images', 'animations']
+    if six_shooter:
+        assert 'director' not in calls  # Six Shooter owns its exact six passes.
+        assert len(saved) == 9
+    else:
+        assert calls[-3:] == ['director', 'images', 'animations']
     assert calls.index('speakers') < calls.index('audio')
     updates = [call.args for call in report.call_args_list]
     assert updates[0] == (0, 'Step 2/12: Adding missing characters')
-    assert updates[-1] == (100, 'Step 11/12: Generating missing animations complete')
+    assert updates[-1] == (100, f'Step {10 if six_shooter else 11}/12: Generating missing animations complete')
     assert any('Step 3/12: Assigning characters — detail' == message for _, message in updates)
     assert [percent for percent, _ in updates] == sorted(percent for percent, _ in updates)
 
@@ -76,3 +93,14 @@ def test_one_shot_uses_cpu_coordinator_instead_of_gpu_queue():
     status = client.hset.call_args.kwargs['mapping']
     assert status['state'] == 'queued'
     assert status['action'] == 'textoviva_one_shot'
+
+
+def test_six_shooter_uses_durable_cpu_coordinator():
+    import json
+    from task_queue import enqueue_task, VIDEO_QUEUE, RENDER_QUEUE
+    client = Mock()
+    enqueue_task(client, VIDEO_QUEUE, dict(job_id='six-shooter-routing', action='textoviva_six_shooter'))
+    queue, payload = client.lpush.call_args.args
+    assert queue == RENDER_QUEUE
+    assert json.loads(payload)['execution_queue'] == 'render'
+    assert client.hset.call_args.kwargs['mapping']['action'] == 'textoviva_six_shooter'

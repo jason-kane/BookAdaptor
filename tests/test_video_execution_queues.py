@@ -122,18 +122,22 @@ def test_retry_routes_coordinators_away_from_gpu_consumer(action, monkeypatch):
     assert startup.call_count == (1 if action in RENDER_ACTIONS else 0)
 
 
-def test_render_is_durable_before_worker_startup_can_disconnect_request(monkeypatch):
+@pytest.mark.parametrize("action", ["textoviva_rerender", "textoviva_time_align", "chapter_director_rebuild"])
+def test_render_is_durable_before_worker_startup_can_disconnect_request(monkeypatch, action):
+    import re
     import worker_startup
     from task_queue import VIDEO_EVENTS
     from uuid import UUID
     client, socket = MagicMock(), Mock()
     client.eval.return_value = 1
-    task = dict(job_id='b' * 32, action='textoviva_rerender', author='Aesop',
+    task = dict(job_id='b' * 32, action=action, author='Aesop',
                 title='Fables', chapter_number=25, language='english')
+    if action == 'chapter_director_rebuild':
+        task['balance_revision'] = 'c' * 64
     socket.receive.return_value = json.dumps(task)
     monkeypatch.setattr(worker_startup, 'ensure_worker_services',
                         Mock(side_effect=SystemExit('startup replaced caller')))
-    namespace = dict(json=json, uuid=SimpleNamespace(UUID=UUID), VIDEO_QUEUE=VIDEO_QUEUE,
+    namespace = dict(json=json, re=re, uuid=SimpleNamespace(UUID=UUID), VIDEO_QUEUE=VIDEO_QUEUE,
                      VIDEO_EVENTS=VIDEO_EVENTS, enqueue_task=enqueue_task,
                      redis_connection=lambda: client, progress_html=lambda status: "queued")
     load_functions('src/websocket/server.py', {'handle_websocket'}, namespace)
@@ -143,6 +147,9 @@ def test_render_is_durable_before_worker_startup_can_disconnect_request(monkeypa
     args = client.eval.call_args.args
     assert args[3] == RENDER_QUEUE
     assert json.loads(args[5])['title'] == 'Fables'
+    if action == 'chapter_director_rebuild':
+        assert json.loads(args[5])['balance_revision'] == task['balance_revision']
+    socket.send.assert_called_once_with('queued')
     status = json.loads(args[6])
     assert status['state'] == 'queued'
     assert status['chapter_number'] == 25

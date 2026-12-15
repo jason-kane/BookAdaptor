@@ -1,4 +1,5 @@
 from __future__ import annotations
+from artifact_editor.textoviva.workflow import default_video_workflow
 
 from artifact_editor.textoviva.workflow import image_workflow_name
 
@@ -461,12 +462,38 @@ class Textoviva:
         )
 
 
+    def prepare_missing_image_prompts(self, progress=None):
+        """Compose complete still prompts without submitting image workflows."""
+        from artifact_editor.textoviva.workflow import default_image_workflow
+        from artifact_editor.images.images import build_replacement_prompt
+        from artifact_editor.characters import characters
+        from artifact_editor.props.props import get_all_props
+
+        report = progress or (lambda percent, message: None)
+        image_list = list(self.chapter.images())
+        all_characters = characters.get_book_catalog(self.chapter)
+        all_props = get_all_props(self.chapter)
+        for position, image_xml in enumerate(image_list):
+            if not image_xml.has_attr("sequence_parent"):
+                workflow_template = (image_xml.attrs.get("workflow_image_template")
+                                     or default_image_workflow(self.chapter, const.DEFAULT_IMAGE_TEMPLATE))
+                if "." in workflow_template:
+                    workflow_template = image_workflow_name(workflow_template)
+                image_xml.attrs["workflow_image_template"] = workflow_template
+            if not image_xml.attrs.get("prompt"):
+                build_replacement_prompt(all_characters, image_xml, all_props=all_props)
+                self.chapter.save_image(image_xml)
+            report(100 * (position + 1) / max(1, len(image_list)),
+                   f"Still prompt prepared for Image {image_xml.attrs['index']}")
+
     def generate_missing_images(self, progress=None):
         """Generate missing bases, then build dependent image/animation sequences."""
         from artifact_editor.chapter_errors import RecordDeletedError
         from artifact_editor.textoviva.workflow import default_image_workflow
         from artifact_editor.images.images import reuse_existing_image
         from artifact_editor.images.source import SOURCE_WORKFLOW
+
+        self.prepare_missing_image_prompts()
 
         report = progress or (lambda percent, message: None)
         from artifact_editor.chapter.plot_outline import ensure_plot_outline
@@ -555,6 +582,9 @@ class Textoviva:
                     "UPSCALE_HEIGHT": target_height,
                 })
 
+            from artifact_editor.chapter.scenes import ensure_scene_reference
+            report(0, f"Preparing scene reference for Image {image_xml.attrs['index']}")
+            ensure_scene_reference(self.chapter, image_xml)
             workflow_fn = self.chapter.get_workflow(
                 image_xml,
                 workflow_name=workflow_template,
@@ -660,6 +690,7 @@ class Textoviva:
                                     regenerate_insufficient=False, _allow_batch=True,
                                     prepare_prompts_only=False):
         """Generate animations, first refreshing stale extension dependencies."""
+        from artifact_editor.chapter.sound_effects import missing_sounds
         report = progress or (lambda percent, message: None)
         from artifact_editor.chapter.plot_outline import ensure_plot_outline
         report(0, 'Checking required plot outline')
@@ -682,6 +713,9 @@ class Textoviva:
         if missing and not prepare_prompts_only:
             raise ValueError("Generate missing images before generating animations: Images "
                              + ', '.join(str(image['index']) for image in missing))
+
+        if not prepare_prompts_only and any(missing_sounds(self.chapter, image) for image in animation_images):
+            raise ValueError('Missing sound')
 
         # A saved extension image is not safe to animate once its chosen source
         # frame has changed. Repair each affected source branch in dependency
@@ -799,10 +833,10 @@ class Textoviva:
                     f"({position + 1}/{len(work_items)})"
                 )
                 report(start, image_label)
-                if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml):
+                if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml, self.chapter, draft=True):
                     image_xml.attrs["animation_prompt"] = images.generate_animation_prompt(
                         chapter=self.chapter,
-                        image_xml=image_xml,
+                        image_xml=image_xml, draft=True,
                     )
                     self.chapter.save_image(image_xml)
                 report(end, image_label)
@@ -814,7 +848,7 @@ class Textoviva:
             image_label = f"Animating Image {image_xml.attrs['index']} ({animation_position + 1}/{len(work_items)})"
             report(chunk_start, image_label)
 
-            if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml):
+            if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml, self.chapter):
                 report(chunk_start, f"{image_label} · Preparing prompt")
                 image_xml.attrs["animation_prompt"] = images.generate_animation_prompt(
                     chapter=self.chapter,
@@ -827,7 +861,7 @@ class Textoviva:
             # this CPU worker collects each result as it finishes.
             if _allow_batch and selected is not None and len(animation_images) > 1:
                 for batch_image, _ in work_items:
-                    if not batch_image.attrs.get("animation_prompt") or needs_h3_prompt(batch_image):
+                    if not batch_image.attrs.get("animation_prompt") or needs_h3_prompt(batch_image, self.chapter):
                         batch_image.attrs["animation_prompt"] = images.generate_animation_prompt(
                             chapter=self.chapter,
                             image_xml=batch_image,
@@ -930,7 +964,7 @@ class Textoviva:
                     ),
                 )
 
-            workflow_template = image_xml.attrs.get("workflow_i2v_template") or const.DEFAULT_I2V_TEMPLATE
+            workflow_template = image_xml.attrs.get("workflow_i2v_template") or default_video_workflow(self.chapter)
             workflow_template = animation_workflow_name(workflow_template)
             workflow_label = _animation_workflow_label(workflow_template)
 
@@ -945,7 +979,7 @@ class Textoviva:
                 animation_environment.update({"WIDTH": quality_width, "HEIGHT": quality_height})
 
             image_xml.attrs["workflow_i2v_template"] = (
-                image_xml.attrs.get("workflow_i2v_template") or const.DEFAULT_I2V_TEMPLATE
+                image_xml.attrs.get("workflow_i2v_template") or default_video_workflow(self.chapter)
             )
 
             audio_frames = int(
@@ -1115,7 +1149,7 @@ class Textoviva:
                 self.chapter.get_paragraph_dir(int(paragraph["index"])),
             )
             workflow_template = animation_workflow_name(
-                image_xml.attrs.get("workflow_i2v_template") or const.DEFAULT_I2V_TEMPLATE
+                image_xml.attrs.get("workflow_i2v_template") or default_video_workflow(self.chapter)
             )
             animated_src = image_xml.attrs.get("animated_src") or image_fn.replace(".png", ".mp4")
             animated_path = (

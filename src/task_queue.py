@@ -40,13 +40,13 @@ CHAPTER_IMAGE_EVENTS = "chapter_image_events"
 FRAME_EVENTS = "chapter_frame_events"
 RENDER_QUEUE = "chapter_render_jobs"
 RENDER_ACTIONS = frozenset({
-    "video_render", "textoviva_rerender", "textoviva_regenerate_animation",
+    "video_render", "textoviva_rerender", "textoviva_time_align", "textoviva_regenerate_animation",
     "textoviva_missing_animation", "timeline_metadata", "chapter_import", "chapter_split_phrases",
-    "chapter_missing_metadata", "chapter_director", "chapter_director_changes", "chapter_director_rebuild", "chapter_query_rerun", "chapter_place_image_slots", "chapter_missing_audio",
+    "chapter_missing_scenes", "chapter_missing_metadata", "chapter_director", "chapter_director_loop", "chapter_director_changes", "chapter_director_rebuild", "chapter_query_rerun", "chapter_place_image_slots", "chapter_missing_audio",
     "chapter_missing_images", "chapter_missing_animations",
     "chapter_missing_characters", "chapter_missing_props", "chapter_add_all",
     "chapter_character_appearances", "chapter_assign_characters", "character_regenerate_audio",
-    "textoviva_one_shot", "timeline_redraw_extensions", "book_character_references",
+    "textoviva_one_shot", "textoviva_six_shooter", "textoviva_score", "timeline_redraw_extensions", "book_character_references",
 })
 TAG_QUEUE = "styler_image_tag_jobs"
 PRIORITY_QUEUE = "styler_image_tag_priority_jobs"
@@ -61,13 +61,20 @@ LLAMA_TASK_ACTIONS = {
     "styler_tag_sample",
     "styler_tag_group",
     "styler_scan_image_tags",
-    "timeline_animation_description",
+    "timeline_extension_description",
     "timeline_director_correction",
 }
 
 
 def task_provider(task: Mapping[str, Any]) -> str:
     """Return the persisted target API provider for one queued task."""
+    # Animation rewrites use text-only inference, including legacy retries
+    # that explicitly queued the vision server.
+    if task.get("action") == "timeline_animation_description":
+        return "llama_context"
+    # Previously queued Styler descriptions explicitly requested ComfyUI.
+    if task.get("action") == "styler_style_description":
+        return "llama"
     if task.get("action") in RENDER_ACTIONS or (
         not task.get("action") and "aspect" in task
     ):

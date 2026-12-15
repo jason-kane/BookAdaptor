@@ -49,6 +49,9 @@ def prerequisite_message(chapter, action, *, completed=None, require_verified_sp
         from .readiness import video_prerequisite
         return video_prerequisite(chapter, require_verified_speakers=require_verified_speakers)
     if action == 'chapter_missing_animations':
+        from .sound_effects import missing_sounds
+        if missing_sounds(chapter):
+            return 'Missing sound'
         from .readiness import has_missing_images
         return 'Must finish generating missing images first' if has_missing_images(chapter) else None
     if action == 'chapter_missing_images':

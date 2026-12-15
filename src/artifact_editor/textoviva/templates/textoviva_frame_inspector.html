@@ -1,0 +1,53 @@
+<section class="frame-inspector" aria-label="Frame inspector" data-frame-inspector>
+    <div class="textoviva-transport" data-video-transport role="group" aria-label="Video controls">
+        <wa-button size="small" appearance="plain" data-video-action="play" aria-label="Play" title="Play"><wa-icon name="play"></wa-icon></wa-button>
+        <div class="frame-inspector-track">
+            <output class="frame-inspector-bubble" data-frame-number for="textoviva-frame-slider">Frame 0</output>
+            <input id="textoviva-frame-slider" type="range" min="0" max="0" step="1" value="0" data-frame-slider aria-label="Video frame" disabled>
+        </div>
+        <wa-button size="small" appearance="plain" data-video-action="mute" aria-label="Mute" aria-pressed="false" title="Mute"><wa-icon name="volume-high"></wa-icon></wa-button>
+        <wa-button size="small" appearance="plain" data-video-action="pip" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture"><wa-icon name="clone"></wa-icon></wa-button>
+        <wa-button size="small" appearance="plain" data-video-action="fullscreen" aria-label="Fullscreen" aria-pressed="false" title="Fullscreen"><wa-icon name="expand"></wa-icon></wa-button>
+    </div>
+    <p data-video-status role="status" hidden></p>
+    <div class="frame-inspector-position"><span data-frame-time>00:00.000</span><span data-frame-total>Load a video to explore its frames</span></div>
+    <div class="frame-inspector-source" data-frame-source hidden>
+        <a class="frame-inspector-preview" data-frame-original-link target="_blank" rel="noopener" aria-label="Open original frame image"><img data-frame-original alt="Original image before text composition"></a>
+        <div class="frame-inspector-info">
+            <div class="frame-inspector-tags"><wa-badge variant="neutral" data-frame-kind></wa-badge><span data-frame-image></span></div>
+            <strong data-frame-source-title></strong>
+            <span data-frame-span></span>
+        </div>
+    </div>
+    <p class="frame-inspector-message" data-frame-metadata role="status">Pause anywhere to inspect the original image.</p>
+</section>
+<style>
+.frame-inspector { padding: .8rem; border: 1px solid var(--wa-color-surface-border); border-radius: .65rem; background: var(--wa-color-surface-lowered); font-size: .8rem; }
+.textoviva-player-surface { position: relative; width: 100%; overflow: hidden; border-radius: .65rem; background: #08090d; border: 1px solid var(--wa-color-surface-border); }
+.textoviva-player-surface .video-js { width: 100%; }
+.textoviva-player-surface .vjs-control-bar, .textoviva-player-surface .vjs-big-play-button { display: none !important; }
+.textoviva-transport { display: flex; align-items: center; gap: .15rem; padding: 1.8rem .4rem .35rem; background: var(--wa-color-surface-lowered, #17171b); color: var(--wa-color-text-normal); }
+.textoviva-transport wa-button { flex: 0 0 auto; }
+.textoviva-transport wa-button::part(base) { padding-inline: .35rem; min-width: 1.8rem; }
+.textoviva-transport wa-icon { font-size: .9rem; }
+.textoviva-transport [hidden] { display: none !important; }
+.textoviva-transport .frame-inspector-track { padding-top: 0; }
+.textoviva-transport .frame-inspector-bubble { top: -1.7rem; }
+.textoviva-player-surface:fullscreen { display: flex; flex-direction: column; justify-content: center; border: 0; border-radius: 0; }
+.textoviva-player-surface:fullscreen .video-js { flex: 1; width: 100% !important; height: auto !important; }
+.textoviva-player-surface:fullscreen .textoviva-transport { flex: 0 0 auto; padding-inline: 1rem; padding-bottom: .75rem; }
+.frame-inspector-track { flex: 1; min-width: 0; position: relative; padding-top: 2rem; }
+.frame-inspector-track input { width: 100%; margin: .4rem 0; cursor: ew-resize; accent-color: var(--wa-color-brand-fill-loud); }
+.frame-inspector-bubble { position: absolute; top: 0; left: clamp(3rem, var(--frame-position, 0%), calc(100% - 3rem)); transform: translateX(-50%); padding: .25rem .5rem; border-radius: .35rem; white-space: nowrap; background: var(--wa-color-brand-fill-loud, #8c83d9); color: var(--wa-color-brand-on-loud, white); font-variant-numeric: tabular-nums; font-weight: 650; }
+.frame-inspector-bubble::after { content: ''; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); border: 4px solid transparent; border-top-color: var(--wa-color-brand-fill-loud, #8c83d9); }
+.frame-inspector-position { display: flex; justify-content: space-between; gap: .5rem; color: var(--wa-color-text-quiet); font-size: .7rem; font-variant-numeric: tabular-nums; margin: .25rem 0 .8rem; }
+.frame-inspector-source { display: flex; gap: .75rem; align-items: center; }
+.frame-inspector-source[hidden] { display: none; }
+.frame-inspector-preview { flex: 0 0 4.5rem; width: 4.5rem; height: 4.5rem; border-radius: .4rem; overflow: hidden; background: #111; border: 1px solid var(--wa-color-surface-border); }
+.frame-inspector-preview:hover { border-color: var(--wa-color-focus); }
+.frame-inspector-preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.frame-inspector-info { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+.frame-inspector-info > span { color: var(--wa-color-text-quiet); font-size: .7rem; }
+.frame-inspector-tags { display: flex; gap: .5rem; align-items: center; }
+.frame-inspector-message { margin: .6rem 0 0; font-size: .75rem; color: var(--wa-color-text-quiet); }
+</style>

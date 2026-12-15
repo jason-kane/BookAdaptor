@@ -147,12 +147,15 @@ def enqueue_video_render(chapter, aspect):
 
 @bp.route("/<filename>.mp4")
 def deliver_video(filename=""):
-    return send_file(
-        g.chapter.get_video_filename(),
-        mimetype="video/mp4",
-        as_attachment=False,
-        etag=True,
-    )
+    try:
+        return send_file(
+            g.chapter.get_video_filename(),
+            mimetype="video/mp4",
+            as_attachment=False,
+            etag=True,
+        )
+    except FileNotFoundError:
+        return "Chapter video is not available yet", 404, {"Cache-Control": "no-store"}
 
 
 @bp.route("/download.mp4")

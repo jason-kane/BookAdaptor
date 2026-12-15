@@ -228,7 +228,8 @@ def pending_video_progress(pubsub, client):
             for job_id, payload in latest.items()]
 
 
-def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None):
+def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None, checkpoint=None,
+                        include_director=True, include_media=True, complete_all=True):
     """Generate every missing chapter asset and report aggregate progress."""
     from artifact_editor.characters.characters import (
         extract_characters, assign_phrase_speakers, extract_all_description_timelines,
@@ -240,7 +241,8 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None):
     from gpu_tasks import task_label
     from artifact_editor.chapter.workflow import complete_step
     from artifact_editor.images.source_layout import prepare_chapter_sources
-    from artifact_editor.chapter.director import direct_chapter
+    from artifact_editor.chapter.director_changes import prepare_and_process
+    from artifact_editor.chapter.director_media import generate_missing_media
 
     prepare_chapter_sources(chapter)
 
@@ -259,10 +261,15 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None):
         ('chapter_place_image_slots', "Placing image slots", lambda report: place_image_slots(chapter)),
         ('chapter_missing_props', "Finding missing props", lambda report: extract_props(chapter)),
         ('chapter_missing_metadata', "Generating missing metadata", lambda report: generate_missing_metadata(chapter, progress=report)),
-        (None, "Director reviewing visual plan", lambda report: direct_chapter(chapter, progress=report)),
-        ('chapter_missing_images', "Generating missing images", lambda report: chapter.textoviva.generate_missing_images(progress=report)),
-        ('chapter_missing_animations', "Generating missing animations", lambda report: chapter.textoviva.generate_missing_animations(progress=report, regenerate_insufficient=True)),
+        (None, "Director reviewing visual plan", lambda report: prepare_and_process(chapter, progress=report)),
+        ('chapter_missing_images', "Generating missing images", lambda report: generate_missing_media(chapter, 'image', progress=report)),
+        ('chapter_missing_animations', "Generating missing animations", lambda report: generate_missing_media(chapter, 'animation', progress=report)),
     ]
+    if not include_director:
+        stages = [stage for stage in stages if stage[0] is not None]
+    if not include_media:
+        stages = [stage for stage in stages if stage[0] not in (
+            'chapter_missing_images', 'chapter_missing_animations')]
     stage_width = 100 / len(stages)
     for position, (action, label, operation) in enumerate(stages):
         label = f"Step {position + 1 + step_offset}/{total_steps or len(stages)}: {label}"
@@ -280,10 +287,15 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None):
                 progress(scaled, f"{label} — {detail}")
 
         with task_label(label):
-            operation(stage_progress)
+            if checkpoint is None:
+                operation(stage_progress)
+            else:
+                checkpoint(action, lambda: operation(stage_progress))
         if action is not None:
             complete_step(chapter, action)
         progress((position + 1) * stage_width, f"{label} complete")
+    if not complete_all:
+        return
 
 
 def run_video_job(client, task):
@@ -346,6 +358,8 @@ def run_video_job(client, task):
         "chapter_missing_props": "Finding missing props",
         "chapter_add_all": "Adding all missing chapter assets",
         "textoviva_one_shot": "Starting One Shot chapter workflow",
+        "textoviva_six_shooter": "Starting Six Shooter",
+        "textoviva_score": "Starting Score",
     }.get(task.get("action"), task.get("job_type") or "Preparing chapter video render")
     report_progress(client, job_id, 0, message, action=task.get("action"))
     from comfy import workflow_progress
@@ -635,6 +649,16 @@ def run_video_job(client, task):
             )
             report_progress(client, job_id, 100, "All chapter assets ready; assemble frames and generate video separately", "complete")
             return
+        if task.get("action") in ("textoviva_six_shooter", "textoviva_score"):
+            action = task["action"]
+            label = "Score" if action == "textoviva_score" else "Six Shooter"
+            from artifact_editor.chapter.six_shooter import run
+            from query_trace import capture
+            with capture(chapter, job_id):
+                run(chapter, task, run_chapter_add_all, lambda percent, message: report_progress(
+                    client, job_id, percent, message, action=action))
+            report_progress(client, job_id, 100, f"{label} complete; chapter video generated", "complete", action)
+            return
         if task.get("action") == "textoviva_one_shot":
             from artifact_editor.chapter.workflow import begin_step, complete_step
             from artifact_editor.chapter.views import import_chapter_content
@@ -807,6 +831,8 @@ def run_video_job(client, task):
             "chapter_missing_props": "Prop extraction",
             "chapter_add_all": "Add all chapter assets",
             "textoviva_one_shot": "One Shot chapter workflow",
+            "textoviva_six_shooter": "Six Shooter",
+            "textoviva_score": "Score",
         }.get(task.get("action"), "Video render")
         failure_message = f"{label} failed: {exc}"
         if task.get("action") == "textoviva_one_shot" and last_progress:
@@ -3016,6 +3042,8 @@ def styler_queue_entry(task, priority=False):
         "chapter_missing_props": "Prop extraction",
         "chapter_add_all": "Add all chapter assets",
         "textoviva_one_shot": "One Shot chapter workflow",
+        "textoviva_six_shooter": "Six Shooter",
+        "textoviva_score": "Score",
         "timeline_metadata": "Image metadata",
         "timeline_animation_description": "Animation description",
         "timeline_extension_description": "Transformation description",
@@ -3404,6 +3432,8 @@ def handle_websocket(ws):
                         "chapter_import",
                         "chapter_split_phrases",
                         "textoviva_one_shot",
+                        "textoviva_six_shooter",
+                        "textoviva_score",
                         "textoviva_rerender",
                         "textoviva_time_align",
                         "textoviva_missing_animation",
@@ -3453,7 +3483,7 @@ def handle_websocket(ws):
                                 "description": description,
                             }
                         sections = task.get("sections")
-                        if task["action"] in ("chapter_split_phrases", "textoviva_one_shot"):
+                        if task["action"] in ("chapter_split_phrases", "textoviva_one_shot", "textoviva_six_shooter", "textoviva_score"):
                             if task["action"] == "chapter_split_phrases" or sections is not None:
                                 if not isinstance(sections, str) or not isinstance(
                                     json.loads(sections), list
@@ -3494,7 +3524,7 @@ def handle_websocket(ws):
                         task["chapter_number"] = int(task["chapter_number"])
                         if task["action"] == "chapter_split_phrases":
                             task["sections"] = sections
-                        elif task["action"] == "textoviva_one_shot" and sections is not None:
+                        elif task["action"] in ("textoviva_one_shot", "textoviva_six_shooter", "textoviva_score") and sections is not None:
                             task["sections"] = sections
                         label = (
                             "Queued for phrase splitting"
