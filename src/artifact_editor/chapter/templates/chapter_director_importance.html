@@ -1,0 +1,31 @@
+{% if batch_importance is defined %}
+<section id="director-batch-importance" aria-label="Importance"
+style="margin:1.5rem 0;padding:1.5rem 2rem;border:2px solid #7771c3;border-radius:12px;background:#f5f3ff"
+{% if record is defined and record.status == 'ready' %}hx-get="{{ url_for('.director_changes_wizard', changes_id=record.id, step=step) }}" hx-trigger="every 3s" hx-select="#director-batch-importance" hx-swap="outerHTML"{% endif %}>
+<div style="display:flex;justify-content:space-between;align-items:baseline;gap:1rem;flex-wrap:wrap">
+<h3 style="margin:0">Importance</h3>
+<strong style="font-size:2.5rem;line-height:1.2">{{ batch_importance.average if batch_importance.average is not none else '—' }}{% if batch_importance.average is not none %}<small style="font-size:1rem"> / 100</small>{% endif %}</strong>
+</div>
+{% if batch_importance.count %}
+<wa-slider label="Importance" min="0" max="100" step="0.1" value="{{ batch_importance.average }}" readonly size="large"
+style="display:block;margin-top:1rem;--track-size:1.5em;--thumb-size:2em;--thumb-width:2em;--thumb-height:2em">
+<span slot="reference">0 · No perceptible benefit</span><span slot="reference">100 · Essential to the story</span>
+</wa-slider>
+<p style="margin-bottom:0">Average importance across {{ batch_importance.count }} queued change{{ '' if batch_importance.count == 1 else 's' }}, using Director’s self-assessed importance ratings.
+{% if batch_importance.estimated %}Includes {{ batch_importance.estimated }} labeled estimate{{ '' if batch_importance.estimated == 1 else 's' }}.{% endif %}</p>
+{% else %}<p>No changes currently queued. There is no batch average.</p>{% endif %}
+<div style="margin-top:2rem;padding-top:1.5rem;border-top:1px solid #c9c5e8">
+<div style="display:flex;justify-content:space-between;align-items:baseline;gap:1rem;flex-wrap:wrap">
+<h3 style="margin:0">Queued batch confidence</h3>
+<strong style="font-size:2.5rem;line-height:1.2">{{ batch_importance.confidence_average if batch_importance.confidence_average is not none else '—' }}{% if batch_importance.confidence_average is not none %}<small style="font-size:1rem"> / 100</small>{% endif %}</strong>
+</div>
+{% if batch_importance.confidence_count %}
+<wa-slider label="Average confidence of queued changes" min="0" max="100" step="0.1" value="{{ batch_importance.confidence_average }}" readonly size="large"
+style="display:block;margin-top:1rem;--track-size:1.5em;--thumb-width:2em;--thumb-height:2em">
+<span slot="reference">0 · No confidence</span><span slot="reference">100 · Full confidence</span>
+</wa-slider>
+<p style="margin-bottom:0">Average self-assessed confidence across {{ batch_importance.confidence_count }} queued change{{ '' if batch_importance.confidence_count == 1 else 's' }}: how certain Director is that each correction is justified.</p>
+{% else %}<p>No confidence ratings currently queued. There is no batch average.</p>{% endif %}
+</div>
+</section>
+{% endif %}

@@ -83,6 +83,10 @@ def time_align_button(chapter: Chapter):
     </div>"""
 
 
+def generate_missing_scenes_button(chapter):
+    return missing_asset_button(chapter, "chapter_missing_scenes", "Add Missing Scenes")
+
+
 def generate_missing_images_button(chapter):
     return missing_asset_button(chapter, "chapter_missing_images", "Add Missing Images")
 
@@ -152,7 +156,7 @@ def process_character_appearances_button(chapter):
     )
 
 
-def missing_asset_button(chapter, action, label, jumbo=False, thumbnail_image_index=None):
+def missing_asset_button(chapter, action, label, jumbo=False, thumbnail_image_index=None, *, balance_revision=None):
     import json
     import uuid
 
@@ -165,6 +169,7 @@ def missing_asset_button(chapter, action, label, jumbo=False, thumbnail_image_in
         "action": action, "job_id": job_id,
         "author": chapter.author.name, "title": chapter.title,
         "chapter_number": chapter.number, "language": chapter.language,
+        **({"balance_revision": balance_revision} if balance_revision is not None else {}),
         **({"thumbnail_image_index": thumbnail_image_index}
            if thumbnail_image_index is not None else {}),
     }))

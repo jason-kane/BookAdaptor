@@ -7,6 +7,8 @@ from hashlib import sha256
 def _chapter_numbers(chapter):
     import const
 
+    if getattr(chapter, 'config', {}).get('vignette_chapters') is True:
+        return [chapter.number]
     root = os.path.join(const.LIBRARY_DIR, chapter.bookdir, 'chapter')
     if not os.path.isdir(root):
         return [chapter.number]
@@ -84,7 +86,7 @@ def _director_data_for_tag(tag, character, analysis_records, catalog):
 
 
 def character_inputs(chapter, analysis=None):
-    """Return existing characters with matching Director knowledge across the book."""
+    """Return existing characters with Director evidence in the current continuity."""
     from artifact_editor.characters.characters import get_book_catalog
     from .plot_outline import load_plot_analysis
     from artifact_editor.characters.narrator import narrator_is_character

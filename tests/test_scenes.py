@@ -62,6 +62,15 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(image['description'], 'A bird approaches a sign')
 
     def setUp(self):
+        original_add = scenes.add_scene
+        def add_with_stub(*args, **kwargs):
+            def fill(chapter, scene, persist=True):
+                scene['description'] = 'Generated setting'
+            with patch.object(scenes, 'generate_description', side_effect=fill):
+                return original_add(*args, **kwargs)
+        self.add_patch = patch.object(scenes, 'add_scene', side_effect=add_with_stub)
+        self.add_patch.start()
+        self.addCleanup(self.add_patch.stop)
         self.soup = BeautifulSoup('<chapter><paragraph index="0"><image index="0" setting="Old setting"/>'
                                   '<phrase index="0" frames="10">Old place.</phrase><image index="1"/>'
                                   '</paragraph><paragraph index="1"><phrase index="1" frames="20">A stone hall.</phrase>'
@@ -72,14 +81,14 @@ class SceneTests(unittest.TestCase):
     def test_add_empty_scene_after_image_and_inherit_across_paragraphs(self):
         scene = scenes.add_scene(self.chapter, 0)
         self.assertIs(self.soup.image.find_next_sibling(), scene)
-        self.assertEqual(scene['description'], '')
+        self.assertEqual(scene['description'], 'Generated setting')
         self.assertIsNone(scenes.active_scene(self.soup.image))
         scene['description'] = 'A stone hall'
         self.assertEqual(scenes.setting_description(self.soup.find('image', index='2')), 'A stone hall')
         self.assertEqual(scenes.setting_description(self.soup.image), 'Old setting')
         next_scene = scenes.add_scene(self.chapter, 1)
         self.assertEqual(next_scene['index'], '1')
-        self.assertEqual(scenes.setting_description(self.soup.find('image', index='2')), '')
+        self.assertEqual(scenes.setting_description(self.soup.find('image', index='2')), 'Generated setting')
 
     def test_time_of_day_is_shared_by_scene_and_ignores_image_override(self):
         self.soup.image['tod'] = 'morning'
@@ -323,11 +332,13 @@ class SceneTests(unittest.TestCase):
         reference_inputs = Mock(return_value=[])
         prepare_workflow = Mock()
         namespace = dict(os=os, workflow_filename='ui.ref2i.example.json', self=self.chapter,
+                         draw_missing_references=True,
                          const=SimpleNamespace(LIBRARY_DIR='/library', COMFY_DIRS={'artifactserver': {'INPUT_DIR': '/input'}}),
                          source_image='/current.png', image_xml=image, workflow={}, template_environment={})
         with patch.dict(sys.modules, {'artifact_editor.chapter.scenes': scenes,
                                      'artifact_editor.ref2i': SimpleNamespace(reference_inputs=reference_inputs, prepare_workflow=prepare_workflow)}):
             exec(compile(ast.Module(body=[branch], type_ignores=[]), str(path), 'exec'), namespace)
+        self.assertIs(reference_inputs.call_args.kwargs['generation_chapter'], self.chapter)
         self.assertEqual(reference_inputs.call_args.args[0], Path('/library/book/chapter/scenes/scene_0.png'))
         prepare_workflow.assert_called_once()
 

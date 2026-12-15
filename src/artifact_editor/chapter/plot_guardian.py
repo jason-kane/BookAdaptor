@@ -1,8 +1,10 @@
 """Source-grounded causal analysis, independent of visual decisions."""
 import json
 
+from artifact_editor.genres import prompt_guidance
 
-def analyze(llm, rows, draft, fits, guidance=''):
+
+def analyze(llm, rows, draft, fits, guidance='', *, genres=()):
     text = {'type': 'string', 'minLength': 1, 'maxLength': 600}
     phrase = {'type': 'string', 'enum': [row['phrase'] for row in rows]}
     def record(fields):
@@ -37,8 +39,8 @@ def analyze(llm, rows, draft, fits, guidance=''):
         'why (stakes or role in the plot), visual_focus (what the audience must clearly see), and '
         'tension 0-100 (interpretive dramatic tension at that narration point, not measured emotion). '
         'Preserve exact action anchors; separate a later narrated outcome into a state beat. '
-        'Ordering and relationships are state facts, not movement: batting before someone does not '
-        'require walking ahead of them toward the plate. Such movement can be useful OPTIONAL staging, '
+        'Ordering and relationships are state facts, not movement: an earlier turn does not '
+        'require physically walking ahead of someone. Such movement can be useful OPTIONAL staging, '
         'but must not become a mandatory coverage requirement. Prioritize essential plot action over it. '
         'Do not depict imagined, predicted or feared events as actual. Resolve idioms from the ending. '
         'The event field MUST be a concrete sentence describing what happens, for example '
@@ -53,7 +55,8 @@ def analyze(llm, rows, draft, fits, guidance=''):
         'one evidence phrase per character. Do not invent possessions or psychological motives. '
         'Before returning, audit every source phrase for omitted plot events and ensure the resolution '
         'is included. Treat book director guidance as editorial preferences subordinate to the source.\n'
-        + json.dumps({'narration': rows, 'draft_outline': draft, 'director_guidance': guidance}, ensure_ascii=False))
+        + prompt_guidance(genres)
+        + json.dumps({'narration': rows, 'genres': list(genres), 'draft_outline': draft, 'director_guidance': guidance}, ensure_ascii=False))
     if not fits(prompt):
         raise ValueError('Plot guardian script exceeds the context budget')
     result = llm.json_prompt(prompt, label='Plot guardian checking the complete script',
@@ -204,7 +207,7 @@ def presentation(beats):
                 polyline=' '.join(f"{point['x']},{point['y']}" for point in points))
 
 
-def audit_depictions(llm, rows, beats, fits):
+def audit_depictions(llm, rows, beats, fits, *, genres=()):
     """Audit narrated movement independently of staging invented in the outline."""
     if not beats:
         return beats
@@ -225,9 +228,8 @@ def audit_depictions(llm, rows, beats, fits):
         'Use state for ordering, relationships, beliefs, reputation, background facts, and established '
         'conditions. Words such as precedes, follows, leads, before and after may express logical, '
         'social or turn order; they do NOT by themselves REQUIRE walking, entering, or following '
-        'someone physically. In a batting order, players preceding another batter means their turns '
-        'come first; walking toward the plate is a reasonable optional visualization, not required motion. A later explicitly '
-        'narrated approach, swing, throw or hit remains a physical_action at its own source anchor. '
+        'someone physically. Having an earlier turn does not require walking to a particular place. '
+        'A later explicitly narrated movement remains a physical_action at its own source anchor. '
         'Optional implied movement is welcome when useful, source-consistent, and there is no more '
         'important plot action competing for attention. Do not turn a staging choice into a required '
         'story event or reject a valid still/hold because that optional movement is absent. '
@@ -239,7 +241,8 @@ def audit_depictions(llm, rows, beats, fits):
         'current shot cannot stage them. Use the complete story to resolve idioms and ambiguity. '
         'Each correction must contain the exact existing id plus complete corrected event, depiction '
         'and visual_focus; do not add or remove events.\n'
-        + json.dumps({'narration': rows, 'beats': [
+        + prompt_guidance(genres)
+        + json.dumps({'narration': rows, 'genres': list(genres), 'beats': [
             {key: beat[key] for key in ('id', 'phrase', 'event', 'visual_focus')}
             | {'depiction': beat.get('depiction', 'physical_action' if beat.get('needs_motion') else 'state')}
             for beat in beats]}, ensure_ascii=False))

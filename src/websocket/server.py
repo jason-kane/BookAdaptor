@@ -328,6 +328,7 @@ def run_video_job(client, task):
         "prop_image": "Preparing prop image",
         "chapter_import": "Preparing chapter import",
         "chapter_split_phrases": "Preparing phrase splitting",
+        "chapter_missing_scenes": "Finding missing scenes",
         "chapter_missing_metadata": "Preparing missing metadata",
         "chapter_director_rebuild": "Preparing media changed by director",
         "chapter_director": "Preparing director review (no images or video)",
@@ -480,28 +481,18 @@ def run_video_job(client, task):
             "chapter_missing_images",
             "chapter_missing_animations",
         ):
-            method = (
-                chapter.textoviva.generate_missing_images
-                if task["action"] == "chapter_missing_images"
-                else chapter.textoviva.generate_missing_animations
-            )
-            method(
-                progress=lambda percent, message: report_progress(
-                    client, job_id, percent, message
-                ),
-                # An animation that exists but ends before its image's audio
-                # is still missing usable coverage. Repair short animations
-                # when the user asks to add missing animations.
-                **({"regenerate_insufficient": True}
-                   if task["action"] == "chapter_missing_animations" else {})
-            )
+            from artifact_editor.chapter.director_media import generate_missing_media
+            generate_missing_media(
+                chapter, 'image' if task['action'] == 'chapter_missing_images' else 'animation',
+                progress=lambda percent, message: report_progress(client, job_id, percent, message))
             report_progress(client, job_id, 100, "Missing assets complete", "complete")
             return
         if task.get("action") == "chapter_director_rebuild":
             from artifact_editor.chapter.director_media import rebuild_director_media
 
-            result = rebuild_director_media(chapter, progress=lambda percent, message: report_progress(
-                client, job_id, percent, message))
+            result = rebuild_director_media(
+                chapter, balance_revision=task.get("balance_revision"),
+                progress=lambda percent, message: report_progress(client, job_id, percent, message))
             report_progress(client, job_id, 100,
                             f"Director rebuild complete; {len(result['images'])} images and "
                             f"{len(result['animations'])} animations rebuilt.", "complete")
@@ -519,7 +510,7 @@ def run_video_job(client, task):
                 result = generate(chapter, task['changes_id'], progress=lambda percent, message: report_progress(
                     client, job_id, percent, message))
             report_progress(client, job_id, 100,
-                            f"{len(result['proposals'])} Director comparisons ready", "complete")
+                            result.get('message', 'Director changes processed'), "complete")
             return
         if task.get("action") == "timeline_director_correction":
             from artifact_editor.chapter.director_correction import run
@@ -529,17 +520,28 @@ def run_video_job(client, task):
                     client, job_id, percent, detail))
             report_progress(client, job_id, 100, result.get('message', 'Focused Director correction complete'), 'complete')
             return
+        if task.get("action") == "chapter_director_loop":
+            from artifact_editor.chapter.director_loop import run
+            from query_trace import capture
+            with capture(chapter, job_id):
+                result = run(chapter, task['loop_id'], progress=lambda percent, message: report_progress(
+                    client, job_id, percent, message))
+            report_progress(client, job_id, 100, result['message'], 'complete')
+            return
         if task.get("action") == "chapter_director":
             from artifact_editor.chapter.director import direct_chapter
 
             from query_trace import capture
             with capture(chapter, job_id):
-                result = direct_chapter(chapter, progress=lambda percent, message: report_progress(
+                result = direct_chapter(chapter, prepare_only=True, progress=lambda percent, message: report_progress(
                     client, job_id, percent, message))
-            count = sum(issue.get('application_status') == 'applied'
-                        for review in result['passes'] for issue in review['issues'])
             report_progress(client, job_id, 100,
-                            f"Director review complete; {count} corrections at >=80% confidence. No images or video generated.", "complete")
+                            'Director analysis ready. Use Process Changes to apply prepared proposals.', "complete")
+            return
+        if task.get("action") == "chapter_missing_scenes":
+            from artifact_editor.chapter.missing_scenes import add_missing_scenes
+            result = add_missing_scenes(chapter, progress=lambda percent, message: report_progress(client, job_id, percent, message))
+            report_progress(client, job_id, 100, f"Added {result['added']} scenes; described {result['described']} existing scenes", "complete")
             return
         if task.get("action") == "chapter_missing_metadata":
             from artifact_editor.images.images import generate_missing_metadata
@@ -788,9 +790,11 @@ def run_video_job(client, task):
             "prop_image": "Prop image generation",
             "chapter_import": "Import phrases",
             "chapter_split_phrases": "Split into phrases",
+            "chapter_missing_scenes": "Scene detection",
             "chapter_missing_metadata": "Metadata generation",
             "chapter_director": "Director review",
         "chapter_director_changes": "Director comparisons",
+        "chapter_director_loop": "Director loop",
             "chapter_director_rebuild": "Director media rebuild",
             "timeline_director_correction": "Focused Director correction",
             "chapter_missing_images": "Image generation",
@@ -2996,9 +3000,11 @@ def styler_queue_entry(task, priority=False):
         "stockpile_image_metadata": "Stockpile tags",
         "chapter_import": "Import phrases",
         "chapter_split_phrases": "Split into phrases",
+        "chapter_missing_scenes": "Scene detection",
         "chapter_missing_metadata": "Metadata generation",
         "chapter_director": "Director review",
         "chapter_director_changes": "Director comparisons",
+        "chapter_director_loop": "Director loop",
         "chapter_director_rebuild": "Director media rebuild",
         "chapter_missing_images": "Image generation",
         "chapter_missing_animations": "Animation generation",
@@ -3392,6 +3398,7 @@ def handle_websocket(ws):
                         "chapter_missing_props",
                         "chapter_add_all",
                         "chapter_missing_metadata",
+                        "chapter_missing_scenes",
                         "chapter_director",
                         "chapter_director_rebuild",
                         "chapter_import",
@@ -3460,6 +3467,13 @@ def handle_websocket(ws):
                             and thumbnail_index >= 0
                         ):
                             thumbnail_fields["thumbnail_image_index"] = thumbnail_index
+                        balance_revision = task.get("balance_revision")
+                        if balance_revision is not None and (
+                            task["action"] != "chapter_director_rebuild"
+                            or not isinstance(balance_revision, str)
+                            or not re.fullmatch(r"[0-9a-f]{64}", balance_revision)
+                        ):
+                            raise ValueError("Invalid Director timing preview")
                         # Accept only the explicit render command and chapter identity.
                         task = {
                             key: task[key]
@@ -3474,6 +3488,8 @@ def handle_websocket(ws):
                         }
                         task.update(character_fields)
                         task.update(thumbnail_fields)
+                        if balance_revision is not None:
+                            task["balance_revision"] = balance_revision
                         task["job_id"] = uuid.UUID(task["job_id"]).hex
                         task["chapter_number"] = int(task["chapter_number"])
                         if task["action"] == "chapter_split_phrases":
@@ -3499,6 +3515,8 @@ def handle_websocket(ws):
                                 )
                                 + " image generation"
                             )
+                        elif task["action"] == "chapter_missing_scenes":
+                            label = "Queued for missing scenes"
                         elif task["action"] == "chapter_missing_metadata":
                             label = "Queued for missing metadata"
                         elif task["action"] == "chapter_director_rebuild":

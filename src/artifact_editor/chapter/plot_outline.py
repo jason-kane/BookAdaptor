@@ -6,7 +6,9 @@ from tempfile import NamedTemporaryFile
 
 from filelock import FileLock
 
-OUTLINE_VERSION = 6
+from artifact_editor.genres import load_book_genres, prompt_guidance
+
+OUTLINE_VERSION = 7
 
 
 def narration(chapter):
@@ -51,7 +53,8 @@ def save_director_guidance(chapter, guidance):
 
 
 def _source_identity(chapter, rows):
-    return _identity({'narration': rows, 'director_guidance': load_director_guidance(chapter)})
+    return _identity({'narration': rows, 'director_guidance': load_director_guidance(chapter),
+                      'genres': load_book_genres(chapter)})
 
 
 def load_plot_analysis(chapter):
@@ -75,10 +78,44 @@ def _read(path, identity):
     return record['beats'] if record.get('version') == OUTLINE_VERSION and record.get('source_sha256') == identity else None
 
 
+def _catalog_beats(chapter, beats):
+    """Expose only chapter-catalog identities to visual planning prompts."""
+    from artifact_editor.characters.characters import get_book_catalog
+
+    catalog = get_book_catalog(chapter)
+    aliases = {}
+    narrator = None
+    for tag, record in catalog.items():
+        other_names = record.get('aliases') or record.get('alias') or []
+        if isinstance(other_names, str):
+            other_names = [other_names]
+        names = [tag, record.get('name'), *other_names]
+        for name in names:
+            if isinstance(name, str) and name.strip():
+                aliases[name.strip().casefold()] = tag
+        if tag.casefold() == 'narrator' or str(record.get('name', '')).strip().casefold() == 'narrator':
+            narrator = tag
+    if narrator:
+        for role in ('speaker', 'storyteller', 'narrator'):
+            aliases[role] = narrator
+    result = []
+    for beat in beats:
+        copied = dict(beat)
+        selected = []
+        for name in beat.get('characters', []):
+            tag = aliases.get(str(name).strip().casefold())
+            if tag and tag not in selected:
+                selected.append(tag)
+        copied['characters'] = selected
+        result.append(copied)
+    return result
+
+
 def load_plot_outline(chapter):
     """Read the saved outline only while its narration anchors remain current."""
     path = _path(chapter)
-    return (_read(path, _source_identity(chapter, narration(chapter))) or []) if path.is_file() else []
+    beats = (_read(path, _source_identity(chapter, narration(chapter))) or []) if path.is_file() else []
+    return _catalog_beats(chapter, beats) if beats else []
 
 
 def _save_analysis(path, identity, beats, characters, guidance):
@@ -101,33 +138,21 @@ def ensure_plot_outline(chapter, *, llm=None, fits=None, checkpoint=None):
         return []
     path = _path(chapter)
     guidance = load_director_guidance(chapter)
-    identity = _identity({'narration': rows, 'director_guidance': guidance})
+    genres = load_book_genres(chapter)
+    identity = _identity({'narration': rows, 'director_guidance': guidance, 'genres': genres})
     def step(key, label, operation):
         return checkpoint(key, label, operation) if checkpoint else operation()
     path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(path) + '.lock'):
         saved = _read(path, identity)
         if saved is not None:
-            return saved
+            return _catalog_beats(chapter, saved)
         if llm is None:
             from artifact_editor import llm
         if fits is None:
             from .director import context_fitter
             fits = context_fitter()
         from .plot_guardian import audit_depictions
-        # Version 5 already has a complete source-grounded causal model. Audit
-        # its depiction semantics without spending another full analysis pass.
-        if path.is_file():
-            legacy = json.loads(path.read_text(encoding='utf-8'))
-            if legacy.get('version') == 5 and legacy.get('source_sha256') == identity:
-                beats = step('outline:depiction', 'Audit narrated movement',
-                             lambda: audit_depictions(llm, rows, legacy['beats'], fits))
-                for beat in beats:
-                    beat.pop('depiction', None)
-                if load_director_guidance(chapter) != guidance:
-                    raise ValueError('Director guidance changed during plot review; run the review again')
-                _save_analysis(path, identity, beats, legacy['characters'], guidance)
-                return beats
         by_phrase = {row['phrase']: row['text'] for row in rows}
         fields = {
             'phrase': {'type': 'string', 'enum': list(by_phrase)},
@@ -145,21 +170,15 @@ def ensure_plot_outline(chapter, *, llm=None, fits=None, checkpoint=None):
             'Include every plot event and always include the ending. '
             'Skip ambience, staging, camera, '
             'minor details and restatements. Resolve clear poetic or indirect language. '
-            'In baseball, "died at first" means the batter was retired as an out at first base; '
-            'it never means death or injury. When successive phrases describe batters out at '
-            'first, represent the necessary state as two outs, anchored to the phrase that '
-            'establishes the second out. Do not make beats that imply dead or fallen players. '
-            'For example, a batter striking out after a blow through the air must swing '
-            'and miss. A pitch and a sad crowd alone would omit the payoff. Never list '
+            'Never list '
             'feared, promised or imagined outcomes as actual events. Read to the end '
             'before outlining. Later narration can reverse assumptions about whether '
-            'a runner got on base or a character succeeded. Follow the stated outcome. '
-            'Keep intermediate setbacks distinct from the final outcome. In baseball, '
-            'the first and second strikes do not retire the batter. '
+            'a character succeeded or failed. Follow the stated outcome. '
+            'Keep intermediate setbacks distinct from the final outcome. '
             'Give each beat the exact phrase ID of the line that establishes that beat. '
             'Anchor physical_action beats to the phrase that narrates the movement itself, '
             'never to a later phrase that only reports its result or aftermath. If a later '
-            'phrase gives the outcome (for example, a runner is safe on a base after a hit), '
+            'phrase gives the outcome (for example, someone is safe after an escape), '
             'make that a separate state beat anchored to the outcome phrase. Split actions '
             'that occur in separate narration phrases into separate beats. Do not anchor '
             'an action to its setup. A later line can disambiguate the result without '
@@ -172,7 +191,8 @@ def ensure_plot_outline(chapter, *, llm=None, fits=None, checkpoint=None):
             'Use more than eight beats only when needed to keep distinct essential actions '
             'and their outcomes at their correct narration anchors. Use an empty list only '
             'for plotless narration.\n'
-            + json.dumps({'title': chapter.title, 'director_guidance': guidance, 'narration': rows}, ensure_ascii=False)
+            + prompt_guidance(genres)
+            + json.dumps({'title': chapter.title, 'genres': genres, 'director_guidance': guidance, 'narration': rows}, ensure_ascii=False)
         )
         if not fits(prompt):
             raise ValueError('Chapter narration exceeds the Director plot outline context budget')
@@ -195,9 +215,9 @@ def ensure_plot_outline(chapter, *, llm=None, fits=None, checkpoint=None):
             max_output_tokens=4096, response_schema=schema, retry_max_tokens=8192))
         from .plot_guardian import analyze
         analysis = step('outline:analysis', 'Analyze causes and character arcs',
-                        lambda: analyze(llm, rows, result['beats'], fits, guidance))
+                        lambda: analyze(llm, rows, result['beats'], fits, guidance, genres=genres))
         beats = step('outline:depiction', 'Audit narrated movement',
-                     lambda: audit_depictions(llm, rows, analysis['beats'], fits))
+                     lambda: audit_depictions(llm, rows, analysis['beats'], fits, genres=genres))
         positions = {key: number for number, key in enumerate(by_phrase)}
         previous = -1
         for beat in beats:
@@ -209,10 +229,12 @@ def ensure_plot_outline(chapter, *, llm=None, fits=None, checkpoint=None):
             beat['needs_motion'] = beat.pop('depiction') == 'physical_action'
             beat['source_quote'] = by_phrase[phrase][:280].rstrip()
             previous = position
+        if load_book_genres(chapter) != genres:
+            raise ValueError('Book genres changed during plot review; run the review again')
         if load_director_guidance(chapter) != guidance:
             raise ValueError('Director guidance changed during plot review; run the review again')
         _save_analysis(path, identity, beats, analysis['characters'], guidance)
-        return beats
+        return _catalog_beats(chapter, beats)
 
 
 def shot_phrase_ids(image):
@@ -234,9 +256,9 @@ def shot_plot_context(chapter, image, *, outline=None, animation=False):
     if not relevant:
         return ''
     direction = (
-        'Show required important/critical movement and its outcome visibly within this shot.'
+        'Show required important/critical movement and its outcome visibly within this shot. Preserve every source-stated location, safety condition and who can reach whom through the final frame.'
         if animation else
-        'Stage required important/critical movement in a legible pre-action starting pose.'
+        'Stage required important/critical movement in a legible pre-action starting pose. Preserve every source-stated location, safety condition and who can reach whom in the composition.'
     )
     return ('\nPlot beats for this shot. ' + direction
             + ' Critical events take top priority. Supporting beats may be conveyed by narration or '

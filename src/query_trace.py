@@ -60,7 +60,7 @@ def capture(chapter, job_id):
         _active.reset(token)
 
 
-def begin(prompt, *, label=None, max_tokens=2048, schema=None):
+def begin(prompt, *, label=None, max_tokens=2048, schema=None, temperature=0, seed=None):
     session = _active.get()
     if session is None:
         return None
@@ -73,12 +73,14 @@ def begin(prompt, *, label=None, max_tokens=2048, schema=None):
               'label': label or 'Director query', 'status': 'running', 'response': '', 'error': '',
               'request': {'model': os.environ.get('LLAMA_CONTEXT_MODEL_NAME', 'Qwen3.5-9B'),
                           'messages': [{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': prompt}],
-                          'temperature': 0, 'top_p': 1, 'max_tokens': max_tokens,
+                          'temperature': temperature, 'top_p': 1, 'max_tokens': max_tokens,
                           'reasoning_effort': 'none', 'reasoning_format': 'deepseek',
                           'chat_template_kwargs': {'enable_thinking': False},
                           'response_format': {'type': 'json_object', 'schema': schema if schema is not None else
                                               {'anyOf': [{'type': 'object'}, {'type': 'array'}]}}},
               'validation_context': {'xml': str(chapter.get_xml()), 'character_tags': sorted(tags)}}
+    if seed is not None:
+        record['request']['seed'] = seed
     session['last'] = record['id']
     save(chapter, record)
     return record

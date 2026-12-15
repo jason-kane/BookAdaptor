@@ -8,13 +8,23 @@ The legacy `/director-review` URL and the chapter's `/director` URL open the sam
 Preparation now saves separate checkpoints for plot-outline drafting, outline
 review, causal/character analysis, depiction audit, missing metadata, missing
 still/animation directions, each continuity review group, each narrative review
-group and pass, and each image's final plot coverage. The Director page lists
-completed, unfinished and failed steps. **Resume Prepare and Review** continues
+group and pass, and each image's final plot coverage. A live preparation progress bar directly above **Loop it** shows the number of
+completed saved steps and the current or failed step. **Resume Prepare and Review** continues
 at the first unfinished step without repeating successful inference or applying
 committed corrections twice. A completed run is reused for the same plan.
 Retries bypass the general model-response cache for failed or interrupted review
 units, so a cached failure is not mistaken for a fresh assessment. Successful
 checkpointed units are still skipped.
+For Plot coverage, a saved model assessment is reused only when the regenerated
+coverage prompt has the same SHA-256 hash; a changed shot, beat, or prompt gets a
+fresh assessment.
+Each final coverage check first requests a compact verdict, confidence, explanation,
+and exact visual citation, without generating correction fields. A confident pass
+with a verified citation completes the image's coverage step. Missing coverage,
+uncertainty, or invalid evidence falls back to the full correction review. Repairs
+still require re-review before commitment; explicit correction feedback goes
+directly to the full reviewer. This check retains the complete source and shot
+context, including genre guidance and source-backed actor context.
 The preparation-status panel polls every three seconds, including when the page
 was opened before a run started. Step completion updates without reloading the
 page or replacing the guidance editor.
@@ -112,6 +122,13 @@ copying the existing effective profile is still an ineffective edit.
 Incomplete editable repairs also receive one bounded reassessment. Cast changes
 must update the still and extension transformation together; an unchanged old
 prompt is not copied into a transformation when no corrected still was supplied.
+If that reassessment still marks an editable visual repair as manual, Director
+switches to a dedicated recommended-prompt writer. It generates complete
+still/animation/extension directions, then an independent sanity check compares
+the candidate with the source and shot. Failed candidates are regenerated up to
+three times; an accepted candidate is returned as `recommended_new_image_prompt`,
+while exhaustion keeps a specific recovery diagnostic instead of treating the
+prompt as usable.
 Supporting beats may cite their optional animation when animation is enabled,
 regardless of the outline's descriptive `needs_motion` flag;
 making movement optional does not invalidate an animation that already depicts
@@ -162,3 +179,150 @@ An obsolete pending ID is archived in `director-media.json` under
 live shot references the removed ID. Current pending work is retained. Unresolved
 IDs still stop generation with their exact numbers in the error. Director media
 errors and failed rebuild progress messages include a copyable traceback.
+
+Every proposed visual correction now has an **Importance: 0–100** rating and a
+short audience-impact explanation. Preparation asks Director to assess importance
+independently of confidence: 0 means no perceptible benefit, 1–24 optional polish,
+25–49 minor clarity or continuity, 50–74 meaningful story understanding, 75–89 a
+major action or causal link, and 90–100 an essential outcome or contradiction.
+Ratings appear in preparation findings, Process Changes comparisons, and comparison
+navigation, including completed decisions. They help the user rate overall progress; approval thresholds still use confidence. Older saved findings
+and synthesized direction completions use explicitly labeled estimates based on
+the kind of visual edit, without running inference when a page opens.
+
+A large read-only importance slider uses a track twice the normal thickness and
+shows the unweighted average for the currently queued batch. Before processing,
+it summarizes eligible prepared findings; in Process Changes it includes only
+pending decisions, updating as changes are approved or denied. Empty queues show
+no average, and batches containing older estimated scores disclose their count.
+
+The batch display also shows average self-assessed confidence with a matching
+thick slider. Lower remaining importance is better when deciding whether the
+result is done. Confidence describes how certain Director is that the queued
+corrections are justified; it remains separate from importance.
+
+## Loop it
+
+**Loop it**, beside **Process Changes**, repeatedly runs a fresh whole-chapter
+Prepare and Review, processes its saved findings, and approves eligible changes
+(including the 50–80% confidence proposals that normally await approval).
+Changes below the existing 50% eligibility threshold remain excluded.
+
+The loop stops before applying a batch when both its average importance is at
+most 25 and its average confidence is at most 50. Expand **Loop thresholds** to
+change these limits before starting. It also stops when no eligible changes
+remain, pauses when preparation or processing fails, or pauses when **Stop Loop it** is
+pressed. Stop requests immediate cancellation of the active coordinator and its
+queued child work, retaining completed checkpoints and committed changes. It does
+not wait for the current review to finish. An in-flight queued LLM request observes the same cancellation flag, closes
+its own HTTP connection and releases its GPU admission lock. Uncommitted results
+cannot advance the cancelled loop.
+Media rebuilding is separate.
+
+A failed operation pauses the loop and preserves its current round and checkpoint.
+**Resume Loop it** continues a stopped or failed round with the same seed, reusing
+completed preparation steps and saved comparison decisions. The interrupted
+uncommitted operation may repeat. Stop preserves the phase and comparison ID;
+resuming an interrupted comparison requeues generation if necessary. Start a new loop to
+discard that retry position and begin from the current chapter state.
+
+The elapsed timer beside the button updates every second, includes queue time,
+survives page reloads and freezes when the loop stops. Round number, thresholds,
+start/end times, status and comparison history are saved in `director-loop.json`.
+Duplicate starts reuse the same durable job; a resumed attempt gets a new worker
+job ID while keeping the durable loop identity.
+Fresh rounds bypass model-response caches for review requests instead of replaying
+a completed preparation. Existing source/guidance plot analyses remain reusable.
+
+Preparation progress is now shown above the loop controls, without a separate
+Prepare and Review section. A second bar estimates the current model step's
+remaining time from comparable successful, uncached query timings. It updates
+every second, learns when no history exists, and identifies overruns instead of
+claiming completion. Completed round durations are recorded from persisted loop
+and decision timestamps in `director-loop-times.json` and shown beside the bars.
+The separate processing button is labeled **Loop Once**.
+
+Click the current preparation or loop status message to open a message-history drawer. The clicked message is the top entry,
+with earlier updates below it in newest-first order. Entries show local timestamps and the gap since the previous displayed
+message. The latest 500 displayed messages are retained in this browser for the
+chapter, across reloads and rounds. The viewer preserves its open state and
+scroll position during live updates. Timestamps record when a message was first
+displayed, not when an unseen worker event originally occurred.
+
+Director shot snapshots include `lora_context`, resolved from the effective image
+workflow using the generation selectors. Krea 2 character references include
+canonical tags, names, exact trigger words, adapter filenames, and effective
+weights (including the workflow strength scale). Z-Image context includes the
+image/book selections and linked style adapters. Inspection does not snapshot
+LoRA defaults onto the live image. Missing adapters or workflow templates appear
+as context errors; unsupported workflows and source illustrations advertise no
+adapters. Chapter, focused-image, and action-repair reviews receive this context.
+Director must keep character references and cast consistent, bind each trigger
+to its character, and never treat prompt text as an adapter-loading command or
+assume still-image adapters are loaded by animation/edit workflows.
+
+Loop decisions can change still prompts, animation prompts, character staging,
+scene settings and other supported visual metadata. They preserve source text,
+audio and timeline boundaries. **Add Missing Images** also refreshes existing
+stills invalidated by committed Director changes. **Add Missing Animation** also
+refreshes invalidated animations and their changed still prerequisites. Both use
+the same dependency ordering and persistent media checkpoints as **Generate for
+X Changes**, so completed work is not needlessly repeated and pending work remains
+visible until its corresponding asset has been rebuilt.
+
+Reference-to-image workflow exports resolve selected character tags against the
+book-owned database catalog, matching Director and LoRA selection. Legacy
+chapter-local character JSON is not the production source of character identity.
+
+Shot-prompt authors receive the complete chapter prop catalog, including canonical
+tags, exact names, aliases and stored physical descriptions. Director chapter
+reviews retain this catalog across context-sized batches; action repairs, focused
+corrections, H3 rewriting and structured still-image prompt payloads receive it too.
+The catalog lists available identities, not objects to add to a shot. `scene_props`
+should contain canonical catalog tags, while prose uses the corresponding names
+and descriptions. Reference manifests retain each selected prop's description.
+
+A targeted Director prop-matching review (`director_props.verify_and_correct`)
+checks every saved selection against catalog names, aliases, physical descriptions
+and shot source context. It applies only complete reviews with catalog-valid,
+confident matches, changes only `scene_props`, checks for concurrent edits, and
+records its decision in `director-prop-matches.json`. Prop matching does not draw
+reference artwork. Uncertain or ambiguous results stop the correction before save.
+
+
+## Six Shooter
+
+The chapter video column offers **Six Shooter** directly below **One Shot**.
+It imports the current text, prepares the chapter assets, runs exactly six full
+Director prepare/review/process/apply passes, rebuilds the affected media, and
+generates the complete chapter video. Empty reviews and loop thresholds do not
+shorten the six passes. The ordinary One Shot workflow is unchanged.
+
+Successful preparation stages are saved in `six-shooter.json`; Director retains
+its per-pass, per-task checkpoints and seeds, and media rebuilding retains its
+per-item checkpoints. After a failure or interruption, **Resume Six Shooter**
+continues the saved run at the failed stage, preserving completed work. It uses
+the original submitted text snapshot rather than replacing it with later editor
+changes. Failure details remain visible. After successful video completion, the
+button starts a new run. Progress and reconnection use WebSocket snapshots.
+
+During a Six Shooter rebuild, extension images get up to three attempts to
+match the planned cast. If no exact match passes, the rebuild may use a
+confidently reviewed candidate showing one member of an unnumbered group
+such as “small snakes”. Every requested subject must be present, with all
+explicit counts correct and no extra figures. The warning appears in progress,
+in `cast_warnings` keyed by image index in `six-shooter.json`, and in the
+image’s `.cast-review.json` file. Manual redraws still require a full match.
+
+## Character scope in visual review
+
+With Vignette chapters enabled, Director uses the current chapter’s speakers, visual
+cast, focus characters, existing character metadata, plot participants and whole
+names or aliases in the narration. Exact timeline tags take precedence over
+duplicate display names. Character description evidence stays within the chapter.
+With Vignette chapters disabled, review uses the book catalog.
+
+The model returns character edits in a `character_changes` array inside `changes`.
+Each entry identifies a canonical `tag` and the fields to change. Director expands
+these edits into the existing timeline attributes before validating or saving a
+proposal. This keeps the number of optional grammar rules independent of cast size.

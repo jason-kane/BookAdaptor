@@ -69,6 +69,8 @@ def test_guardian_rejects_invalid_analysis(story, fault):
 
 
 def test_guidance_invalidates_outline_and_reaches_generation(monkeypatch, tmp_path, story):
+    monkeypatch.setitem(sys.modules, "artifact_editor.characters.characters",
+                        SimpleNamespace(get_book_catalog=lambda chapter: {"Ada": {}}))
     outline = load('plot_outline')
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     chapter = SimpleNamespace(bookdir='book', language='english', get_chapterdir=lambda: 'book/chapter/0001',
@@ -123,7 +125,8 @@ def test_director_view_renders_graph_evidence_and_escapes_text(story):
     assert 'Escapes confinement' in html
     assert '<script>escape()' not in html
     assert '&lt;script&gt;escape()&lt;/script&gt;' in html
-    assert 'Keep &lt;script&gt; safe' in html
+    assert 'guidance-text' not in html
+    assert 'Improve the Director' not in html
 
 
 @pytest.mark.parametrize('label', ['state', 'physical_action'])
@@ -217,7 +220,7 @@ def test_depiction_audit_separates_required_motion_from_optional_staging():
     assert audited[1]['priority'] == 'critical'
     assert beats == before
     prompt = model.json_prompt.call_args.args[0]
-    assert 'reasonable optional visualization' in prompt
+    assert 'Having an earlier turn does not require walking to a particular place' in prompt
     assert 'no more important plot action' in prompt
     assert 'Do not ban an existing appropriate movement' in prompt
 
@@ -236,29 +239,30 @@ def test_depiction_audit_rejects_invalid_corrections(story, fault):
         guardian.audit_depictions(model, rows, result['beats'], lambda _: True)
 
 
-def test_version_five_outline_is_audited_without_regenerating_plot(monkeypatch, tmp_path):
+@pytest.mark.parametrize('version', [5, 6])
+def test_old_outline_is_regenerated_with_generic_and_selected_genre_rules(monkeypatch, tmp_path, version):
     import json
     outline = load('plot_outline')
     guardian = load('plot_guardian')
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
     monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.plot_guardian', guardian)
-    soup = BeautifulSoup('<chapter><phrase index="15">But Flynn preceded Casey,</phrase></chapter>', 'xml')
-    chapter = SimpleNamespace(bookdir='book', language='english', get_chapterdir=lambda: 'book/chapter/0001',
-                              get_xml=lambda: soup)
-    beat = dict(id='e1', phrase='15', event='Flynn precedes Casey to the plate.', needs_motion=True,
-                source_quote='But Flynn preceded Casey,', priority='supporting',
-                visual_focus='Flynn walking toward the plate.')
+    soup = BeautifulSoup('<chapter><phrase index="15">Ada waits for her turn.</phrase></chapter>', 'xml')
+    chapter = SimpleNamespace(bookdir='book', title='Book', language='english',
+                              get_chapterdir=lambda: 'book/chapter/0001', get_xml=lambda: soup)
+    beat = dict(id='e1', phrase='15', event='Ada waits for her turn.', depiction='state',
+                priority='supporting', visual_focus='Ada waiting.', characters=[], causes=[], why='Her turn is later.', tension=10)
     path = outline._path(chapter)
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(dict(version=5, source_sha256=outline._source_identity(chapter, outline.narration(chapter)),
-                                   beats=[beat], characters=[], director_guidance='')))
-    model = SimpleNamespace(json_prompt=Mock(return_value={'corrections': [dict(
-        id='e1', event='Flynn bats before Casey.', depiction='state',
-        visual_focus='Optionally show Flynn approaching the plate.')] }))
-    audited = outline.ensure_plot_outline(chapter, llm=model, fits=lambda _: True)
+    path.write_text(json.dumps(dict(version=version, source_sha256=outline._source_identity(chapter, outline.narration(chapter)),
+                                   beats=[dict(beat, event='Stale story-specific analysis.')], characters=[], director_guidance='')))
+    def model(prompt, *, label, **kwargs):
+        if label == 'Plot guardian verifying narrated movement':
+            return {'corrections': []}
+        return {'beats': [dict(beat)], 'characters': []}
+    llm = SimpleNamespace(json_prompt=Mock(side_effect=model))
+    audited = outline.ensure_plot_outline(chapter, llm=llm, fits=lambda _: True)
+    assert audited[0]['event'] == beat['event']
     assert not audited[0]['needs_motion']
-    assert audited[0]['phrase'] == beat['phrase']
-    assert audited[0]['source_quote'] == beat['source_quote']
-    assert json.loads(path.read_text())['version'] == 6
-    assert model.json_prompt.call_count == 1
+    assert json.loads(path.read_text())['version'] == outline.OUTLINE_VERSION
+    assert llm.json_prompt.call_count == 4
     assert outline.ensure_plot_outline(chapter, llm=Mock(), fits=lambda _: False) == audited

@@ -24,6 +24,18 @@
         container.querySelector('wa-button')?.after(target);
     }
 
+    document.addEventListener('click', event => {
+        const link = event.target.closest?.('a[href^="#timeline-sound-"]');
+        const href = link?.getAttribute('href');
+        if (!href?.startsWith('#timeline-sound-')) return;
+        const target = document.getElementById(href.slice(1));
+        if (!target) return;
+        event.preventDefault();
+        link.closest('wa-drawer')?.hide();
+        target.scrollIntoView({behavior: 'smooth', block: 'center'});
+        target.classList.add('selected');
+    });
+
     restoreOneShotProgressTarget();
     document.addEventListener('DOMContentLoaded', restoreOneShotProgressTarget);
     document.addEventListener('htmx:afterSwap', restoreOneShotProgressTarget);
@@ -40,6 +52,18 @@
             const action = button.dataset.workflowAction;
             if (!Object.hasOwn(prerequisites, action)) return;
             const reason = prerequisites[action];
+            const control = button.closest('[data-workflow-control]');
+            control?.querySelector?.('[data-missing-sound-link]')?.remove();
+            if (reason === 'Missing sound' && control) {
+                const sound = document.querySelector('[data-timeline-type="sound"][data-sound-ready="false"]');
+                if (sound) {
+                    const link = document.createElement('a');
+                    link.dataset.missingSoundLink = '';
+                    link.href = `#${sound.id}`;
+                    link.textContent = 'Missing sound';
+                    control.append(link);
+                }
+            }
             button.disabled = Boolean(reason) || button.dataset.workflowBusy === 'true';
             for (const target of [button, button.closest('[data-workflow-control]')]) {
                 if (!target) continue;
@@ -147,7 +171,7 @@
             event.detail.messageBody = JSON.stringify(task);
             return;
         }
-        if (button?.closest?.('#textoviva-one-shot, [data-chapter-import]')) {
+        if (button?.closest?.('#textoviva-one-shot, #textoviva-six-shooter, #textoviva-score, [data-chapter-import]')) {
             // The clicked control owns the command; unrelated form fields
             // must not replace its action, chapter identity, or job ID.
             let task;
@@ -155,7 +179,7 @@
             event.detail.parameters = task;
             event.detail.messageBody = JSON.stringify(task);
         }
-        if (!['chapter_split_phrases', 'textoviva_one_shot'].includes(event.detail.parameters.action)) return;
+        if (!['chapter_split_phrases', 'textoviva_one_shot', 'textoviva_six_shooter', 'textoviva_score'].includes(event.detail.parameters.action)) return;
         if (typeof window.getChapterSectionsPayload === 'function') {
             event.detail.parameters.sections = JSON.stringify(window.getChapterSectionsPayload());
             event.detail.messageBody = JSON.stringify(event.detail.parameters);

@@ -171,7 +171,7 @@ def prepare_chapter(project_id: str, data: dict[str, Any]):
         chapter_node.append(paragraph)
         scene_marker = soup.new_tag("scene", attrs={
             "index": str(scene_index), "title": str(scene.get("title") or f"Scene {scene_index + 1}"),
-            "description": str(scene.get("dramatic_purpose") or ""),
+            "description": str(scene.get("visual_note") or scene.get("description") or scene.get("dramatic_purpose") or scene.get("title") or f"Scene {scene_index + 1}").strip(),
         })
         paragraph.append(scene_marker)
         for shot in scene.get("shots", []):

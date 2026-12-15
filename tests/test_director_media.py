@@ -27,7 +27,7 @@ def snapshot(chapter):
     for image in chapter.images():
         scene = image.find_previous('scene')
         shots.append(dict(index=str(image['index']),
-            metadata={key: image[key] for key in ('description', 'animation_prompt') if image.has_attr(key)},
+            metadata={key: image[key] for key in ('description', 'prompt', 'animation_prompt') if image.has_attr(key)},
             scene_index=scene['index'] if scene is not None else None,
             source_image=image.get('workflow_image_template') == 'source.chapter',
             do_not_animate=image.get('do_not_animate') == '1',
@@ -101,10 +101,34 @@ def commit_change(chapter, index, field, value):
     return report
 
 
+def test_proposal_links_merge_individually_only_after_required_media_is_acknowledged(setup_media):
+    chapter = setup_media
+    first = commit_change(chapter, 1, 'description', 'A corrected composition')
+    media.sync_report(chapter, first)
+    second = commit_change(chapter, 5, 'animation_prompt', 'A corrected walk')
+    media.sync_report(chapter, second)
+    record = {'proposals': [dict(status='approved', apply_intent=intent)
+                            for intent in (first, second)] + [dict(status='denied')]}
+    media.annotate_merged_proposals(chapter, record)
+    assert [p['merged'] for p in record['proposals']] == [False, False, False]
+    state = media._read(media._path(chapter))
+    state['pending']['1']['image'] = False
+    media._write(media._path(chapter), state)
+    media.annotate_merged_proposals(chapter, record)
+    assert not record['proposals'][0]['merged']  # Its animation is still pending.
+    del state['pending']['1']
+    media._write(media._path(chapter), state)
+    media.annotate_merged_proposals(chapter, record)
+    assert [p['merged'] for p in record['proposals']] == [True, False, False]
+
+
 def test_animation_change_rebuilds_endpoint_consumers_but_preserves_still_branch(setup_media):
     chapter = setup_media
     commit_change(chapter, 2, 'animation_prompt', 'A corrected reply')
     assert media.pending_summary(chapter) == {'images': 1, 'animations': 2}
+    # The same object can require both an image and animation redraw, but the
+    # Generate button counts that object only once.
+    assert media.pending_object_count(chapter) == 2
     phrases = [str(p) for p in chapter.soup.find_all('phrase')]
     result = media.rebuild_director_media(chapter)
     assert chapter.events == [('animation', '2'), ('image', '4'), ('animation', '4')]
@@ -219,7 +243,7 @@ def test_changed_shared_backdrop_is_rebuilt_before_its_consumers(setup_media, mo
     def generate(chapter, scene, description):
         chapter.events.append(('scene', scene['index']))
         scene['image_version'] = 'updated'
-    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.scenes', SimpleNamespace(generate_image=generate))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.scenes', SimpleNamespace(generate_image=generate, ensure_scene_reference=lambda *args: None))
     media.rebuild_director_media(chapter)
     assert chapter.events == [('scene', '0'), ('image', '5'), ('animation', '5')]
 
@@ -430,3 +454,85 @@ def test_obsolete_target_referenced_by_live_shot_is_not_archived(setup_media):
     state = {'pending': {'999': {'image': True, 'revision': 'needed'}}}
     assert media.reconcile_obsolete_targets(chapter, state) == []
     assert '999' in state['pending']
+
+
+def test_preparation_preview_never_marks_media_for_rebuild(setup_media):
+    chapter = setup_media
+    before = snapshot(chapter)
+    after = deepcopy(before)
+    after['shots'][0]['metadata']['description'] = 'Unapproved direction'
+    media.sync_report(chapter, dict(preparation_only=True, before=before, after=after))
+    assert not media._path(chapter).exists()
+
+
+def test_missing_images_rebuilds_changed_stills_and_retains_pending_animations(setup_media):
+    chapter = setup_media
+    commit_change(chapter, 5, 'prompt', 'Corrected still')
+    chapter.textoviva.generate_missing_images = Mock()
+    media.generate_missing_media(chapter, 'image')
+    assert chapter.events == [('image', '5')]
+    assert media.pending_summary(chapter) == {'images': 0, 'animations': 1}
+    chapter.textoviva.generate_missing_images.assert_called_once()
+
+
+def test_missing_animations_rebuilds_changed_still_prerequisites_and_clears_changes(setup_media):
+    chapter = setup_media
+    commit_change(chapter, 5, 'prompt', 'Corrected still')
+    animate = chapter.textoviva.generate_missing_animations
+    def missing_or_selected(**kwargs):
+        if 'regenerate_image_index' in kwargs:
+            return animate(**kwargs)
+        assert kwargs['regenerate_insufficient'] is True
+    chapter.textoviva.generate_missing_animations = Mock(side_effect=missing_or_selected)
+    media.generate_missing_media(chapter, 'animation')
+    assert chapter.events == [('image', '5'), ('animation', '5')]
+    assert media.pending_summary(chapter) == {'images': 0, 'animations': 0}
+
+
+def test_missing_images_does_not_consume_animation_only_changes(setup_media):
+    chapter = setup_media
+    commit_change(chapter, 5, 'animation_prompt', 'Corrected motion')
+    chapter.textoviva.generate_missing_images = Mock()
+    media.generate_missing_media(chapter, 'image')
+    assert chapter.events == []
+    assert media.pending_summary(chapter) == {'images': 0, 'animations': 1}
+
+
+def test_lazy_shared_backdrop_is_prepared_before_extension_fingerprints(setup_media, monkeypatch):
+    chapter = setup_media
+    scene = chapter.soup.new_tag('scene', index='0', description='Shared room')
+    chapter.get_image(1).insert_before(scene)
+    commit_change(chapter, 1, 'description', 'Corrected shared composition')
+    calls = []
+    def ensure_scene(chapter, image):
+        calls.append(str(image['index']))
+        scene['src'] = 'scene_0.png'
+        scene['image_version'] = 'generated-backdrop'
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.scenes',
+                        SimpleNamespace(ensure_scene_reference=ensure_scene))
+    from artifact_editor.images import jobs
+    generate = jobs.generate_timeline_image
+    def draw(chapter, index, force=True):
+        # Match the real still job's lazy scene preparation. With preflight,
+        # the backdrop already exists and no dependent fingerprint changes.
+        if not scene.get('src'):
+            ensure_scene(chapter, chapter.get_image(index))
+        generate(chapter, index, force=force)
+    monkeypatch.setattr(jobs, 'generate_timeline_image', draw)
+    result = media.rebuild_director_media(chapter, media_kind='image')
+    assert calls == ['1']
+    assert result['images'] == ['1', '2', '3', '4']
+    assert scene['image_version'] == 'generated-backdrop'
+    assert media.pending_summary(chapter)['images'] == 0
+
+
+def test_backdrop_preflight_does_not_generate_for_animation_only_work(setup_media, monkeypatch):
+    chapter = setup_media
+    scene = chapter.soup.new_tag('scene', index='0', description='Shared room')
+    chapter.get_image(5).insert_before(scene)
+    commit_change(chapter, 5, 'animation_prompt', 'Corrected motion only')
+    prepare = Mock(side_effect=AssertionError('Animation-only work must not create new backdrops'))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.scenes',
+                        SimpleNamespace(ensure_scene_reference=prepare))
+    media.rebuild_director_media(chapter, media_kind='animation')
+    prepare.assert_not_called()

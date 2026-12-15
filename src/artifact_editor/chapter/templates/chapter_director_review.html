@@ -16,7 +16,8 @@ dt { font-weight: 600; margin-top: 1rem; } dd { margin-left: 0; white-space: pre
 blockquote { border-left: 3px solid #aaa; margin-left: 0; padding-left: 1rem; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 
-nav { display: flex; flex-wrap: wrap; gap: 1.5rem; margin: 1.5rem 0; }
+#director-tabs { margin-top: 1.5rem; }
+#director-tabs > wa-tab-panel:not([active]) { display: none; }
 textarea { width: 100%; box-sizing: border-box; font: inherit; padding: .8rem; }
 .graph { overflow: auto; background: white; border: 1px solid #ddd; border-radius: .5rem; }
 .graph svg { display: block; }
@@ -24,23 +25,53 @@ textarea { width: 100%; box-sizing: border-box; font: inherit; padding: .8rem; }
 .priority { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: #88412c; }
 .characters { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
 section { scroll-margin-top: 1rem; }
+.cut-plan {border-left:4px solid #5652a9;background:#fff}
+.cut-plan h3 {margin:0}
+.cut-plan p {margin:.45rem 0}
+.cut-plan ol {list-style:none;margin:.8rem 0;padding:0;display:flex;gap:.6rem;flex-wrap:wrap}
+.cut-plan li {background:#f2f1fc;padding:.55rem .85rem;border-radius:.5rem;font-size:.9rem;font-variant-numeric:tabular-nums}
+.cut-plan strong {display:block;font-size:1.1rem;color:#38367b}
+.cut-plan small {color:#545469}
 </style>
+<script defer src="{{ url_for('static', filename='js/director-messages.js') if url_for is defined else '' }}?v=3"></script>
+<script defer src="{{ url_for('static', filename='js/director-tabs.js') if url_for is defined else '' }}?v=2"></script>
+<script defer src="{{ url_for('static', filename='js/director-loop.js') if url_for is defined else '' }}?v=3"></script>
 <header><p>CHAPTER DIRECTION{% if chapter is defined %} · {{ chapter.title }} · {{ chapter.number }}{% endif %}</p>
 <h1>Director</h1><p>Make the plot visible. Give the audience the actions, choices and consequences they need to follow the story.</p></header>
 {% if chapter is defined %}<p><a href="{{ url_for('.chapter_base') }}">Back to chapter</a> · <a href="{{ url_for('.director_review') }}">Refresh analysis</a></p>{% endif %}
-<nav aria-label="Director sections"><a href="#plot">Plot and causes</a><a href="#tension">Story tension</a><a href="#characters">Characters</a><a href="#guidance">Director guidance</a><a href="#findings">Review findings</a></nav>
-{% if prepare_button is defined %}{{ prepare_button|safe }}{% endif %}
+<wa-tab-group id="director-tabs" aria-label="Director sections" active="process">
+<wa-tab panel="process">Process</wa-tab>
+<wa-tab panel="plot">Plot</wa-tab>
+<wa-tab panel="events">Events</wa-tab>
+<wa-tab panel="characters">Characters</wa-tab>
+<wa-tab panel="props">Prop</wa-tab>
+<wa-tab panel="findings">Findings</wa-tab>
+<wa-tab-panel name="process" active>
+<section id="processing"><h2>Process Changes</h2>
+{% if balance %}
+<article class="cut-plan" id="sound-timing">
+<h3>Sound timing</h3>
+{% if balance.error %}<p role="alert">{{ balance.error }}</p>
+{% else %}
+<p>A sound cue extends a shot past 8 seconds. Director can adjust the cuts while keeping every audio cue in place.</p>
+<ol aria-label="Proposed shot durations">
+{% for row in balance.rows %}
+<li>{{ 'New continuation' if row.before is none else 'Image ' ~ row.index }}
+<strong>{% if row.before is not none %}{{ '%.2f'|format(row.before) }}s → {% endif %}{{ '%.2f'|format(row.after) }}s</strong></li>
+{% endfor %}
+</ol>
+<p><small>Rebuilds affected images and animations, including dependent extensions. Image IDs {{ balance.pending.keys()|join(', ') }}.</small></p>
+{% if director_loop.status in ['queued','running','stopping'] %}<p>Wait for the active Director loop to finish.</p>
+{% elif balance.button %}{{ balance.button|safe }}{% else %}<p>Director rebuild in progress.</p>{% endif %}
+{% endif %}
+</article>
+{% endif %}
 {% include 'chapter_director_progress.html' %}
-{% if can_process_changes %}<form method="post" action="{{ url_for('.director_changes_start') }}" style="margin:1rem 0">
-<wa-button type="submit" variant="brand">Process Changes</wa-button>
-<small>Compare proposed improvements, then approve, modify or deny each one.</small></form>{% endif %}
+{% if chapter is defined %}{% include 'chapter_director_loop.html' %}{% endif %}
+</section>
+</wa-tab-panel>
+<wa-tab-panel name="plot">
 {% if not analysis and analysis is defined %}<p>The plot guardian has not analyzed the current script and guidance. Run Prepare and Review, then refresh this view.</p>{% endif %}
-{% if guidance_saved %}<p role="status">Director guidance saved for this book and language. Run Prepare and Review to apply it consistently. Existing media has not been rebuilt.</p>{% endif %}
-<section id="guidance"><h2>Improve the Director</h2>
-<p>Describe the mistaken decision and the general rule the Director should use next time. These prompt adjustments apply to future planning and reviews throughout this book in this language.</p>
-{% if guidance is defined %}<form method="post"><label for="guidance-text">Director prompt guidance</label>
-<textarea id="guidance-text" name="guidance" rows="6" maxlength="12000" placeholder="When an action resolves the central conflict, show the action and its outcome clearly rather than only a reaction.">{{ guidance }}</textarea>
-<wa-button type="submit">Save director guidance</wa-button></form>{% endif %}</section>
 {% if plot_graph is defined and plot_graph.nodes %}
 <section id="plot"><h2>Why events happen</h2><p>Arrows show causal dependencies. Columns follow the logic of the plot, independently of narration order. Select an event for its evidence and visual priority.</p>
 <div class="graph"><svg width="{{ plot_graph.width }}" height="{{ plot_graph.height }}" viewBox="0 0 {{ plot_graph.width }} {{ plot_graph.height }}" role="img" aria-label="Causal plot graph; event details and causal explanations follow">
@@ -56,22 +87,49 @@ section { scroll-margin-top: 1rem; }
 <polyline points="{{ plot_graph.polyline }}" fill="none" stroke="#ad3f26" stroke-width="3"/>
 {% for point in plot_graph.points %}<a href="#event-{{ point.id }}"><circle cx="{{ point.x }}" cy="{{ point.y }}" r="5" fill="#ad3f26"><title>{{ point.event }} · tension {{ point.tension }} · phrase {{ point.phrase }}</title></circle></a>{% endfor %}
 <text x="50" y="210" font-size="12">Chapter opening</text><text x="855" y="210" font-size="12">Chapter ending</text></svg></div></section>
-<section><h2>Plot events and visual priorities</h2>
+{% endif %}
+</wa-tab-panel>
+<wa-tab-panel name="events">
+{% if report.plot_outline %}
+<section id="events"><h2>Plot events and visual priorities</h2>
 {% for beat in report.plot_outline %}<article id="event-{{ beat.id }}" class="event-{{ beat.priority }}"><p class="priority">{{ beat.priority }} · {{ beat.id }} · phrase {{ beat.phrase }}</p><h3>{{ beat.event }}</h3>
 <p><strong>Why it matters:</strong> {{ beat.why }}</p><p><strong>{{ 'Suggested visual staging:' if beat.priority == 'supporting' else 'Audience must see:' }}</strong> {{ beat.visual_focus }}</p>
 <p>{{ 'Supporting beat: narration can carry the event; visible staging is optional' if beat.priority == 'supporting' else ('Visible action through its outcome' if beat.needs_motion else 'Visible state in the starting image') }}{% if beat.characters %} · {{ beat.characters|join(', ') }}{% endif %}</p>
 {% for cause in beat.causes %}<p><a href="#event-{{ cause.event_id }}">{{ cause.event_id }}</a> → {{ beat.id }}: {{ cause.reason }}</p>{% endfor %}
 <blockquote>{{ beat.source_quote }}</blockquote></article>{% endfor %}</section>
 {% endif %}
+</wa-tab-panel>
+<wa-tab-panel name="characters">
 <section id="characters"><h2>Characters, arcs and inventory</h2>
 <div class="characters">{% if analysis is defined %}{% for character in analysis.characters %}<article><h3>{{ character.name }}</h3><p>{{ character.description }}</p><p><strong>Arc:</strong> {{ character.arc }}</p>
 <p>Evidence: phrases {{ character.evidence_phrases|join(', ') }}</p><ul>{% for item in character.inventory %}<li>{{ item.item }} — {{ item.state }} (phrase {{ item.phrase }})</li>{% else %}<li>No inventory established in this chapter.</li>{% endfor %}</ul></article>{% endfor %}{% endif %}</div></section>
+</wa-tab-panel>
+<wa-tab-panel name="props">
+<section id="props"><h2>Props</h2>
+<p>Review canonical prop names, aliases, descriptions and reference images. Generate reference artwork from the prop editor below.</p>
+{% if director_prop_shots|default([]) %}
+<details><summary>Shot prop matches</summary>
+<table><thead><tr><th scope="col">Image</th><th scope="col">Selected props</th></tr></thead><tbody>
+{% for shot in director_prop_shots %}<tr><td>{{ shot.index }}</td><td>{{ shot.names|join(', ') }}</td></tr>{% endfor %}
+</tbody></table></details>
+{% endif %}
+{% if chapter is defined and url_for is defined %}
+<div id="director-prop-editor" hx-get="{{ url_for('library.book.chapter.props.base', **chapter.kwargs) }}"
+     hx-trigger="director-props-open once" hx-swap="innerHTML">
+<p role="status">Select this tab to load the prop catalog.</p>
+<wa-button type="button" hx-get="{{ url_for('library.book.chapter.props.base', **chapter.kwargs) }}"
+           hx-target="#director-prop-editor" hx-swap="innerHTML">Load prop catalog</wa-button>
+</div>
+{% endif %}
+</section></wa-tab-panel>
+<wa-tab-panel name="findings">
 <h2 id="findings">Review findings</h2>
+<p>Importance rates the audience impact of a visual change: 0 means no perceptible benefit; 100 means essential to the story. Use it so you can rate overall progress. Approval still depends on confidence.</p>
 {% if url_for is defined %}<p><a href="{{ url_for('.query_sandbox') }}">Open query sandbox</a></p>{% endif %}
 <p>Last saved review status: <strong>{{ report.status }}</strong>. This review generates no images or video. Existing media is retained.</p>
 {% if director_pending %}
 <p>Pending rebuild: <strong>{{ director_pending.images }} images, {{ director_pending.animations }} animations</strong>.
-Use <strong>Rebuild Director Changes</strong> in Timeline actions to rebuild affected media and dependent injections.</p>
+Use the Generate button above to rebuild affected media and dependent injections.</p>
 {% endif %}
 {% if report.media_error %}<section role="alert">
 <div style="display:flex;align-items:center;gap:.75rem"><p>{{ report.media_error }}</p>
@@ -99,15 +157,20 @@ Use <strong>Rebuild Director Changes</strong> in Timeline actions to rebuild aff
 {% if issue.confidence_percent is defined %}
 <p><strong>Confidence: {{ issue.confidence_percent }}%</strong>
 <small>({% if issue.confidence_source == 'retrospective_source_review' %}retrospective source review{% else %}director self-assessment{% endif %})</small></p>
-{% if issue.application_status == 'applied' %}<p><strong>Applied</strong> (confidence ≥ 80%)</p>
-{% elif issue.application_status == 'skipped_low_confidence' %}<p>Not applied: confidence below 80%.</p>
+{% if issue.application_status == 'applied' %}<p><strong>Applied</strong></p>
+{% elif issue.application_status == 'skipped_low_confidence' %}<p>Not applied: confidence below 50%.</p>
+{% elif issue.application_status == 'pending_approval' %}<p><strong>Awaiting approval</strong> (confidence 50–80%).</p>
+<p>Use Process Changes to review this proposal.</p>
+{% elif issue.application_status == 'prepared' %}<p><strong>Prepared proposal</strong>. Use Process Changes to apply it.</p>
 {% elif issue.application_status == 'skipped_duplicate' %}<p>Duplicate proposal: already handled in this pass.</p>
 {% elif issue.application_status == 'skipped_unsupported_source_quote' %}<p><strong>Rejected: unsupported source quotation.</strong> This finding was not applied.</p>
 {% elif issue.application_status == 'skipped_unrevealed_source_quote' %}<p><strong>Rejected: evidence belongs to later narration.</strong> This finding was not applied.</p>
+{% elif issue.application_status == 'recommended_prompt_failed' %}<p><strong>Recommended prompt failed sanity after {{ issue.recommended_prompt_attempts }} attempts.</strong> {{ issue.coverage_validation_error }}</p>
 {% elif issue.application_status == 'skipped_invalid_structure' %}<p><strong>Rejected: incompatible timeline structure.</strong> {{ issue.validation_error }}. This proposal was not applied.</p>
 {% elif issue.application_status == 'requires_manual_change' %}<p>Requires a manual timeline change.</p>{% endif %}
 {% else %}<p>Confidence: not scored</p>{% endif %}
 <p>{{ issue.reason }}</p>
+<p><strong>Importance: {{ issue.importance }}/100</strong> <small>({{ 'estimated' if issue.importance_source == 'estimated' else 'Director assessment' }})</small><br>{{ issue.importance_reason }}</p>
 {% if issue.motion_scope == 'ambient_only' %}<p>Motion: ambient hold only; no new plot events.</p>{% elif issue.motion_scope == 'single_action' %}<p>Motion: one narrated action, then hold.</p>{% endif %}
 <blockquote>{{ issue.source_quote }}</blockquote>
 {% if issue.structure is defined and issue.structure %}
@@ -125,4 +188,13 @@ Use <strong>Rebuild Director Changes</strong> in Timeline actions to rebuild aff
 {% endfor %}
 {% endfor %}
 <details><summary>Full report, including original and reviewed plans</summary><pre>{{ report|tojson(indent=2) }}</pre></details>
+</wa-tab-panel>
+</wa-tab-group>
+<wa-drawer id="director-message-drawer" label="Message history" placement="end" light-dismiss style="--size:min(40rem,95vw)">
+<p><small>Newest first. Local time when each message was first displayed. Latest 500 messages, saved in this browser.</small></p>
+<div data-director-history-scroll style="max-height:75vh;overflow:auto;padding:.5rem">
+<ol data-director-history-list aria-label="Director message timeline, newest first" style="list-style:none;margin:0 0 0 .5rem;padding:0 0 0 1.25rem;border-left:2px solid #b5afd2"></ol>
+<p data-director-history-empty>Message history begins when this page is opened.</p>
+</div>
+</wa-drawer>
 </html>

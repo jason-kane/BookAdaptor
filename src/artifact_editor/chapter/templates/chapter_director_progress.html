@@ -1,24 +1,77 @@
 <section id="preparation-steps" aria-label="Preparation progress"
 {% if chapter is defined %}hx-get="{{ url_for('.director_progress') }}" hx-trigger="every 3s" hx-swap="outerHTML" hx-sync="this:drop"{% endif %}>
-<h2>Preparation steps</h2>
-<p>Analyze the plot and characters, prepare visual metadata and directions, review continuity,
-review the narrative, then check plot coverage for each image. Each successful step is saved.
-Run again to continue from the first unfinished step.</p>
-{% if saved_progress %}
-{% if not saved_progress.current %}<p role="status">The script, guidance, character data or plan has changed. The next run will prepare a fresh review.</p>
-{% elif saved_progress.complete %}<p role="status">All steps are complete for the current plan.</p>
-{% else %}<p role="status">Saved progress is current. Completed steps will be skipped on the next run.</p>{% endif %}
-<ol>{% for step in saved_progress.steps %}
-<li>{{ step.label }} — <strong>{{ 'Complete' if step.status == 'complete' else 'Retry needed' if step.status == 'failed' else 'In progress / unfinished' }}</strong></li>
-{% endfor %}</ol>
-{% if chapter is defined %}<form method="post" action="{{ url_for('.director_review') }}">
+{% include 'chapter_director_importance.html' %}
+{% if saved_progress and chapter is defined %}
+<details style="margin:1rem 0"><summary>Preparation controls</summary>
+<form method="post" action="{{ url_for('.director_review') }}">
 <input type="hidden" name="operation" value="reset_progress">
 <wa-button type="submit" appearance="outlined">Reset saved progress</wa-button>
-<small>The next Prepare and Review starts a fresh review. Existing corrections and media are retained.</small>
-</form>{% endif %}
-{% else %}
-<ol><li>Analyze the plot and characters</li><li>Prepare missing visual metadata</li>
-<li>Complete still and animation directions</li><li>Review scene and conversation continuity</li>
-<li>Review the narrative in groups</li><li>Check plot coverage for each image</li></ol>
+<small>The next loop round starts a fresh review. Existing corrections and media are retained.</small>
+</form></details>
+{% endif %}
+{% set steps = saved_progress.steps if saved_progress else [] %}
+{% set completed = steps|selectattr('status', 'equalto', 'complete')|list|length %}
+{% set unfinished = steps|rejectattr('status', 'equalto', 'complete')|list %}
+{% set current = saved_progress and saved_progress.current %}
+{% set weighted_percent = preparation_progress.percent if preparation_progress is defined else (100.0 * completed / ([steps|length, 1]|max)) %}
+{% set current_message %}
+{% if saved_progress and not current %}The script, guidance, character data or plan has changed. The next run will prepare a fresh review.
+{% elif saved_progress and saved_progress.complete %}All steps are complete for the current plan.
+{% elif unfinished %}{{ unfinished[-1].label }} — {{ 'Retry needed' if unfinished[-1].status == 'failed' else 'In progress' }}. Completed steps will be skipped on the next run.
+{% elif saved_progress %}Completed steps are saved. Preparing the next step.
+{% else %}Start Loop it to analyze the story and visual plan. Each successful step is saved.{% endif %}
+{% endset %}
+{% set message_kind = 'preparation' %}
+<div style="margin:1rem 0 .5rem">
+<div style="display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap">
+<strong>Preparation progress</strong>
+<span data-preparation-eta>{% if saved_progress and saved_progress.complete %}Preparation complete{% elif preparation_progress is defined and preparation_progress.remaining_label is defined %}Estimated remaining: {{ preparation_progress.remaining_label }}{% else %}Estimating preparation time…{% endif %}</span>
+</div>
+<div id="director-preparation-progress" role="progressbar" aria-label="Preparation operations completed" aria-valuenow="{{ weighted_percent if current else 0 }}" aria-valuemin="0" aria-valuemax="100" style="display:flex;width:100%;height:1.5rem;margin:.5rem 0;background:#e3e6eb;border-radius:4px;overflow:hidden">
+{% if preparation_progress is defined %}
+{% for segment in preparation_progress.segments %}
+<div data-preparation-step="{{ segment.key }}" data-duration-share="{{ segment.percent }}" title="{{ segment.label }} · {{ segment.percent|round(1) }}% of preparation time · {{ segment.seconds|round(0)|int }}s · {{ segment.status }}{% if segment.milestones %} · Milestone: {{ segment.milestones|join('; ') }}{% endif %}" style="flex:0 0 {{ segment.percent }}%;min-width:0;box-sizing:border-box;box-shadow:inset 0 0 0 {{ '3px #c18a16' if segment.milestones else '1px #7771a3' }};background:{{ '#5c56aa' if segment.status == 'complete' else '#ba5347' if segment.status == 'failed' else 'transparent' }}"></div>
+{% endfor %}
+{% endif %}
+</div>
+<small>Each box is one operation from Current step ETA. It fills and adjusts to the actual duration when that operation finishes. Gold outlines mark completed phase milestones.</small>
+</div>
+<div data-director-step-eta data-started-at="{{ step_eta.started_at if step_eta else '' }}" data-estimated-seconds="{{ step_eta.estimated_seconds if step_eta and step_eta.estimated_seconds is not none else '' }}" data-overrun="{{ 'true' if step_eta and step_eta.overrun else 'false' }}" style="margin:.75rem 0 1rem">
+<strong>Current step ETA</strong>
+<progress data-step-eta-bar aria-label="Current step estimated completion" max="100" style="display:block;width:100%;height:1.25rem;margin:.5rem 0;accent-color:#438277"{% if not step_eta %} value="0"{% endif %}></progress>
+{% include 'chapter_director_message.html' %}
+<span data-step-eta-text>{% if step_eta %}Estimating remaining time…{% else %}Waiting for a running preparation step.{% endif %}</span>
+{% if step_eta and step_eta.samples %}<small>Based on {{ step_eta.samples }} comparable completed step{{ '' if step_eta.samples == 1 else 's' }}.</small>{% endif %}
+</div>
+{% if loop_times and (loop_times.history or loop_times.current_round) %}
+<section aria-label="Loop times" style="margin:.75rem 0 1rem;padding:1rem;border:1px solid #ccd0d7;border-radius:10px;background:#fff">
+<strong style="display:block;margin-bottom:.5rem">Loop times</strong>
+{% if loop_times.chart %}
+<svg viewBox="0 0 1600 300" style="display:block;width:100%;height:auto" role="img" aria-label="Line graph of time required per round on the left axis, and importance and confidence averages on the right axis">
+<title>Loop times by round</title>
+<desc>Rounds are on the horizontal axis. Time is shown in seconds on the left. Importance and confidence are shown from zero to one hundred on the right.</desc>
+{% for tick in loop_times.chart.axis_ticks %}<line x1="{{ loop_times.chart.left }}" x2="{{ loop_times.chart.right }}" y1="{{ tick.y }}" y2="{{ tick.y }}" stroke="#e3e6eb" stroke-width="1"/><text x="{{ loop_times.chart.left - 12 }}" y="{{ tick.y + 4 }}" text-anchor="end" fill="#525b66" font-size="12">{{ tick.seconds_label }}</text><text x="{{ loop_times.chart.right + 12 }}" y="{{ tick.y + 4 }}" fill="#525b66" font-size="12">{{ tick.metric }}</text>{% endfor %}
+<line x1="{{ loop_times.chart.left }}" x2="{{ loop_times.chart.right }}" y1="{{ loop_times.chart.bottom }}" y2="{{ loop_times.chart.bottom }}" stroke="#5a626d"/>
+<line x1="{{ loop_times.chart.left }}" x2="{{ loop_times.chart.left }}" y1="{{ loop_times.chart.top }}" y2="{{ loop_times.chart.bottom }}" stroke="#5a626d"/>
+<line x1="{{ loop_times.chart.right }}" x2="{{ loop_times.chart.right }}" y1="{{ loop_times.chart.top }}" y2="{{ loop_times.chart.bottom }}" stroke="#5a626d"/>
+{% for tick in loop_times.chart.x_ticks %}<line x1="{{ tick.x }}" x2="{{ tick.x }}" y1="{{ loop_times.chart.bottom }}" y2="{{ loop_times.chart.bottom + 5 }}" stroke="#5a626d"/><text x="{{ tick.x }}" y="{{ loop_times.chart.bottom + 12 }}" text-anchor="middle" fill="#313740" font-size="12">{{ tick.round }}</text>{% endfor %}
+<path d="{{ loop_times.chart.time_path }}" fill="none" stroke="#5c56aa" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="{{ loop_times.chart.importance_path }}" fill="none" stroke="#16804b" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="{{ loop_times.chart.confidence_path }}" fill="none" stroke="#c75d24" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+{% for point in loop_times.chart.points %}<circle cx="{{ point.x }}" cy="{{ point.time_y }}" r="{{ 5 if point.current else 4 }}" fill="{{ 'white' if point.current else '#5c56aa' }}" stroke="#5c56aa" stroke-width="2"><title>Round {{ point.round }}{% if point.current %} in progress{% endif %}: {{ point.time_value }} seconds. Pending rebuild: {{ point.image_count if point.image_count is not none else 'unknown' }} images, {{ point.animation_count if point.animation_count is not none else 'unknown' }} animations</title></circle>
+{% if point.importance_y is not none %}<circle cx="{{ point.x }}" cy="{{ point.importance_y }}" r="{{ 5 if point.current else 4 }}" fill="{{ 'white' if point.current else '#16804b' }}" stroke="#16804b" stroke-width="2"><title>Round {{ point.round }} importance: {{ point.importance_value }}</title></circle>{% endif %}
+{% if point.confidence_y is not none %}<circle cx="{{ point.x }}" cy="{{ point.confidence_y }}" r="{{ 5 if point.current else 4 }}" fill="{{ 'white' if point.current else '#c75d24' }}" stroke="#c75d24" stroke-width="2"><title>Round {{ point.round }} confidence average: {{ point.confidence_value }}</title></circle>{% endif %}
+{% for square in point.image_squares %}<rect x="{{ square.x }}" y="{{ square.y }}" width="{{ square.size }}" height="{{ square.size }}" fill="#3a76b8"><title>Round {{ point.round }} pending image rebuild</title></rect>{% endfor %}
+{% for square in point.animation_squares %}<rect x="{{ square.x }}" y="{{ square.y }}" width="{{ square.size }}" height="{{ square.size }}" fill="#d7862d"><title>Round {{ point.round }} pending animation rebuild</title></rect>{% endfor %}{% endfor %}
+</svg>
+<div aria-label="Loop times chart legend" style="display:flex;gap:1rem;flex-wrap:wrap;font-size:.9rem">
+<span style="color:#5c56aa">● Time required · left scale</span><span style="color:#16804b">● Importance · right scale</span><span style="color:#c75d24">● Confidence average · right scale</span>
+<span style="color:#3a76b8">■ Pending image rebuilds</span><span style="color:#d7862d">■ Pending animation rebuilds</span>
+</div>
+<table style="width:100%;margin-top:.75rem;border-collapse:collapse;font-size:.9rem">
+<caption style="text-align:left;font-weight:600">Round values</caption><thead><tr><th scope="col">Round</th><th scope="col">Time</th><th scope="col">Importance</th><th scope="col">Confidence</th><th scope="col">Pending rebuild</th></tr></thead><tbody>
+{% for point in loop_times.chart.points %}<tr><th scope="row">{{ point.round }}{% if point.current %} · in progress{% endif %}</th><td>{{ point.time_value|round(0)|int }}s</td><td>{{ point.importance_value if point.importance_value is not none else '—' }}</td><td>{{ point.confidence_value if point.confidence_value is not none else '—' }}</td><td>{{ point.image_count if point.image_count is not none else '—' }} images, {{ point.animation_count if point.animation_count is not none else '—' }} animations</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}</section>
 {% endif %}
 </section>

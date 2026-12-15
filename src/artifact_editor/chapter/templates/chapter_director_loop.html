@@ -1,0 +1,35 @@
+{% set loop = director_loop|default({}, true) %}
+{% set active = loop.status in ['queued', 'running', 'stopping'] %}
+<div id="director-loop-controls"{% if active %} hx-get="{{ url_for('.director_loop_control') }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+<div style="display:flex;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin:1rem 0">
+<div style="display:flex;flex-direction:column;align-items:flex-start;gap:.5rem">
+{% if can_process_changes %}<form method="post" action="{{ url_for('.director_changes_start') }}">
+<wa-button type="submit" variant="brand"{% if active %} disabled{% endif %}>Loop Once</wa-button>
+</form>{% else %}<wa-button disabled>Loop Once</wa-button>{% endif %}
+{{ rebuild_button|default('', true)|safe }}
+</div>
+<form method="post" action="{{ url_for('.director_loop_control') }}" style="display:flex;align-items:baseline;gap:1rem;flex-wrap:wrap">
+{% if active %}
+<input type="hidden" name="operation" value="stop">
+<wa-button type="submit" variant="danger"{% if loop.status == 'stopping' %} disabled{% endif %}>{{ 'Stopping…' if loop.status == 'stopping' else 'Stop Loop it' }}</wa-button>
+{% elif loop.status == 'paused' %}
+<wa-button type="submit" name="operation" value="resume" variant="brand">Resume Loop it</wa-button>
+<wa-button type="submit" name="operation" value="start" appearance="outlined">Start a new Loop it</wa-button>
+{% else %}
+<wa-button type="submit" name="operation" value="start" variant="brand" appearance="outlined">Loop it</wa-button>
+{% endif %}
+<output aria-label="Director loop elapsed time" data-director-loop-timer data-started-at="{{ loop.started_at|default('') }}" data-finished-at="{{ loop.finished_at|default('', true) }}" style="font:600 1.2rem ui-monospace,monospace;font-variant-numeric:tabular-nums">00:00:00</output>
+{% if not active %}<details><summary>Loop thresholds</summary>
+<label>Average importance at most <input type="number" name="importance_threshold" min="0" max="100" step="1" required value="{{ loop.importance_threshold|default(25) }}" style="width:5rem"></label>
+<label>Average confidence at most <input type="number" name="confidence_threshold" min="0" max="100" step="1" required value="{{ loop.confidence_threshold|default(50) }}" style="width:5rem"></label>
+<p>Stop when both thresholds are reached, or when no eligible changes remain.</p>
+</details>{% endif %}
+</form></div>
+{% if loop.message %}
+{% set message_kind = 'loop' %}
+{% set current_message %}{{ loop.message }}{% if loop.round %} · Round {{ loop.round }}{% endif %}{% endset %}
+{% include 'chapter_director_message.html' %}
+{% endif %}
+<p><small>Loop it repeatedly prepares and reviews the whole chapter, processes saved findings, and automatically applies eligible changes. Stop interrupts the active task immediately. Resume continues from the last saved checkpoint. Rebuild media separately.</small></p>
+<p><small>Loop Once applies prepared changes above 80% confidence automatically; changes at 50–80% normally await approval. Loop it also approves those eligible changes.</small></p>
+</div>

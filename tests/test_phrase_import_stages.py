@@ -21,6 +21,11 @@ def prepared(tmp_path, monkeypatch):
     state = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(state)
     monkeypatch.setitem(sys.modules, spec.name, state)
+    reset_spec = importlib.util.spec_from_file_location('artifact_editor.chapter.director_reset',
+        ROOT / 'src/artifact_editor/chapter/director_reset.py')
+    reset = importlib.util.module_from_spec(reset_spec)
+    reset_spec.loader.exec_module(reset)
+    monkeypatch.setitem(sys.modules, reset_spec.name, reset)
     projection_spec = importlib.util.spec_from_file_location('artifact_editor.chapter.phrase_boundaries',
         ROOT / 'src/artifact_editor/chapter/phrase_boundaries.py')
     projection = importlib.util.module_from_spec(projection_spec)
@@ -129,3 +134,15 @@ def test_import_requires_split_and_reset_retains_source(prepared):
     with pytest.raises(ValueError, match='Split into phrases first'):
         p.scope['import_chapter_content'](p.chapter, require_split=True)
     p.scope['sentence_pipeline'].assert_not_called()
+
+
+def test_phrase_removal_clears_director_work_but_noop_split_preserves_it(prepared):
+    p = prepared
+    directory = p.state.split_path(p.chapter).parent
+    media = directory / 'director-media.json'
+    media.write_text(json.dumps({'pending': {'3': {'animation': True}}, 'scenes': {}}))
+    p.scope['import_chapter_content'](p.chapter, split_only=True)
+    assert json.loads(media.read_text())['pending']
+    p.state.remove_all_phrases(p.chapter)
+    assert json.loads(media.read_text())['pending'] == {}
+    assert (directory / 'director-changes-generation.json').exists()

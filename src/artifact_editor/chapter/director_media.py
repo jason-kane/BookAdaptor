@@ -69,6 +69,8 @@ def changed_media(before, after):
 
 def sync_report(chapter, report):
     """Accumulate committed changes; rerendering or a new review cannot lose them."""
+    if report.get('preparation_only'):
+        return
     if 'before' not in report or 'after' not in report:
         return
     signature = sha256(json.dumps([report.get('review_id'), report['before'], report['after']],
@@ -146,6 +148,32 @@ def pending_summary(chapter):
             'animations': sum(bool(p.get('animation')) for p in pending.values())}
 
 
+def pending_object_count(chapter):
+    """Count distinct timeline objects with prompt changes still awaiting redraw."""
+    sync_saved_report(chapter)
+    pending = expand_dependencies(chapter, _read(_path(chapter)).get('pending', {}))
+    return sum(bool(flags.get('image') or flags.get('animation')) for flags in pending.values())
+
+
+def annotate_merged_proposals(chapter, record):
+    """Expose rebuild acknowledgments without changing approval decisions."""
+    state = _read(_path(chapter))
+    pending = state.get('pending', {})
+    for proposal in record.get('proposals', []):
+        proposal['merged'] = False
+        intent = proposal.get('apply_intent')
+        if proposal.get('status') != 'approved' or not intent:
+            continue
+        affected = changed_media(intent['before'], intent['after'])
+        old_scenes = {scene['index']: scene for scene in intent['before']['scenes']}
+        scenes = {str(scene['index']) for scene in intent['after']['scenes']
+                  if old_scenes.get(scene['index']) != scene}
+        proposal['merged'] = (not any(pending.get(str(index), {}).get(kind)
+                                      for index, flags in affected.items()
+                                      for kind, needed in flags.items() if needed)
+                              and not scenes.intersection(state.get('scenes', {})))
+
+
 def preflight_styles(chapter, pending):
     """Validate styles for all affected segments and prerequisites before GPU work."""
     from artifact_editor.images.extensions import selected_segment
@@ -215,8 +243,10 @@ def reconcile_obsolete_targets(chapter, state):
     return retired
 
 
-def rebuild_director_media(chapter, progress=None):
+def rebuild_director_media(chapter, progress=None, *, media_kind=None, balance_revision=None, on_plural_warning=None):
     """Rebuild in dependency order, checkpointing each successful media operation."""
+    if media_kind not in (None, 'image', 'animation'):
+        raise ValueError('Choose image or animation media.')
     import const
     from artifact_editor.chapter.director import IMAGE_FIELDS, STRUCTURE_FIELDS, SCENE_FIELDS
     from artifact_editor.images.jobs import generate_timeline_image
@@ -224,6 +254,11 @@ def rebuild_director_media(chapter, progress=None):
     from artifact_editor.images.animation_source import animation_filename, animation_frame_count
 
     report = progress or (lambda percent, message: None)
+    selected_targets = None
+    if balance_revision is not None:
+        from .director_balance import apply
+        report(0, 'Checking the saved sound cues and rebalancing image cuts')
+        selected_targets = apply(chapter, balance_revision)
     chapter.load_xml(force=True)
     sync_saved_report(chapter)
     path = _path(chapter)
@@ -238,7 +273,9 @@ def rebuild_director_media(chapter, progress=None):
         _write(path, state)
     if retired:
         report(0, f'Archived {len(retired)} obsolete image targets from an earlier timeline revision')
-    pending_scenes = dict(state.get('scenes', {}))
+    if selected_targets is not None:
+        pending = {index: flags for index, flags in pending.items() if index in selected_targets}
+    pending_scenes = {} if selected_targets is not None else dict(state.get('scenes', {}))
     if not pending and not pending_scenes:
         report(100, 'No director changes need rebuilding')
         return {'images': [], 'animations': []}
@@ -254,7 +291,7 @@ def rebuild_director_media(chapter, progress=None):
         attrs = {key: image.get(key) for key in IMAGE_FIELDS | STRUCTURE_FIELDS | {
             'style', 'do_not_animate', 'src', 'image_generation_id', 'animated_src'}}
         phrases = []
-        for tag in image.find_all_next(['image', 'phrase', 'silence']):
+        for tag in image.find_all_next(['image', 'phrase', 'silence', 'sound']):
             if tag.name == 'image':
                 break
             phrases.append((tag.name, dict(tag.attrs), tag.get_text()))
@@ -278,6 +315,25 @@ def rebuild_director_media(chapter, progress=None):
             del state['scenes'][scene_index]
             _write(path, state)
 
+    # A still job may lazily create its shared scene backdrop. Prepare those
+    # inputs before snapshotting dependent images, otherwise our own scene src/
+    # version update looks like a concurrent edit in the next extension.
+    from artifact_editor.chapter.scenes import ensure_scene_reference
+    prepared_scenes = set()
+    for image in list(chapter.images()):
+        index = str(image['index'])
+        if index not in selected_styles:
+            continue
+        scene = image.find_previous('scene')
+        if scene is None or scene.get('index') in prepared_scenes:
+            continue
+        filename = chapter.get_image_filename(image)
+        if (pending.get(index, {}).get('image') or not filename
+                or not Path(filename).is_file() or is_stale(chapter, image)):
+            report(0, f'Scene {scene["index"]} · Preparing shared backdrop')
+            ensure_scene_reference(chapter, image)
+            prepared_scenes.add(scene['index'])
+    chapter.load_xml(force=True)
     for image in chapter.images():
         if str(image['index']) in selected_styles:
             expected[str(image['index'])] = fingerprint(image)
@@ -318,7 +374,8 @@ def rebuild_director_media(chapter, progress=None):
             filename = chapter.get_image_filename(image)
             if flags.get('image') or not filename or not Path(filename).is_file() or is_stale(chapter, image):
                 report(min(95, 95 * (len(images) + len(animations)) / total), f'Image {index} · Rebuilding director changes')
-                generate_timeline_image(chapter, int(index), force=True)
+                options = {'on_plural_warning': on_plural_warning} if on_plural_warning is not None else {}
+                generate_timeline_image(chapter, int(index), force=True, **options)
                 chapter.load_xml(force=True)
                 images.append(index)
                 acknowledge(index, 'image')
@@ -352,7 +409,21 @@ def rebuild_director_media(chapter, progress=None):
     total = max(1, sum(bool(flags.get(kind)) for flags in pending.values() for kind in ('image', 'animation')))
     for image in list(chapter.images()):
         index = str(image['index'])
-        if index in pending:
-            ensure(index, animate=bool(pending[index].get('animation')))
+        if index in pending and (media_kind is None or pending[index].get(media_kind)):
+            ensure(index, animate=media_kind != 'image' and bool(pending[index].get('animation')))
     report(100, f'Director rebuild complete · {len(images)} images, {len(animations)} animations')
     return {'images': images, 'animations': animations}
+
+
+def generate_missing_media(chapter, media_kind, progress=None):
+    """Missing includes existing assets invalidated by committed Director changes."""
+    if media_kind not in {'image', 'animation'}:
+        raise ValueError('Choose image or animation media.')
+    report = progress or (lambda percent, message: None)
+    rebuilt = rebuild_director_media(chapter, media_kind=media_kind,
+                                    progress=lambda p, m: report(p / 2, m))
+    method = (chapter.textoviva.generate_missing_images if media_kind == 'image'
+              else chapter.textoviva.generate_missing_animations)
+    method(progress=lambda p, m: report(50 + p / 2, m),
+           **({'regenerate_insufficient': True} if media_kind == 'animation' else {}))
+    return rebuilt

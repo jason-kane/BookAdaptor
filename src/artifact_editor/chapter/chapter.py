@@ -3123,6 +3123,8 @@ class Chapter:
             chapter_configdict = {}
 
         # ultimate default with the path values
+        # Story continuity is controlled by the book, even for saved chapter snapshots.
+        chapter_configdict.pop("vignette_chapters", None)
         unified_config.update(chapter_configdict)
 
         # feed some defaults

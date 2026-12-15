@@ -42,7 +42,7 @@ def video_prerequisite(chapter, *, require_verified_speakers=True):
         try:
             sound_path(const.SOUND_DIR, sound.get('src', ''))
         except ValueError:
-            return 'Must select a file for each sound effect first'
+            return 'Missing sound'
     if has_missing_audio(chapter):
         return 'Must finish generating missing audio first'
     images = list(chapter.images())

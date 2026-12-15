@@ -62,6 +62,8 @@ def remove_all_phrases(chapter):
     """Reset derived phrase data and milestones, retaining the source sections."""
     from .workflow import _path as workflow_path, _save
 
+    from .director_reset import clear_changes
+    clear_changes(chapter, 'Phrases were removed. Prepare and Review again after rebuilding them.')
     for phrase in list(chapter.get_xml().find_all('phrase')):
         phrase.decompose()
     chapter.save_timeline()

@@ -95,7 +95,12 @@ def add_scene(chapter, image_index, target_type="image", position="below"):
     document = soup if isinstance(soup, BeautifulSoup) else BeautifulSoup('', 'xml')
     scene = document.new_tag('scene', attrs={'index': str(index), 'description': '', 'tod': 'unknown'})
     (image.insert_before if position == "above" else image.insert_after)(scene)
-    chapter.save_timeline()
+    try:
+        generate_description(chapter, scene, persist=False)
+        chapter.save_timeline()
+    except Exception:
+        scene.extract()
+        raise
     return scene
 
 
@@ -129,7 +134,7 @@ def source_text(scene):
     return '\n\n'.join(phrases)
 
 
-def generate_description(chapter, scene):
+def generate_description(chapter, scene, persist=True):
     from artifact_editor import llm
     text = source_text(scene)
     if not text.strip():
@@ -156,7 +161,8 @@ def generate_description(chapter, scene):
     if not description:
         raise ValueError('Scene description generation returned no description.')
     scene['description'] = description
-    chapter.save_scene(scene)
+    if persist:
+        chapter.save_scene(scene)
 
 
 def generate_image(chapter, scene, description):
@@ -174,3 +180,23 @@ def generate_image(chapter, scene, description):
     scene['src'] = destination.name
     scene['image_version'] = uuid.uuid4().hex
     chapter.save_scene(scene)
+
+
+def ensure_scene_reference(chapter, image):
+    """Prepare the active backdrop before a dependent still workflow is built."""
+    import const
+    from filelock import FileLock
+
+    scene = active_scene(image)
+    if scene is None:
+        return None
+    path = scene_image_path(chapter, scene, const.LIBRARY_DIR)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(path) + '.lock'):
+        if not (scene.get('description') or '').strip():
+            generate_description(chapter, scene)
+        if not path.is_file() or not scene.get('src'):
+            generate_image(chapter, scene, scene['description'])
+        if not path.is_file():
+            raise ValueError('Scene artwork was not saved; the dependent image was not generated.')
+    return path

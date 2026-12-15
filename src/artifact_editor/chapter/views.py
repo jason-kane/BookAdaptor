@@ -1506,6 +1506,7 @@ def director_review():
     from .plot_outline import load_plot_analysis, load_director_guidance, save_director_guidance
     from .plot_guardian import presentation
     from .director_changes import prepared_review
+    from .director_loop import status as loop_status
     from .director_progress import summary, reset
     if request.method == 'POST':
         if request.form.get('operation') == 'reset_progress':
@@ -1524,8 +1525,14 @@ def director_review():
     outline = analysis.get('beats', [])
     from .director_media import pending_summary
     report = json.loads(path.read_text()) if path.is_file() else {'status': 'outlined' if outline else 'not prepared', 'passes': []}
+    from .director import rate_report_importance
+    rate_report_importance(report)
     report['plot_outline'] = outline
     saved_progress = summary(g.chapter)
+    from .director_timing import step_eta, loop_times, preparation_progress, preparation_query_snapshot
+    eta = step_eta(g.chapter, saved_progress)
+    from .director_changes import batch_importance
+    batch_importance_value = batch_importance(g.chapter, report)
     try:
         pending = pending_summary(g.chapter)
     except ValueError as error:
@@ -1533,16 +1540,34 @@ def director_review():
         import traceback
         report['media_error'] = str(error)
         report['media_traceback'] = traceback.format_exc()
-    return render_template('chapter_director_review.html', report=report,
-                           director_pending=pending, analysis=analysis,
+    from artifact_editor.props.props import get_all_props
+    prop_records = get_all_props(g.chapter)
+    prop_shots = [dict(index=str(image['index']), names=[
+        prop_records.get(tag.strip(), {}).get('name', tag.strip())
+        for tag in image.get('scene_props', '').split(',') if tag.strip()])
+        for image in g.chapter.images() if image.get('scene_props', '').strip()]
+    from .director_balance import plan as balance_plan
+    from .htmx import missing_asset_button
+    balance = None
+    try:
+        balance = balance_plan(g.chapter)
+        if balance and not _director_rebuild_job(g.chapter):
+            balance['button'] = missing_asset_button(
+                g.chapter, 'chapter_director_rebuild', 'Rebalance &amp; rebuild',
+                balance_revision=balance['revision'])
+    except ValueError as error:
+        balance = dict(error=str(error))
+    return render_template('chapter_director_review.html', report=report, balance=balance,
+                           director_prop_shots=prop_shots,
+                           director_pending=pending, analysis=analysis, batch_importance=batch_importance_value,
                            plot_graph=presentation(outline), guidance=load_director_guidance(g.chapter),
                            guidance_saved=request.args.get('guidance_saved') == '1',
-                           saved_progress=saved_progress,
-                           chapter=g.chapter, can_process_changes=prepared_review(g.chapter) is not None,
-                           prepare_button=htmx.missing_asset_button(
-                               g.chapter, 'chapter_director',
-                               'Resume Prepare and Review' if saved_progress and saved_progress['current']
-                               and not saved_progress['complete'] else 'Prepare and Review'))
+                           saved_progress=saved_progress, step_eta=eta,
+                           preparation_progress=preparation_progress(preparation_query_snapshot(g.chapter, saved_progress), eta),
+                           loop_times=loop_times(g.chapter),
+                           chapter=g.chapter, director_loop=loop_status(g.chapter), can_process_changes=prepared_review(g.chapter) is not None,
+                           rebuild_button=_director_rebuild_button(g.chapter))
+
 
 
 @bp.get('/director/progress')
@@ -1552,8 +1577,167 @@ def director_progress():
     # legacy preview. Polling must not rebuild that full plan every few seconds.
     if not read(g.chapter):
         return '', 204, {'Cache-Control': 'no-store'}
+    from .director_changes import batch_importance
+    record = read(g.chapter)
+    from .director_timing import step_eta, loop_times, preparation_progress, preparation_query_snapshot
+    progress = summary(g.chapter)
+    eta = step_eta(g.chapter, progress)
     return render_template('chapter_director_progress.html', chapter=g.chapter,
-                           saved_progress=summary(g.chapter)), 200, {'Cache-Control': 'no-store'}
+                           batch_importance=batch_importance(g.chapter, record.get('report', {})),
+                           saved_progress=progress, step_eta=eta,
+                           preparation_progress=preparation_progress(preparation_query_snapshot(g.chapter, progress), eta),
+                           loop_times=loop_times(g.chapter)), 200, {'Cache-Control': 'no-store'}
+
+
+@bp.route('/director/loop', methods=['GET', 'POST'])
+def director_loop_control():
+    from .director_loop import status, submit, stop
+    from .director_changes import prepared_review
+    if request.method == 'POST':
+        try:
+            if request.form.get('operation') == 'stop':
+                stop(g.chapter)
+            elif request.form.get('operation') == 'resume':
+                submit(g.chapter, resume=True)
+            else:
+                # Reconcile an interrupted worker before allowing another run.
+                status(g.chapter)
+                submit(g.chapter, int(request.form.get('importance_threshold', '25')),
+                       int(request.form.get('confidence_threshold', '50')))
+        except ValueError as error:
+            return str(error), 400
+        return redirect(url_for('.director_review'))
+    return render_template('chapter_director_loop.html', chapter=g.chapter,
+                           director_loop=status(g.chapter),
+                           can_process_changes=prepared_review(g.chapter) is not None,
+                           rebuild_button=_director_rebuild_button(g.chapter)), 200, {'Cache-Control': 'no-store'}
+
+
+def _director_rebuild_job(chapter, client=None):
+    from cpu_queue import connection
+    from task_queue import RENDER_QUEUE, VIDEO_QUEUE
+
+    if client is None:
+        with connection() as connected:
+            return _director_rebuild_job(chapter, connected)
+    identity = (chapter.author.name, chapter.title, str(chapter.number), chapter.language)
+    for queue in (RENDER_QUEUE, f'{RENDER_QUEUE}:processing', VIDEO_QUEUE, f'{VIDEO_QUEUE}:processing'):
+        for raw in client.lrange(queue, 0, -1):
+            try:
+                task = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            task_identity = (task.get('author'), task.get('title'), str(task.get('chapter_number')),
+                             task.get('language', 'english'))
+            if task.get('action') != 'chapter_director_rebuild' or task_identity != identity:
+                continue
+            status = client.hgetall(f"video_job:{task.get('job_id')}")
+            if status.get('state') in {'queued', 'running', 'cancelling'}:
+                return status or task
+    return None
+
+
+def _director_rebuild_button(chapter):
+    from .director_media import pending_object_count
+    from .htmx import missing_asset_button
+    active_job = _director_rebuild_job(chapter)
+    if active_job:
+        return _director_rebuild_monitor(chapter, active_job)
+    clear_button = (f'<wa-button variant="danger" hx-post="{url_for(".director_clear_changes")}" '
+                    'hx-target="#director-rebuild-control" hx-swap="outerHTML" '
+                    'hx-disabled-elt="this">Clear All Changes</wa-button>')
+    try:
+        count = pending_object_count(chapter)
+    except ValueError:
+        return ('<div id="director-rebuild-control" class="wa-cluster">'
+                '<span>Changes refer to an older timeline.</span>' + clear_button + '</div>')
+    if not count:
+        return ''
+    button = missing_asset_button(chapter, 'chapter_director_rebuild', f'Generate for {count} Changes')
+    return (f'<div id="director-rebuild-control" class="wa-cluster" hx-get="{url_for(".director_rebuild_control")}" '
+            'hx-trigger="every 3s" hx-swap="outerHTML">' + button + clear_button + '</div>')
+
+
+def _director_rebuild_monitor(chapter, job):
+    from markupsafe import escape
+    from .director_media import pending_object_count
+    job_id = str(job.get('job_id', ''))
+    count = pending_object_count(chapter)
+    url = url_for('.director_rebuild_control', job_id=job_id)
+    state = escape(str(job.get('state', 'running')))
+    message = escape(str(job.get('message') or 'Redrawing media with updated prompts…'))
+    gpu_activity = _director_rebuild_gpu_activity(chapter, job_id)
+    gpu_html = ''
+    if gpu_activity:
+        gpu_name = escape(gpu_activity['job_type'])
+        gpu_message = escape(gpu_activity['message'])
+        gpu_percent = gpu_activity['percent']
+        gpu_html = (f'<div class="wa-stack" role="status" aria-label="Associated GPU activity">'
+                    f'<small>GPU activity · {gpu_name} · {gpu_percent}%</small>'
+                    f'<wa-progress-bar value="{gpu_percent}" aria-label="GPU task progress"></wa-progress-bar>'
+                    f'<small>{gpu_message}</small></div>')
+    return (f'<div id="director-rebuild-control" hx-get="{url}" hx-trigger="every 2s" hx-swap="outerHTML">'
+            f'<wa-button disabled>Generating for {count} Changes</wa-button>'
+            f'<div class="wa-stack" role="status" aria-live="polite"><wa-progress-bar indeterminate></wa-progress-bar>'
+            f'<small>{state.title()}: {message}</small></div>{gpu_html}</div>')
+
+
+def _director_rebuild_gpu_activity(chapter, parent_job_id):
+    from cpu_queue import connection
+    identity = (chapter.author.name, chapter.title, int(chapter.number), chapter.language)
+    with connection() as client:
+        raw = client.get('styler:worker-running')
+        try:
+            task = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            task = {}
+        task_identity = (task.get('author'), task.get('title'), task.get('chapter_number'),
+                         task.get('language', 'english'))
+        if task.get('parent_job_id') != parent_job_id or task_identity != identity:
+            return None
+        try:
+            progress = json.loads(client.get(f"styler_progress:{task['job_id']}") or '{}')
+        except (KeyError, TypeError, ValueError):
+            progress = {}
+        try:
+            percent = max(0, min(100, int(float(progress.get('percent', 0)))))
+        except (TypeError, ValueError, OverflowError):
+            percent = 0
+        return {'job_type': str(task.get('job_type') or 'GPU task'), 'percent': percent,
+                'message': str(progress.get('message') or 'GPU task is running')}
+
+
+@bp.get('/director/rebuild-control')
+def director_rebuild_control():
+    from bookadaptor_control import get_job_status
+    job_id = request.args.get('job_id')
+    if job_id:
+        try:
+            status = get_job_status(job_id)
+        except ValueError:
+            status = {}
+        if status.get('state') in {'queued', 'running', 'cancelling'}:
+            return _director_rebuild_monitor(g.chapter, status), 200, {'Cache-Control': 'no-store'}
+    active_job = _director_rebuild_job(g.chapter)
+    if active_job:
+        return _director_rebuild_monitor(g.chapter, active_job), 200, {'Cache-Control': 'no-store'}
+    button = _director_rebuild_button(g.chapter)
+    if not button:
+        return '<div id="director-rebuild-control" role="status">All prompt changes have been redrawn.</div>', 200, {'Cache-Control': 'no-store'}
+    return button, 200, {'Cache-Control': 'no-store'}
+
+
+@bp.post('/director/changes/clear')
+def director_clear_changes():
+    from .director_reset import clear_changes
+    if _director_rebuild_job(g.chapter):
+        return 'Wait for the current media generation to finish before clearing changes.', 409
+    try:
+        clear_changes(g.chapter)
+    except ValueError as error:
+        return str(error), 409
+    return ('<div id="director-rebuild-control" role="status">All Director changes cleared.</div>',
+            200, {'Cache-Control': 'no-store', 'HX-Refresh': 'true'})
 
 
 @bp.post('/director/changes')
@@ -1568,7 +1752,7 @@ def director_changes_start():
 
 @bp.get('/director/changes/<changes_id>')
 def director_changes_wizard(changes_id):
-    from .director_changes import read, _save
+    from .director_changes import read, _save, prompt_diffs
     try:
         record = read(g.chapter, changes_id)
     except (ValueError, FileNotFoundError):
@@ -1584,9 +1768,14 @@ def director_changes_wizard(changes_id):
         step = int(request.args.get('step', pending[0] if pending else -1))
     except ValueError:
         flask.abort(400)
+    from .director_media import annotate_merged_proposals
+    annotate_merged_proposals(g.chapter, record)
     proposal = record['proposals'][step] if 0 <= step < len(record['proposals']) else None
-    return render_template('chapter_director_changes.html', chapter=g.chapter, record=record,
-                           proposal=proposal, step=step, edit=request.args.get('edit') == '1',
+    prompt_changes = prompt_diffs(proposal)
+    from .director import importance_summary
+    batch = importance_summary(p['issue'] for p in record['proposals'] if p['status'] == 'pending')
+    return render_template('chapter_director_changes.html', chapter=g.chapter, record=record, batch_importance=batch,
+                           proposal=proposal, prompt_changes=prompt_changes, step=step, edit=request.args.get('edit') == '1',
                            error=request.args.get('error', ''), rebuild_button=htmx.missing_asset_button(
                                g.chapter, 'chapter_director_rebuild', 'Rebuild Approved Changes')), 200, {'Cache-Control': 'no-store'}
 
@@ -1643,6 +1832,7 @@ def chapter_base():
         generate_missing_metadata_button=htmx.generate_missing_metadata_button(
             g.chapter
         ),
+        generate_missing_scenes_button=htmx.generate_missing_scenes_button(g.chapter),
         generate_missing_images_button=htmx.generate_missing_images_button(g.chapter),
         director_review_button=htmx.director_review_button(g.chapter),
         generate_missing_characters_button=htmx.generate_missing_characters_button(g.chapter),
@@ -2814,8 +3004,11 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
                                     # better than nothing.  we're establishing
                                     # an initial 0/1 score for each word, if it
                                     # ends the right kind of punctuation.
+                                    # An internal period (e.g. Mr.) is weaker
+                                    # than a clause break. Sentence ends receive
+                                    # their strong score below from spaCy.
                                     "phrase_score": 1
-                                    if word[-1] in [".", "!", "?", ";", ":", ","]
+                                    if word[-1] in ["!", "?", ";", ":", ","]
                                     else 0,
                                 }
                             )
@@ -2831,7 +3024,7 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
                                 }
                             )
 
-                    if out_ops[-1]["insert"].strip():
+                    if out_ops and out_ops[-1]["insert"].strip():
                         # a phrase ending with punctuation?
                         # different score based on which punctuation.
                         try:
@@ -2845,7 +3038,7 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
                                 '"': 5,
                                 "”": 5,
                                 "\n": 8,
-                            }[out_ops[-1]["insert"][-1]]
+                            }[out_ops[-1]["insert"].rstrip()[-1]]
                         except KeyError:
                             pass
 
@@ -3223,6 +3416,8 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
         )
 
     # delta["ops"] = out_ops
+    from .director_reset import clear_changes
+    clear_changes(chapter, 'Phrases were rebuilt. Prepare and Review again.')
     chapter.replace_content(chapter_soup)
     # Persist source slots before selecting assets: save_image only updates
     # existing records in database storage. Source illustrations need no audio.

@@ -1,5 +1,6 @@
 """Durable Director checkpoints, separate from the user-facing review report."""
 from copy import deepcopy
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -11,7 +12,9 @@ from artifact_editor.db.models import Character
 from bs4 import BeautifulSoup
 from filelock import FileLock
 
-VERSION = 1
+from artifact_editor.genres import load_book_genres
+
+VERSION = 2
 
 
 def path(chapter):
@@ -69,6 +72,7 @@ def inputs(chapter, production=True):
         characters[tag] = dict(c)
 
     return dict(
+        genres=load_book_genres(chapter),
         guidance=guidance,
         plot_analysis=analysis,
         characters=characters,
@@ -121,6 +125,7 @@ def legacy_checkpoint(chapter, config):
         return value
     source = '\n\n'.join(p.get_text(' ', strip=True) for p in chapter.get_xml().find_all('phrase'))
     if (normalized(report.get('after')) != normalized(plan)
+            or report.get('genres') != load_book_genres(chapter)
             or report.get('source_text') != source
             or report.get('director_guidance', '') != load_director_guidance(chapter)
             or report.get('plot_outline') != analysis['beats']):
@@ -152,6 +157,7 @@ def legacy_checkpoint(chapter, config):
         complete(f'narrative:{index + 1}', f'Review narrative · Pass {index + 1}',
                  dict(terminal=index == len(narrative) - 1, has_patches=bool(review['issues'])))
     by_index = {shot['index']: shot for shot in plan['shots']}
+    positions = {shot['index']: number for number, shot in enumerate(plan['shots'], 1)}
     retained = continuity + narrative
     uncommitted = {str(finding.get('index')) for review in coverage for finding in review['issues']
                    if finding.get('application_status') == 'selected'}
@@ -174,7 +180,7 @@ def legacy_checkpoint(chapter, config):
             continue
         if visual_supports_quote(' '.join(shot['metadata'].get(field, '') for field in fields),
                                  finding.get('existing_motion_quote')):
-            complete(f'coverage:{index}', f'Plot coverage · Image {index}')
+            complete(f'coverage:{index}', f'Plot coverage · Image {positions[index]}/{len(plan["shots"])} (ID {index})')
             finding['application_status'] = 'coverage_verified'
             retained.append(review)
     if finished:
@@ -186,7 +192,7 @@ def legacy_checkpoint(chapter, config):
                 if finding.get('application_status') in {'requires_manual_change', 'selected'}:
                     key = f'coverage:{finding["index"]}'
                     if not done.get(key) and not any(step['key'] == key for step in steps):
-                        steps.append(dict(key=key, label=f'Plot coverage · Image {finding["index"]}', status='failed'))
+                        steps.append(dict(key=key, label=f'Plot coverage · Image {positions.get(str(finding["index"]), "?")}/{len(plan["shots"])} (ID {finding["index"]})', status='failed'))
     report['steps'] = steps
     return dict(version=VERSION, config=config, inputs=digest(inputs(chapter)),
                 live_identity=xml_identity(chapter.get_xml()), original=str(chapter.get_xml()),
@@ -205,7 +211,16 @@ def summary(chapter):
     current = (record.get('version') == VERSION
                and record.get('live_identity') == xml_identity(chapter.get_xml())
                and record.get('inputs') == digest(inputs(chapter)))
-    return dict(current=current, steps=record.get('steps', []),
+    steps = deepcopy(record.get('steps', []))
+    images = list(chapter.images())
+    total_images = len(images)
+    positions = {str(image['index']): number for number, image in enumerate(images, 1)}
+    for step in steps:
+        parts = step.get('key', '').split(':')
+        if len(parts) >= 2 and parts[0] == 'coverage':
+            title = 'Correct plot coverage' if 'correction' in parts else 'Plot coverage'
+            step['label'] = f'{title} · Image {positions.get(parts[1], "?")}/{total_images} (ID {parts[1]})'
+    return dict(current=current, steps=steps,
                 complete=bool(record.get('done', {}).get('complete')),
                 resumed=record.get('resumed', False))
 
@@ -238,7 +253,7 @@ class DirectorProgress:
         return deepcopy(self.record['results'][key])
 
     def llm_for(self, llm, key):
-        if key not in self.retry_keys and not (key == 'outline' and any(
+        if not getattr(self.chapter, '_director_fresh_review', False) and key not in self.retry_keys and not (key == 'outline' and any(
                 retry.startswith('outline:') for retry in self.retry_keys)):
             return llm
         # Failed model responses may live in the general prompt cache. A retry
@@ -258,6 +273,20 @@ class DirectorProgress:
         if row is None:
             row = dict(key=key, label=label)
             steps.append(row)
+        now = datetime.now(timezone.utc)
+        if status == 'running':
+            row['started_at'] = now.isoformat()
+            row.pop('finished_at', None)
+            row.pop('duration_seconds', None)
+        elif status in {'complete', 'failed'}:
+            start = row.get('started_at')
+            try:
+                began = datetime.fromisoformat(start).timestamp()
+            except (ValueError, TypeError):
+                began = now.timestamp()
+                row['started_at'] = now.isoformat()
+            row['finished_at'] = now.isoformat()
+            row['duration_seconds'] = max(0, now.timestamp() - began)
         row['status'] = status
 
     def start(self, key, label, report):
