@@ -1547,6 +1547,11 @@ def run_tracked_task(client, callback, *args):
         task.update(prepare(task))
         task['queue_started_at'] = time.time()
     current_task = dict(task) if task else None
+    if current_task:
+        if current_task.get('state') == 'queued':
+            current_task.pop('message', None)
+            current_task.pop('percent', None)
+        current_task['state'] = 'running'
     if current_task and current_task.get("action") in (
         "styler_tag_sample",
         "styler_tag_group",
@@ -3054,15 +3059,26 @@ def styler_queue_snapshot(client, priority_queue, tag_queue, capacity=10):
     failed_history += [entry for entry in training_entries if entry['state'] == 'failed']
     estimator = Estimator(client)
     running = None
-    raw_running = client.get("gpu:service-transition") or client.get(
-        "styler:worker-running"
-    )
+    raw_transition = client.get("gpu:service-transition")
+    raw_worker = client.get("styler:worker-running")
+    if raw_transition and raw_worker:
+        # A restarted worker may already be processing the next job while
+        # an interrupted provider switch is still within its Redis TTL.
+        try:
+            switch, worker = json.loads(raw_transition), json.loads(raw_worker)
+            if (worker.get("action") != "gpu_service_switch"
+                    and float(worker["queue_started_at"]) > float(switch["queue_started_at"])):
+                raw_transition = None
+        except (AttributeError, KeyError, TypeError, ValueError):
+            pass
+    raw_running = raw_transition or raw_worker
     if raw_running:
         try:
             task = json.loads(raw_running)
             if isinstance(task, dict) and task.get("job_id"):
                 running = styler_queue_entry(task, priority=bool(task.get("priority")))
-                running["state"] = task.get("state", "running")
+                running["state"] = task.get("state") if task.get("state") in (
+                    'running', 'preparing', 'clearing_vram') else 'running'
                 progress = client.get(f"styler_progress:{task['job_id']}")
                 if progress:
                     try:
@@ -3085,7 +3101,7 @@ def styler_queue_snapshot(client, priority_queue, tag_queue, capacity=10):
                         if key in ("percent", "message")
                     }
                 )
-                if task.get("message"):
+                if task.get("message") and task.get("state") != "queued" and not video_progress.get("message"):
                     running["message"] = task["message"]
         except (TypeError, ValueError):
             pass
@@ -3100,7 +3116,6 @@ def styler_queue_snapshot(client, priority_queue, tag_queue, capacity=10):
         "training": "training", "python": "python",
     }.get(active_service)
     transition_task = None
-    raw_transition = client.get("gpu:service-transition")
     if raw_transition:
         try:
             transition_task = json.loads(raw_transition)

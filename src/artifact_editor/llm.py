@@ -9,6 +9,7 @@ import tempfile
 import uuid
 import subprocess
 import shutil
+from contextvars import ContextVar
 import fnv_hash_fast
 import redis
 from bs4 import Tag
@@ -26,6 +27,26 @@ if t.TYPE_CHECKING:
     from artifact_editor.chapter.chapter import Chapter
 
 log = logger.log(__name__)
+
+_GENERATION_OPTIONS = ContextVar('director_llm_generation_options', default=None)
+
+
+def current_generation_options():
+    return _GENERATION_OPTIONS.get()
+
+
+def set_generation_options(seed, temperature=0.7):
+    if type(seed) is not int or not 0 <= seed < 2**32:
+        raise ValueError('LLM seed must be an unsigned 32-bit integer')
+    if not isinstance(temperature, (int, float)) or not 0 <= temperature <= 2:
+        raise ValueError('LLM temperature must be between 0 and 2')
+    previous = _GENERATION_OPTIONS.get()
+    _GENERATION_OPTIONS.set({'seed': seed, 'temperature': float(temperature)})
+    return previous
+
+
+def reset_generation_options(token):
+    _GENERATION_OPTIONS.set(token)
 
 
 
@@ -438,10 +459,16 @@ def str_prompt(
     system_prompt: str = "You are a helpful assistant.",
     force: bool = False,
     max_output_tokens: int | None = None,
+    seed: int | None = None,
 ):
     if max_output_tokens is not None and max_output_tokens < 1:
         raise ValueError("max_output_tokens must be positive")
 
+    generation_options = globals().get('current_generation_options', lambda: None)()
+    if generation_options:
+        force = True
+        if seed is None:
+            seed = generation_options['seed']
     content = None
     filename = f"llm_str_{uuid.uuid4().hex}.txt"
     if not (content := get_cached_prompt(prompt, format="txt", force=force)):
@@ -463,6 +490,8 @@ def str_prompt(
                 max_tokens=max_output_tokens or 2048,
                 thinking_budget_tokens=0,
                 label=label,
+                **({'seed': seed, 'temperature': generation_options['temperature']}
+                   if generation_options else {}),
             )
             set_cached_prompt(prompt, content, format="txt")
             return content.strip()
@@ -475,7 +504,7 @@ def str_prompt(
             prompt=prompt,
             system_prompt=system_prompt,
             outputfile=filename,
-            seed=uuid.uuid4().int % (2**32) if force else None,
+            seed=seed if seed is not None else uuid.uuid4().int % (2**32) if force else None,
             max_output_tokens=max_output_tokens,
         )
 
@@ -550,8 +579,16 @@ def str_fast_prompt(prompt, system_prompt="You are a helpful assistant.", force=
     return content
 
 
-def json_prompt(prompt, force=False, label=None, max_output_tokens=2048, response_schema=None, retry_max_tokens=None):
+def json_prompt(prompt, force=False, label=None, max_output_tokens=2048, response_schema=None,
+                retry_max_tokens=None, seed=None, temperature=None):
     from query_trace import begin, response
+    generation_options = globals().get('current_generation_options', lambda: None)()
+    if generation_options:
+        force = True
+        if seed is None:
+            seed = generation_options['seed']
+        if temperature is None:
+            temperature = generation_options['temperature']
     content = get_cached_prompt(prompt, format="json", force=force)
     if content is None:
         from gpu_tasks import gpu_label
@@ -568,8 +605,15 @@ def json_prompt(prompt, force=False, label=None, max_output_tokens=2048, respons
             )
             trace = begin(request_prompt, label=label, schema=response_schema,
                           max_tokens=(min(budget * (2 ** attempt), int(retry_max_tokens))
-                                      if retry_max_tokens is not None else budget * (2 ** attempt)))
+                                      if retry_max_tokens is not None else budget * (2 ** attempt)),
+                          temperature=temperature if temperature is not None else 0,
+                          seed=seed)
             try:
+                generation_kwargs = {}
+                if temperature is not None:
+                    generation_kwargs['temperature'] = temperature
+                if seed is not None:
+                    generation_kwargs['seed'] = seed
                 raw = chat_completion(
                     None,
                     request_prompt,
@@ -585,6 +629,7 @@ def json_prompt(prompt, force=False, label=None, max_output_tokens=2048, respons
                     },
                     thinking_budget_tokens=0,
                     label=label or "JSON prompt · " + gpu_label.get(),
+                    **generation_kwargs,
                 )
             except Exception as error:
                 response(trace, '', error=error)

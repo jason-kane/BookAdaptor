@@ -130,3 +130,39 @@ def test_recent_switch_does_not_delay_next_handoff():
         gpu_service._switch_with_task(client, 'llama', 'comfy')
     switch.assert_called_once()
     sleep.assert_not_called()
+
+
+def test_context_cold_start_reports_progress_past_old_timeout():
+    progress = Mock()
+    clock = [0]
+
+    def advance(seconds):
+        clock[0] += seconds
+
+    with patch('gpu_service.time.monotonic', side_effect=lambda: clock[0]), \
+            patch('gpu_service.time.sleep', side_effect=advance), \
+            patch('gpu_service.httpx.Client'), \
+            patch('gpu_service._ready', side_effect=lambda *_: clock[0] >= 222):
+        gpu_service._wait_until_ready('llama_context', progress)
+    assert any('210s of' in call.args[0] for call in progress.call_args_list)
+    progress.assert_called_with('Llama Context is ready')
+
+
+def test_failed_handoff_invalidates_stopped_provider_and_allows_retry():
+    import pytest
+    client = Mock()
+    state = {'gpu:active-service': 'llama'}
+    client.get.side_effect = state.get
+    client.delete.side_effect = lambda key: state.pop(key, None)
+    client.set.side_effect = lambda key, value, **kw: state.update({key: value})
+    with patch('gpu_service._release_sibling_vram'), patch('gpu_service.httpx.post') as post, \
+            patch('gpu_service._log_switch_vram'), patch('styler.queue_history.publish_queue_event'), \
+            patch('gpu_service._wait_until_ready', side_effect=[TimeoutError('cold start'), None]):
+        post.return_value.is_error = False
+        with pytest.raises(TimeoutError):
+            gpu_service._switch_with_task(client, 'llama', 'llama_context')
+        assert 'gpu:active-service' not in state
+        assert gpu_service.TRANSITION_KEY not in state
+        gpu_service._switch_with_task(client, None, 'llama')
+        assert post.call_args.kwargs['json']['stop_sibling']
+        assert state['gpu:active-service'] == 'llama'

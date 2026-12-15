@@ -5,6 +5,36 @@ reuses its durable GPU queue, handoff lock, and exact chat-template token count.
 The default remains Qwen3.5-9B Q5_K_M, with a 196,608-token window. Vision uses
 its own Qwen server and is unaffected by context model selection.
 
+## Qwen4 35B A3B trial
+
+Download both [Unsloth UD-Q4_K_M shards](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-Q4_K_M)
+into the same directory. Point the server at shard 1. It discovers shard 2 by
+filename. The text provider uses the built-in MTP head and needs no projector.
+Use an absolute host directory so Home can launch the same configuration.
+
+```dotenv
+LLAMA_CONTEXT_MODEL_DIR=/absolute/path/to/.cache/bookadaptor/qwen4
+LLAMA_CONTEXT_MODEL_PATH=/models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf
+LLAMA_CONTEXT_MODEL_NAME=Qwen4-35B-A3B
+LLAMA_CONTEXT_SIZE=262144
+LLAMA_CONTEXT_ARGS=--override-tensor .ffn_.*_exps.=CPU,per_layer_token_embd.weight=CPU --spec-type draft-mtp --load-mode none --lazy-mode off --threads 22
+LLAMA_CONTEXT_IMAGE=ghcr.io/ggml-org/llama.cpp@sha256:70e728349485052fab2736f1b0c168834557e599a118f7b549d4ad5427d8c3a1
+```
+
+Build 11913 rejected the Qwen4 pre-tokenizer. The pinned CUDA image runs
+build 13186, where `--load-mode none --lazy-mode off` keeps weights resident
+without mmap. The tensor overrides place the experts and the large per-layer
+embedding table in host RAM. Adjust the thread count to the host (22 here).
+The 262,144 tokens include the chat template and generated output. Director
+tries a full review first, reserving 16,384 tokens for retry output and 256
+for overhead. On the RTX 3060, a synthetic 253,041-token prompt retrieved
+three values in order in 470 seconds without truncation. This tests retrieval,
+not the quality of a full chapter review.
+
+Apply the recreation command below after changing models. To return to Gemma,
+remove `LLAMA_CONTEXT_MODEL_DIR`, `LLAMA_CONTEXT_ARGS` and `LLAMA_CONTEXT_IMAGE`
+and restore the three Gemma settings below.
+
 ## Gemma 4 12B trial
 
 Use Google's instruction-tuned QAT Q4_0 GGUF:

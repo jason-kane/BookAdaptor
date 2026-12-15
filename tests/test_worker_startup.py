@@ -74,3 +74,15 @@ def test_recording_extraction_starts_only_the_render_coordinator():
         response = client.post('/programs/workers/start', json={'render_only': True, 'comfyui': True})
     assert response.status_code == 200
     assert start.call_args.args[0] == ['render_worker']
+
+
+def test_alignment_starts_only_the_source_aligner():
+    with patch.object(startup.httpx, 'post') as post, patch.object(startup.httpx, 'get') as get:
+        startup.ensure_worker_services(aligner_only=True, comfyui=True)
+    assert post.call_args.kwargs['json'] == {'aligner_only': True}
+    get.assert_not_called()
+    client = create_app({'TESTING': True}).test_client()
+    with patch('home.programs.start_services') as start:
+        response = client.post('/programs/workers/start', json={'aligner_only': True, 'comfyui': True})
+    assert response.status_code == 200
+    start.assert_called_once_with(['source_aligner'], ('source_aligner',), recreate=False)

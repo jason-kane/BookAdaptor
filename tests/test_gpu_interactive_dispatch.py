@@ -143,3 +143,25 @@ def test_background_task_switches_immediately_when_active_provider_has_no_work(m
     assert switch.call_args.args == (client, 'comfy')
     enqueue.assert_called_once()
     callback.assert_not_called()
+
+
+def test_legacy_description_stays_ahead_of_dependent_tags_on_switch(monkeypatch):
+    from contextlib import nullcontext
+    switch = Mock(return_value=nullcontext())
+    monkeypatch.setitem(sys.modules, 'gpu_service', SimpleNamespace(
+        service_switching_enabled=lambda: True, use_gpu_service=switch))
+    enqueue = Mock()
+    dispatch = server_function('run_tracked_task',
+        _active_task_provider=lambda _: 'comfyui',
+        _has_queued_provider_task=lambda *_: False,
+        enqueue_task=enqueue, PRIORITY_QUEUE=task_queue.PRIORITY_QUEUE,
+        VIDEO_QUEUE=task_queue.VIDEO_QUEUE, TAG_QUEUE=task_queue.TAG_QUEUE,
+        IDLE_QUEUE=task_queue.IDLE_QUEUE, log=Mock())
+    client, callback = Mock(), Mock()
+    task = {'job_id': 'ink', 'action': 'styler_style_description', 'provider': 'comfyui', 'priority': True}
+    dispatch(client, callback, client, task)
+    assert task['provider'] == 'llama'
+    enqueue.assert_called_once_with(client, task_queue.PRIORITY_QUEUE, task,
+                                    front=True, ensure_ascii=False)
+    assert switch.call_args.args == (client, 'llama')
+    callback.assert_not_called()

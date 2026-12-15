@@ -81,6 +81,7 @@ def test_token_api_counts_chat_template_and_reads_effective_context():
     ('gpu_llama', {}, 'llama'),
     ('gpu_llama', {'service': 'llama_context'}, 'llama_context'),
     ('gpu_llama_tokens', {}, 'llama_context'),
+    ('timeline_animation_description', {}, 'llama_context'),
 ])
 def test_provider_survives_inference_and_retry(action, arguments, expected):
     assert task_provider({'action': action, 'arguments': arguments}) == expected
@@ -152,6 +153,19 @@ def test_context_model_selection_does_not_change_vision(monkeypatch):
             assert payload['response_format'] == {'type': 'json_object'}
 
 
+def test_seeded_completion_forwards_seed_and_sampling_temperature():
+    api = Mock()
+    api.post.return_value.is_error = False
+    api.post.return_value.json.return_value = {
+        'choices': [{'message': {'content': '{}'}, 'finish_reason': 'stop'}]}
+    with patch('llama_inference.httpx.Client') as factory:
+        factory.return_value.__enter__.return_value = api
+        llama_inference._request({'prompt': 'Review the shot', 'service': 'llama_context',
+                                  'seed': 19477, 'temperature': 0.7})
+    payload = api.post.call_args.kwargs['json']
+    assert payload['seed'] == 19477 and payload['temperature'] == 0.7
+
+
 def test_counting_and_completion_disable_thinking_identically():
     api = Mock()
     api.post.side_effect = [Mock(json=lambda: {'prompt': 'formatted'}),
@@ -169,3 +183,103 @@ def test_counting_and_completion_disable_thinking_identically():
     for key in ('reasoning_effort', 'reasoning_format', 'chat_template_kwargs'):
         assert measured[key] == completed[key]
     assert measured['chat_template_kwargs'] == {'enable_thinking': False}
+
+
+def test_cancellable_llama_request_closes_inflight_connection(monkeypatch):
+    import asyncio
+    from cpu_queue import TaskCancelled
+    events = []
+    checks = 0
+    class API:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): events.append('closed')
+        async def post(self, *args, **kwargs):
+            events.append('started')
+            try:
+                await asyncio.sleep(60)
+            finally:
+                events.append('request cancelled')
+    def cancelled():
+        nonlocal checks
+        checks += 1
+        return checks > 1
+    monkeypatch.setattr(llama_inference.httpx, 'AsyncClient', API)
+    with pytest.raises(TaskCancelled, match='stopped'):
+        llama_inference._post_cancellable('http://unused', {}, None, cancelled)
+    assert events == ['started', 'request cancelled', 'closed']
+
+
+def test_cancellable_llama_request_returns_completed_result(monkeypatch):
+    from unittest.mock import AsyncMock
+    factory = Mock()
+    response = object()
+    factory.return_value.__aenter__ = AsyncMock(return_value=SimpleNamespace(post=AsyncMock(return_value=response)))
+    factory.return_value.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(llama_inference.httpx, 'AsyncClient', factory)
+    assert llama_inference._post_cancellable('http://unused', {}, None, lambda: False) is response
+    factory.return_value.__aexit__.assert_awaited_once()
+
+
+def test_stopped_llama_request_does_not_contact_model(monkeypatch):
+    from cpu_queue import TaskCancelled
+    factory = Mock()
+    monkeypatch.setattr(llama_inference.httpx, 'AsyncClient', factory)
+    with pytest.raises(TaskCancelled):
+        llama_inference._post_cancellable('http://unused', {}, None, lambda: True)
+    factory.assert_not_called()
+
+
+def test_cancelled_completion_releases_gpu_admission(monkeypatch):
+    from contextlib import contextmanager
+    from cpu_queue import TaskCancelled
+    events = []
+    @contextmanager
+    def admission(*args):
+        events.append('acquired')
+        try:
+            yield
+        finally:
+            events.append('released')
+    monkeypatch.setattr(gpu_service, 'use_gpu_service', admission)
+    monkeypatch.setattr(llama_inference, '_post_cancellable', Mock(side_effect=TaskCancelled('stopped')))
+    token = llama_inference.request_cancelled.set(lambda: True)
+    try:
+        with pytest.raises(TaskCancelled):
+            llama_inference.chat_completion(None, 'Director review', service='llama_context')
+    finally:
+        llama_inference.request_cancelled.reset(token)
+    assert events == ['acquired', 'released']
+
+
+def test_gpu_llama_cancellation_is_scoped_to_its_parent_and_resets(monkeypatch):
+    from contextvars import ContextVar
+    import json
+    import sys
+    import time
+    import gpu_tasks
+    from cpu_queue import TaskCancelled
+    from test_cpu_cancellation import RedisMemory
+    client = RedisMemory()
+    events = []
+    monkeypatch.setitem(sys.modules, 'comfy', SimpleNamespace(workflow_progress=ContextVar('test_progress')))
+    monkeypatch.setitem(sys.modules, 'styler.queue_history', SimpleNamespace(
+        publish_queue_event=lambda client, channel, event: events.append(event)))
+    def complete(client, **kwargs):
+        cancelled = llama_inference.request_cancelled.get()
+        assert cancelled is not None and not cancelled()
+        client.set('task_cancelled:director-parent', '1')
+        assert cancelled()
+        raise TaskCancelled('stopped')
+    monkeypatch.setattr(llama_inference, 'chat_completion', complete)
+    gpu_tasks.run_job(client, dict(job_id='child', parent_job_id='director-parent',
+        action='gpu_llama', arguments={}, deadline=time.time() + 60))
+    assert events[-1]['state'] == 'cancelled'
+    assert json.loads(client.lrange('gpu_result:child', 0, -1)[0]) == {'error': 'stopped'}
+    assert llama_inference.request_cancelled.get() is None
+    def unrelated(client, **kwargs):
+        assert llama_inference.request_cancelled.get() is None
+        return 'unrelated work continues'
+    monkeypatch.setattr(llama_inference, 'chat_completion', unrelated)
+    gpu_tasks.run_job(client, dict(job_id='other', action='gpu_llama', arguments={}, deadline=time.time() + 60))
+    assert json.loads(client.lrange('gpu_result:other', 0, -1)[0])['result'] == 'unrelated work continues'

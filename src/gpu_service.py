@@ -23,6 +23,8 @@ LOCK_STATUS_POLL_SECONDS = 5
 STOPPED_OWNER_GRACE_SECONDS = 30
 MANUAL_SWITCH_LOCK_WAIT_SECONDS = 5
 SERVICE_START_TIMEOUT_SECONDS = 90
+# Cold reads of the sharded context model can take several minutes.
+CONTEXT_START_TIMEOUT_SECONDS = 480
 SERVICE_POLL_SECONDS = 1
 SIBLING_FREE_VRAM_GIB = 8.0
 SIBLING_UNLOAD_TIMEOUT_SECONDS = 120
@@ -189,8 +191,15 @@ def release_interrupted_worker_lock(client, worker_instance):
         local ok,info=pcall(cjson.decode,raw)
         if not ok or info.worker_instance ~= ARGV[1] then return 0 end
         if redis.call('GET',KEYS[1]) ~= info.owner then return 0 end
+        local transition=redis.call('GET',KEYS[3])
+        if transition and type(info.job_id) == 'string' then
+            local valid,task=pcall(cjson.decode,transition)
+            if valid and type(task) == 'table' and task.job_id == info.job_id then
+                redis.call('DEL',KEYS[3])
+            end
+        end
         redis.call('DEL',KEYS[1],KEYS[2]); return 1
-    """, 2, LOCK_NAME, LOCK_INFO_KEY, worker_instance))
+    """, 3, LOCK_NAME, LOCK_INFO_KEY, TRANSITION_KEY, worker_instance))
 
 
 def _provider_is_active(client, service: GPUService) -> bool:
@@ -386,12 +395,14 @@ def _wait_until_ready(
     service: GPUService,
     progress: Callable[[str], None] | None = None,
 ) -> None:
-    name = "ComfyUI" if service == "comfy" else "Llama"
+    name = {"comfy": "ComfyUI", "llama": "Llama", "llama_context": "Llama Context"}[service]
+    timeout = CONTEXT_START_TIMEOUT_SECONDS if service == "llama_context" else SERVICE_START_TIMEOUT_SECONDS
     log.info("GPU switch: waiting for %s API readiness", name)
     if progress:
         progress(f"Waiting for {name} API readiness")
-    deadline = time.monotonic() + SERVICE_START_TIMEOUT_SECONDS
-    next_log = time.monotonic() + 15
+    started = time.monotonic()
+    deadline = started + timeout
+    next_log = started + 15
     with httpx.Client(timeout=httpx.Timeout(5, connect=2)) as probe:
         while time.monotonic() < deadline:
             try:
@@ -409,10 +420,12 @@ def _wait_until_ready(
                 pass
             if time.monotonic() >= next_log:
                 log.info("GPU switch: still waiting for %s API readiness", name)
+                if progress:
+                    progress(f"Waiting for {name} API readiness ({int(time.monotonic() - started)}s of {timeout}s)")
                 next_log = time.monotonic() + 15
             time.sleep(SERVICE_POLL_SECONDS)
     raise TimeoutError(
-        f"{name} did not become ready within {SERVICE_START_TIMEOUT_SECONDS} seconds"
+        f"{name} did not become ready within {timeout} seconds"
     )
 
 
@@ -439,7 +452,7 @@ def _switch(
     if isinstance(previous, bytes):
         previous = previous.decode()
     # Two Llama configurations cannot retain loaded models concurrently.
-    stop_sibling = service == "llama_context" or previous == "llama_context"
+    stop_sibling = previous is None or service == "llama_context" or previous == "llama_context"
     if service in ("comfy", "llama", "llama_context") and previous in ("comfy", "llama", "llama_context") and previous != service:
         if progress:
             progress(f"Releasing GPU memory held by {'ComfyUI' if previous == 'comfy' else 'Llama'}")
@@ -538,6 +551,10 @@ def _switch_with_task(
         )
         client.set(LAST_SWITCH_KEY, str(time.time()))
     except Exception as exc:
+        # Home may have stopped the old provider before the new API became
+        # ready. Never admit work through the old provider's fast path.
+        if previous != "training":
+            client.delete("gpu:active-service")
         log.exception("GPU switch %s failed", task["job_id"])
         _log_switch_vram(task["job_id"], previous, service, "failed")
         publish_queue_event(

@@ -1,5 +1,6 @@
 """Release ComfyUI's CUDA process after VRAM OOMs without restart loops."""
 import fcntl
+from copy import deepcopy
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,45 @@ import httpx
 
 class VRAMOutOfMemoryError(RuntimeError):
     """A failed ComfyUI execution exhausted GPU memory."""
+
+    def __init__(self, message, *, node_type=''):
+        super().__init__(message)
+        self.node_type = node_type
+
+
+def cpu_qwen_encoder_retry(workflow):
+    """Copy a Qwen workflow with CPU text encoding; preserve references and output settings."""
+    workflow = workflow.serialize() if hasattr(workflow, 'serialize') else workflow
+    if not isinstance(workflow, dict):
+        return None
+    result = deepcopy(workflow)
+    ui = isinstance(result.get('nodes'), list)
+    nodes = result['nodes'] if ui else list(result.values())
+    kind = 'type' if ui else 'class_type'
+    if not any(isinstance(node, dict) and node.get(kind) == 'TextEncodeQwenImage21' for node in nodes):
+        return None
+    changed = False
+    for node in nodes:
+        if not isinstance(node, dict) or node.get(kind) != 'CLIPLoader':
+            continue
+        if ui:
+            values = node.get('widgets_values', [])
+            named = node.get('widgets_values_named', {})
+            clip_type = named.get('type', values[1] if len(values) > 1 else None)
+            device = named.get('device', values[2] if len(values) > 2 else 'default')
+            if clip_type != 'qwen_image' or device == 'cpu':
+                continue
+            if len(values) < 2:
+                continue
+            node['widgets_values'] = values[:2] + ['cpu'] + values[3:]
+            node.setdefault('widgets_values_named', {})['device'] = 'cpu'
+        else:
+            inputs = node.get('inputs', {})
+            if inputs.get('type') != 'qwen_image' or inputs.get('device') == 'cpu':
+                continue
+            inputs['device'] = 'cpu'
+        changed = True
+    return result if changed else None
 
 
 def is_vram_oom(message, exception_type=''):
@@ -49,8 +89,12 @@ def restart_comfyui():
             raise RuntimeError('ComfyUI recovery is already in progress.')
         lock.seek(0)
         previous = lock.read().strip()
-        if previous and time.time() - float(previous) < 300:
-            raise RuntimeError('ComfyUI recovery was recently attempted; restart suppressed for 5 minutes.')
+        if previous:
+            remaining = min(300, 300 - (time.time() - float(previous)))
+            if remaining > 0:
+                # Keep the lock while waiting so another caller cannot restart
+                # between this cooldown check and the recorded attempt.
+                time.sleep(remaining)
         container = os.environ.get('COMFYUI_CONTAINER_NAME', 'comfyui-megapak')
         # Container names are a path component, never shell input.
         if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', container):

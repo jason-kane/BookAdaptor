@@ -286,16 +286,22 @@ def run_job(client, task):
             from llama_inference import prompt_token_info
             response["result"] = prompt_token_info(client=client, **task["arguments"])
         elif task["action"] == "gpu_llama":
-            from llama_inference import chat_completion
-            response["result"] = chat_completion(client, **task["arguments"])
+            from llama_inference import chat_completion, request_cancelled
+            token_cancel = request_cancelled.set(
+                (lambda: cancellation_requested(client, task)) if task.get('parent_job_id') else None)
+            try:
+                response["result"] = chat_completion(client, **task["arguments"])
+            finally:
+                request_cancelled.reset(token_cancel)
         else:
             raise ValueError("Unknown GPU request")
         publish_queue_event(client, STYLER_EVENTS, {**public, "state": "complete", "percent": 100})
     except Exception as exc:
+        from cpu_queue import TaskCancelled
         response["error"] = str(exc)
         publish_queue_event(client, STYLER_EVENTS, {
             **public,
-            "state": "failed",
+            "state": "cancelled" if isinstance(exc, TaskCancelled) else "failed",
             "message": str(exc),
             "traceback": traceback.format_exc(),
         })

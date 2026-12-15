@@ -48,8 +48,11 @@ class OOMRetryTests(unittest.TestCase):
         execute = Mock(side_effect=comfy_recovery.VRAMOutOfMemoryError('CUDA out of memory'))
         with patch.object(comfy_recovery, 'restart_comfyui') as restart, \
                 patch.object(comfy_recovery, 'wait_for_comfyui'):
-            with self.assertRaises(comfy_recovery.VRAMOutOfMemoryError):
+            with self.assertRaisesRegex(comfy_recovery.VRAMOutOfMemoryError,
+                    'fully stopped.*workflow ran out of GPU memory again') as failure:
                 self.wrap(execute)()
+            self.assertIsInstance(failure.exception.__cause__, comfy_recovery.VRAMOutOfMemoryError)
+            self.assertIn('CUDA out of memory', str(failure.exception))
             restart.assert_called_once()
         self.assertEqual(execute.call_count, 2)
 
@@ -63,3 +66,22 @@ class OOMRetryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, 'CUDA out of memory.*\n.*recovery unavailable'):
                         self.wrap(execute)()
                 execute.assert_called_once()
+
+
+    def test_qwen_encoder_oom_retries_on_cpu_after_restart_without_mutating_input(self):
+        request = {'1': {'class_type': 'CLIPLoader', 'inputs': {
+            'type': 'qwen_image', 'device': 'default', 'clip_name': 'weights.safetensors'}},
+            '2': {'class_type': 'TextEncodeQwenImage21', 'inputs': {'clip': ['1', 0], 'resolution': 1024}},
+            '3': {'class_type': 'KSampler', 'inputs': {'seed': 123, 'steps': 25}}}
+        received = []
+        def execute(workflow):
+            received.append(workflow)
+            if len(received) == 1:
+                raise comfy_recovery.VRAMOutOfMemoryError('CUDA out of memory', node_type='TextEncodeQwenImage21')
+            return ['output.png']
+        with patch.object(comfy_recovery, 'restart_comfyui'), patch.object(comfy_recovery, 'wait_for_comfyui'):
+            self.assertEqual(self.wrap(execute)(request), ['output.png'])
+        self.assertEqual(request['1']['inputs']['device'], 'default')
+        self.assertEqual(received[1]['1']['inputs']['device'], 'cpu')
+        self.assertEqual(received[1]['2'], request['2'])
+        self.assertEqual(received[1]['3'], request['3'])

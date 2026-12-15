@@ -1,6 +1,9 @@
 """OpenAI-compatible clients for vision and long-context Llama GPU providers."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
+from contextlib import suppress
+import asyncio
 import base64
 import logging
 import mimetypes
@@ -14,6 +17,7 @@ DEFAULT_MAX_PARALLEL_REQUESTS = 3
 REQUEST_TIMEOUT_SECONDS = 1_200
 MODEL_NAME = "Qwen3.5-9B"
 log = logging.getLogger(__name__)
+request_cancelled = ContextVar("llama_request_cancelled", default=None)
 
 
 def _api_url(service="llama") -> str:
@@ -95,32 +99,39 @@ def _request(request: Mapping[str, Any]) -> str:
             },
             {"role": "user", "content": content},
         ],
-        "temperature": 0,
-        "top_p": 1,
+        "temperature": float(request.get("temperature", 0)),
+        "top_p": float(request.get("top_p", 1)),
         "max_tokens": int(request.get("max_tokens", 1024)),
     }
+    if request.get("seed") is not None:
+        payload["seed"] = int(request["seed"])
     payload.update(_thinking_options(request.get("thinking_budget_tokens")))
     if request.get("response_format") is not None:
         payload["response_format"] = request["response_format"]
     timeout = httpx.Timeout(REQUEST_TIMEOUT_SECONDS, connect=15)
-    with httpx.Client(timeout=timeout) as client:
-        response = client.post(f"{_api_url(service)}/v1/chat/completions", json=payload)
-        if response.is_error:
-            # Keep the server's diagnostic in the GPU task traceback. The
-            # status-only HTTPStatusError hides llama.cpp's useful failure
-            # detail (for example, context or model execution errors).
-            detail = " ".join(response.text.split())[:2000]
-            if not detail:
-                detail = "no response body"
-            request_shape = (
-                "image+text content array"
-                if image_path is not None
-                else "text-only string content"
-            )
-            raise RuntimeError(
-                f"Llama API returned HTTP {response.status_code} for {request_shape}: "
-                f"{detail}"
-            )
+    cancelled = request_cancelled.get()
+    url = f"{_api_url(service)}/v1/chat/completions"
+    if cancelled is not None:
+        response = _post_cancellable(url, payload, timeout, cancelled)
+    else:
+        with httpx.Client(timeout=timeout) as client:
+            response = client.post(url, json=payload)
+    if response.is_error:
+        # Keep the server's diagnostic in the GPU task traceback. The
+        # status-only HTTPStatusError hides llama.cpp's useful failure
+        # detail (for example, context or model execution errors).
+        detail = " ".join(response.text.split())[:2000]
+        if not detail:
+            detail = "no response body"
+        request_shape = (
+            "image+text content array"
+            if image_path is not None
+            else "text-only string content"
+        )
+        raise RuntimeError(
+            f"Llama API returned HTTP {response.status_code} for {request_shape}: "
+            f"{detail}"
+        )
     result = response.json()
     try:
         choice = result["choices"][0]
@@ -156,6 +167,30 @@ def _request(request: Mapping[str, Any]) -> str:
     raise ValueError("Llama returned an unsupported chat-completion content shape")
 
 
+def _post_cancellable(url, payload, timeout, cancelled):
+    """Close only this HTTP request on cancellation and release provider admission."""
+    from cpu_queue import TaskCancelled
+
+    async def send():
+        if cancelled():
+            raise TaskCancelled('Director task stopped by user')
+        async with httpx.AsyncClient(timeout=timeout) as api:
+            pending = asyncio.create_task(api.post(url, json=payload))
+            try:
+                while not pending.done():
+                    await asyncio.wait({pending}, timeout=0.1)
+                    if cancelled():
+                        raise TaskCancelled('Director task stopped by user')
+                return await pending
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await pending
+
+    return asyncio.run(send())
+
+
 def _request_safely(request: Mapping[str, Any]) -> str | Exception:
     """Preserve successful sibling results when one request in a batch fails."""
     try:
@@ -175,6 +210,8 @@ def chat_completion(
     thinking_budget_tokens: int | None = None,
     label: str | None = None,
     service: str | None = None,
+    seed: int | None = None,
+    temperature: float | None = None,
 ) -> str:
     """Admit text and vision requests through their respective GPU providers."""
     service = _resolve_service(image_path, service)
@@ -182,26 +219,34 @@ def chat_completion(
             and os.environ.get("VIDEO_WORKER_PROCESS") != "1"):
         from gpu_tasks import submit
         from gpu_tasks import gpu_label
-        return submit("gpu_llama", {
+        arguments = {
             "prompt": prompt, "system_prompt": system_prompt,
             "image_path": str(image_path) if image_path else None,
             "max_tokens": max_tokens, "response_format": response_format,
             "thinking_budget_tokens": thinking_budget_tokens, "service": service,
-        }, provider=service, label=label or gpu_label.get())
+        }
+        if seed is not None:
+            arguments['seed'] = seed
+        if temperature is not None:
+            arguments['temperature'] = temperature
+        return submit("gpu_llama", arguments, provider=service, label=label or gpu_label.get())
 
     from gpu_service import use_gpu_service
 
+    request = {
+        "prompt": prompt,
+        "system_prompt": system_prompt,
+        "image_path": image_path,
+        "max_tokens": max_tokens,
+        "response_format": response_format,
+        "thinking_budget_tokens": thinking_budget_tokens, "service": service,
+    }
+    if seed is not None:
+        request['seed'] = seed
+    if temperature is not None:
+        request['temperature'] = temperature
     with use_gpu_service(client, service):
-        return _request(
-            {
-                "prompt": prompt,
-                "system_prompt": system_prompt,
-                "image_path": image_path,
-                "max_tokens": max_tokens,
-                "response_format": response_format,
-                "thinking_budget_tokens": thinking_budget_tokens, "service": service,
-            }
-        )
+        return _request(request)
 
 
 def chat_completions(
