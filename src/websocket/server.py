@@ -320,6 +320,7 @@ def run_video_job(client, task):
         "scene_image": "Preparing scene image",
         "timeline_metadata": "Preparing image metadata",
         "timeline_animation_description": "Preparing animation description",
+        "timeline_extension_description": "Preparing transformation description",
         "textoviva_regenerate_animation": "Preparing image animation",
         "timeline_image": "Preparing timeline image",
         "timeline_redraw_extensions": "Preparing extension redraw",
@@ -406,6 +407,12 @@ def run_video_job(client, task):
             )
             report_progress(client, job_id, 100, "Image metadata complete", "complete")
             return
+        if task.get("action") == "timeline_extension_description":
+            from artifact_editor.images.extension_description import regenerate_description
+            regenerate_description(chapter, task['image_index'], task['expected_settings'],
+                progress=lambda percent, message: report_progress(client, job_id, percent, message))
+            report_progress(client, job_id, 100, "Transformation description ready", "complete")
+            return
         if task.get("action") == "timeline_animation_description":
             from artifact_editor.images.jobs import generate_timeline_animation_description
 
@@ -445,15 +452,29 @@ def run_video_job(client, task):
         if task.get("action") == "character_image":
             from artifact_editor.characters.characters import draw_headshot
 
-            draw_headshot(
-                chapter,
-                task["character_tag"],
-                force=True,
-                description=task["description"],
-            )
+            if task.get('reference_sheet'):
+                from artifact_editor.characters.reference_sheets import generate
+                generate(chapter, task, lambda percent, message: report_progress(client, job_id, percent, message))
+            elif task.get("training_views"):
+                from artifact_editor.characters.loras import generate_training_views
+                generate_training_views(chapter, task["character_tag"], task["description"],
+                                        task["training_views"],
+                                        lambda percent, message: report_progress(client, job_id, percent, message),
+                                        target_size=bool(task.get('training_target')))
+            else:
+                draw_headshot(
+                    chapter,
+                    task["character_tag"],
+                    force=True,
+                    lora_enabled=task.get("lora_enabled", True),
+                    description=task["description"],
+                )
             report_progress(
                 client, job_id, 100, "Character image complete", "complete"
             )
+            if task.get('training_target'):
+                from artifact_editor.characters.lora_dataset import ensure
+                ensure(chapter, task['character_tag'])
             return
         if task.get("action") in (
             "chapter_missing_images",
@@ -760,6 +781,7 @@ def run_video_job(client, task):
             "scene_image": "Scene image generation",
             "timeline_metadata": "Image metadata generation",
             "timeline_animation_description": "Animation description generation",
+            "timeline_extension_description": "Transformation description generation",
             "timeline_image": "Image generation",
             "timeline_redraw_extensions": "Extension redraw",
             "character_image": "Character image generation",
@@ -2144,6 +2166,32 @@ def source_timings_websocket(ws):
         client.close()
 
 
+@sock.route('/lora-wizard-ws')
+def lora_wizard_updates(ws):
+    from flask import request
+    from uuid import UUID
+    from types import SimpleNamespace
+    from artifact_editor.book.lora_live import wizard_snapshot, stream
+    from bookadaptor_control import book
+    author, title = request.args.get('author', ''), request.args.get('title', '')
+    scope = book(author, title)
+    import const
+    scope.bookdir = str(Path(scope.bookdir).relative_to(const.LIBRARY_DIR))
+    draft_id = str(UUID(request.args.get('draft', '')))
+    stream(ws, redis_connection(), author, title, lambda: wizard_snapshot(scope, draft_id))
+
+
+@sock.route('/character-lora-ws')
+def character_lora_updates(ws):
+    from flask import request
+    from bookadaptor_control import chapter_identity, component
+    from artifact_editor.book.lora_live import character_snapshot, stream
+    author, title = request.args.get('author', ''), request.args.get('title', '')
+    chapter = chapter_identity(author, title, int(request.args.get('chapter', '0')), request.args.get('language', 'english'))
+    tag = component(request.args.get('character', ''))
+    stream(ws, redis_connection(), author, title, lambda: character_snapshot(chapter, tag))
+
+
 @sock.route('/lora-training-ws')
 def lora_training_websocket(ws):
     from flask import request
@@ -2964,6 +3012,7 @@ def styler_queue_entry(task, priority=False):
         "textoviva_one_shot": "One Shot chapter workflow",
         "timeline_metadata": "Image metadata",
         "timeline_animation_description": "Animation description",
+        "timeline_extension_description": "Transformation description",
         "timeline_image": "Image generation",
         "timeline_redraw_extensions": "Extension redraw",
         "character_image": "Character image",
@@ -3031,6 +3080,11 @@ def styler_queue_entry(task, priority=False):
         .replace("_", " ")
         .split("/")[-1]
     )
+    if action == "character_image":
+        name = task.get("character_name")
+        subject = (name.strip() if isinstance(name, str) else "") or str(
+            task.get("character_tag") or ""
+        ).replace("_", " ").strip()
     if action == "gpu_service_switch":
         subject = f"{item.get('service_from', 'GPU')} → {item.get('service_to', 'GPU')}"
     if action == "styler_topic_llm":
@@ -3364,8 +3418,17 @@ def handle_websocket(ws):
                                 )
                             character_fields = {
                                 "character_tag": tag,
+                                "lora_enabled": task.get("lora_enabled") is not False,
                                 "description": description,
                             }
+                            name = task.get("character_name")
+                            if isinstance(name, str) and name.strip():
+                                character_fields["character_name"] = name.strip()
+                            if "training_views" in task:
+                                count = task["training_views"]
+                                if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 50:
+                                    raise ValueError("Generate between 1 and 50 training views")
+                                character_fields["training_views"] = count
                         if task["action"] == "prop_image":
                             tag, description = (
                                 task.get("prop_tag"),

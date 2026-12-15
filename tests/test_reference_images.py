@@ -42,3 +42,24 @@ class ReferenceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_character_prompt_uses_book_style_without_changing_identity(monkeypatch):
+    from artifact_editor import config
+    from artifact_editor.images import style_selection
+    chapter = SimpleNamespace(bookdir='Author/Book', config={'default_style': 'chapter_override'})
+    settings = {}
+    monkeypatch.setattr(config, 'get_config', lambda directory: {'Author/Book': settings}[directory])
+    monkeypatch.setattr(style_selection, 'catalog_style', lambda key: {'ink': 'ink_style'}.get(key))
+    styles = SimpleNamespace(Style=lambda key: {'ink_style': SimpleNamespace(prompt='Ink drawing of {prompt}')}[key])
+    monkeypatch.setitem(sys.modules, 'styler.styles', styles)
+    identity = 'A traveler in a blue coat'
+    assert reference.character_prompt(chapter, identity) == identity
+    settings['default_style'] = 'ink'
+    assert reference.character_prompt(chapter, identity) == 'Ink drawing of ' + identity
+    styles.Style = lambda key: SimpleNamespace(name='Ink', prompt='{prompt} Ink ')
+    assert reference.character_prompt(chapter, identity) == 'Render the character in Ink. ' + identity
+    styles.Style = lambda key: SimpleNamespace(name='Ink', prompt='Etching of {prompt} with fine lines')
+    assert reference.character_prompt(chapter, identity) == 'Etching of ' + identity + ' with fine lines'
+    settings['default_style'] = 'missing'
+    assert reference.character_prompt(chapter, identity) == identity

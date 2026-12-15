@@ -6,10 +6,10 @@ const status = {textContent:'', dataset:{videoState:'complete', imageRefreshed:'
 const button = {disabled:false};
 const field = {value:'A silver cup', focus(){this.focused=true;}};
 const form = {querySelector(){return field;}};
-const container = {closest(){return form;}, querySelector(selector){return selector==='wa-button' ? button : status;}};
+const container = {dataset:{}, closest(){return form;}, querySelector(selector){return selector==='wa-button' ? button : status;}};
 const target = {closest(){return container;}};
 const document = {addEventListener(name,fn){handlers[name]=fn;},querySelectorAll(){return [];}};
-vm.runInNewContext(fs.readFileSync('src/artifact_editor/static/js/props.js','utf8'), {window:{},document});
+vm.runInNewContext(fs.readFileSync('src/artifact_editor/static/js/props.js','utf8'), {window:{},document,crypto:require('node:crypto')});
 const event = {target,detail:{parameters:{action:'prop_image'}},preventDefault(){this.cancelled=true;}};
 handlers['htmx:wsConfigSend'](event);
 assert.equal(event.detail.parameters.description,'A silver cup');

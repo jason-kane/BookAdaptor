@@ -22,13 +22,12 @@ function setup(storage = new Map()) {
 }
 const task = (state, fields = {}) => ({job_id: 'one', action: 'textoviva_regenerate_animation', state, ...fields});
 
-test('speaks once for a new animation completion, not historical or failed jobs', () => {
+test('speaks once for a new animation completion, not historical jobs', () => {
     const s = setup();
     s.plan({completed: [task('complete', {job_id: 'old'})], running: [task('running')]});
     assert.deepEqual(s.spoken, []);
     const done = {completed: [task('complete')]};
     s.plan(done); s.plan(done);
-    s.plan({failed: [task('failed', {job_id: 'failed'})]});
     assert.deepEqual(s.spoken, ['Animation complete']);
 });
 
@@ -70,10 +69,10 @@ test('announces tasks over five minutes using CPU duration or GPU start and fini
     assert.deepEqual(s.spoken, ['Typesetting complete', 'timeline image complete']);
 });
 
-test('exactly five minutes, failures, cancellation and historical completions stay silent', () => {
+test('exactly five minutes, cancellation and historical completions stay silent', () => {
     const s = setup();
     s.plan({completed: [task('complete', {action: 'encode_video'})]});
-    for (const [id, state] of [['short', 'complete'], ['failed', 'failed'], ['cancel', 'cancelled']]) {
+    for (const [id, state] of [['short', 'complete'], ['cancel', 'cancelled']]) {
         s.progress(task('running', {job_id: id, action: 'timeline_image'}));
         s.progress(task(state, {job_id: id, action: 'timeline_image', duration_seconds: state === 'complete' ? 300 : 900}));
     }
@@ -96,4 +95,28 @@ test('live completion events announce long source-alignment jobs even without a 
     const complete = task('complete', {action: 'source_audio_align', label: 'Word timing generation', duration_seconds: 900});
     s.progress(complete); s.progress(complete);
     assert.deepEqual(s.spoken, ['Word timing generation complete']);
+});
+
+test('speaks new failures once across live events, snapshots and tabs without reading debug data', () => {
+    const storage = new Map();
+    const a = setup(storage), b = setup(storage);
+    const failed = task('failed', {message: 'Six Shooter failed: Character validation failed after 3 attempts. Required subjects: {"Bird":1}', debug_details:'Traceback'});
+    for (const s of [a, b]) {
+        s.plan({failed:[task('failed', {job_id:'old'})], renders:[task('running', {label:'Six Shooter · Fables · Chapter 38'})]});
+        s.progress(failed);
+        s.plan({failed:[failed]});
+        s.gpuPlan({failed:[failed]});
+    }
+    assert.deepEqual(a.spoken, ['Six Shooter · Fables · Chapter 38 failed. Character validation failed after 3 attempts.']);
+    assert.deepEqual(b.spoken, []);
+});
+
+test('short CPU and GPU failures speak even between snapshots, history stays silent', () => {
+    const s = setup();
+    s.gpuPlan({failed:[task('failed', {job_id:'past'})]});
+    s.plan({});
+    s.plan({failed:[task('failed', {label:'Typesetting', message:'Missing font\nTraceback'})]});
+    s.gpuPlan({failed:[task('failed', {job_id:'gpu', job_type:'Image generation', duration_seconds:2})]});
+    s.progress(task('failed', {job_id:'quick', action:'source_audio_align', error:'No audio'}));
+    assert.deepEqual(s.spoken, ['Typesetting failed. Missing font', 'Image generation failed', 'source audio align failed. No audio']);
 });

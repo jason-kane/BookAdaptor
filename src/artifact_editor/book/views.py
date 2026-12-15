@@ -412,7 +412,7 @@ def generate_one_lora_caption(author, title, draft_id, image_id):
         item = next((item for item in draft['images'] if item['id'] == image_id), None)
         if item is None:
             return jsonify(error="Image not found."), 404
-        return jsonify(state=draft.get('caption_state', 'draft'),
+        return jsonify(caption_job_id=draft.get('caption_job_id'), state=draft.get('caption_state', 'draft'),
                        ready=bool(item.get('caption_generated')), caption=item['caption'],
                        error=draft.get('caption_error'))
     except (ValueError, FileNotFoundError) as exc:

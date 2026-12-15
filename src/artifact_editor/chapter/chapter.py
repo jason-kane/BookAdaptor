@@ -1448,6 +1448,7 @@ class Chapter:
             template_environment=template_environment,
             force_name=force_name,
             use_image_source=use_image_source,
+            draw_missing_references=True,
         )
 
     def get_workflow_by_filename(
@@ -1458,6 +1459,7 @@ class Chapter:
         template_environment: dict[str, str] | None = None,
         force_name: str | None = None,
         use_image_source: bool = False,
+        draw_missing_references: bool = False,
     ) -> str:
         """
         Returns the filename of a workflow JSON file
@@ -1485,6 +1487,11 @@ class Chapter:
             workflow_name = os.path.splitext(os.path.basename(workflow_filename))[0]
 
         template_environment = dict(template_environment or {})
+        reference_template = workflow.get('extra', {}).get('bookadaptor', {}).get('character_references', False)
+        if reference_template and image_xml.name == 'image' and video_index in (None, ''):
+            from artifact_editor.characters.loras import template_references
+            template_environment['CHARACTER_REFERENCES'] = template_references(
+                self, image_xml, strength_scale=workflow['extra']['bookadaptor'].get('character_lora_strength_scale', 1.0))
         if image_xml.name == "image":
             if video_index not in (None, ""):
                 from artifact_editor.images.animation_quality import (
@@ -1565,26 +1572,43 @@ class Chapter:
                     source_mode,
                     workflow_inputs,
                 )
-                template_environment.update(workflow_inputs(self, image_xml))
-                references = [{'slot': 'IMAGE_1', 'image': '<image1>', 'kind': 'continuation',
-                               'name': ('Selected source base frame' if source_mode(image_xml) == 'first'
-                                        else 'Selected source final displayed frame'),
-                               'path': Path(template_environment['IMAGE_1'])}]
-                root = self.get_image(int(sequence_root(image_xml)))
-                group_image = self.get_image_filename(root) if root is not None else None
-                if group_image and os.path.isfile(group_image):
-                    references.append({'slot': 'IMAGE_2', 'image': '<image2>', 'kind': 'scene',
-                                       'name': 'Original sequence image', 'path': Path(group_image)})
-                    template_environment['PROMPT'] += (
-                        '\n<image2> is an identity and setting reference only. '
-                        'Do not copy its poses, gaze directions or framing when they conflict '
-                        'with the requested edit to <image1>.'
+                for key, value in workflow_inputs(self, image_xml).items():
+                    template_environment.setdefault(key, value)
+                from artifact_editor.ref2i import extension_references, reference_instructions
+                from artifact_editor.characters.characters import get_book_catalog
+                from artifact_editor.characters.narrator import narrator_is_character
+                final_cast = template_environment.pop('FINAL_CAST', None)
+                rebuild_cast = template_environment.pop('CAST_REBUILD', False)
+                repair_image = template_environment.get('CAST_REPAIR_IMAGE')
+                if repair_image:
+                    template_environment['IMAGE_1'] = repair_image
+                    references = [{'slot': 'IMAGE_1', 'image': '<image1>', 'kind': 'continuation',
+                                   'name': 'Previous candidate for cast repair', 'path': Path(repair_image)}]
+                else:
+                    root = self.get_image(int(sequence_root(image_xml)))
+                    group_image = self.get_image_filename(root) if root is not None else None
+                    references = extension_references(
+                        template_environment['IMAGE_1'], None if rebuild_cast else group_image,
+                        os.path.join(const.LIBRARY_DIR, self.chapterdir), image_xml,
+                        character_catalog=get_book_catalog(self),
+                        allow_narrator=narrator_is_character(self),
+                        generation_chapter=self if draw_missing_references else None,
+                        excluded_portraits=template_environment.pop('EXCLUDED_PORTRAITS', ()),
+                        supporting_portraits=template_environment.pop('SUPPORTING_PORTRAITS', ()),
                     )
+                    if final_cast is not None:
+                        from artifact_editor.ref2i import redraw_instructions
+                        template_environment['PROMPT'] += '\n' + redraw_instructions(references, final_cast)
+                    else:
+                        template_environment['PROMPT'] += '\n' + reference_instructions(references)
             else:
                 from artifact_editor.characters.narrator import narrator_is_character
+                from artifact_editor.characters.characters import get_book_catalog
                 references = reference_inputs(
                     reference_scene_image, os.path.join(const.LIBRARY_DIR, self.chapterdir), image_xml,
                     allow_narrator=narrator_is_character(self),
+                    generation_chapter=self if draw_missing_references else None,
+                    character_catalog=get_book_catalog(self),
                 )
             prepare_workflow(
                 workflow, references,
@@ -1606,6 +1630,16 @@ class Chapter:
         # we've got a _lot_ of variables to fill in.
         out_nodes = []
         for node in workflow.get("nodes", []):
+            # Named primitive inputs support structured values as JSON text,
+            # allowing templates to add list/object inputs without new node cases.
+            variable = node.get('title')
+            if (node.get('type') in ('PrimitiveString', 'PrimitiveStringMultiline')
+                    and variable in template_environment):
+                value = template_environment[variable]
+                if not isinstance(value, str):
+                    value = json.dumps(value, ensure_ascii=False)
+                node['widgets_values'] = [value]
+                node['widgets_values_named'] = {'value': value}
             # Some ComfyUI UI templates expose a primitive variable as a
             # linked input on a custom node. The API conversion can retain
             # the custom node's original widget value (for H3 Turbo, the
@@ -1806,7 +1840,8 @@ class Chapter:
                     from artifact_editor.images.extensions import (
                         segment_animation_prompt,
                     )
-                    if not is_h3_reference:
+                    from artifact_editor.images.h3_prompt import is_structured_base_prompt
+                    if not is_h3_reference and not is_structured_base_prompt(workflow_filename, prompt):
                         prompt = expand_character_references(self, image_xml, prompt)
                         prompt = segment_animation_prompt(image_xml, prompt)
                         from artifact_editor.chapter.plot_outline import (
@@ -1969,7 +2004,11 @@ class Chapter:
 
         if image_xml.name == "image" and video_index in (None, ""):
             from artifact_editor.loras import apply_to_workflow, image_selection
-            if "zit" in workflow_name.lower():
+            if (reference_template or "krea2" in workflow_name.lower()) and image_xml.attrs.get("styler_sample") != "true":
+                from artifact_editor.characters.loras import apply_character_loras
+                apply_character_loras(self, image_xml, workflow)
+                self.save_image(image_xml)
+            elif "zit" in workflow_name.lower():
                 apply_to_workflow(workflow, image_selection(self, image_xml))
                 if image_xml.attrs.get("styler_sample") != "true":
                     self.save_image(image_xml)
@@ -2479,7 +2518,7 @@ class Chapter:
                 if character_tag:
                     character_tags[character_name] = character_tag
 
-        from artifact_editor.props.props import selected_props
+        from artifact_editor.props.props import selected_props, get_all_props
         out = {}
         if ch:
             out["characters"] = ch
@@ -2506,11 +2545,15 @@ class Chapter:
                 "The source_passage and visual_constraints override conflicting description, "
                 "character actions, poses, and other generated metadata. The description is "
                 "a draft, not source truth. Preserve depicted objects as pictures on their "
-                "stated surfaces; do not turn them into physical objects."
+                "stated surfaces; do not turn them into physical objects. "
+                "prop_catalog contains available prop identities, not a list of objects to add. "
+                "Use its exact names and physical descriptions for selected props; never invent "
+                "a replacement prop name. scene_props selections must use canonical catalog tags."
             ),
             "description": as_str(image_xml.attrs.get("description") or ""),
             "setting": as_str(setting_description(image_xml)),
             "props": selected_props(self, image_xml),
+            "prop_catalog": get_all_props(self),
             "tod": as_str(time_of_day(image_xml)),
             "camera": as_str(image_xml.attrs.get("camera") or ""),
             "lighting": lighting(image_xml),

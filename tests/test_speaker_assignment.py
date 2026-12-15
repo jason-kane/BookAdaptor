@@ -230,6 +230,23 @@ def test_different_quotes_in_one_paragraph_remain_separate():
     assert len([turn for turn in turns if turn.kind == 'quote']) == 2
 
 
+def test_both_speaker_passes_require_a_bare_array_of_target_decisions(tmp_path):
+    chapter = chapter_for([['“Hello.”'], ['“Good day.”']])
+    _, request = run(chapter, tmp_path)
+    assert request.call_count == 2
+    for call in request.call_args_list:
+        schema = call.kwargs['response_schema']
+        assert schema['type'] == 'array'
+        assert schema['minItems'] == schema['maxItems'] == 2
+        item = schema['items']
+        assert item['additionalProperties'] is False
+        assert set(item['required']) == {'index', 'reasoning', 'speaker', 'evidence'}
+        targets = json.loads(call.args[0].rsplit('Target phrases: ', 1)[1].splitlines()[0])
+        assert item['properties']['index']['enum'] == [target['index'] for target in targets]
+        assert item['properties']['evidence']['items']['type'] == 'string'
+        assert {'Bob', 'Unknown', 'Narrator'} <= set(item['properties']['speaker']['enum'])
+
+
 def test_invalid_model_response_still_raises(tmp_path):
     chapter = chapter_for([['“Hello.”']])
     with pytest.raises(ValueError, match='invalid list'):

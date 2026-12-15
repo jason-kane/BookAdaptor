@@ -1,9 +1,10 @@
 (() => {
-    if (window.propImageHandlersInstalled) return;
-    window.propImageHandlersInstalled = true;
-    document.addEventListener('htmx:wsConfigSend', event => {
+    if (window.propImageHttpHandlersInstalled) return;
+    window.propImageHttpHandlersInstalled = true;
+    const imageContainer = event => (event.detail?.elt || event.target)?.closest?.('[data-prop-image]');
+    const configureSubmission = event => {
         if (event.detail.parameters.action !== 'prop_image') return;
-        const container = event.target?.closest?.('[data-prop-image]');
+        const container = imageContainer(event);
         const field = container?.closest('form')?.querySelector('[name="description"]');
         if (typeof field?.value !== 'string' || !field.value.trim()) {
             const status = container?.querySelector('[role="status"]');
@@ -12,10 +13,24 @@
             field?.focus();
             return;
         }
+        const jobId = crypto.randomUUID().replace(/-/g, '');
+        event.detail.parameters.job_id = jobId;
         event.detail.parameters.description = field.value;
-    });
+        container.dataset.propImage = jobId;
+        const status = container.querySelector('[id^="video-progress-"]');
+        if (status) {
+            status.id = `video-progress-${jobId}`;
+            status.dataset.videoJob = jobId;
+            delete status.dataset.videoState;
+            delete status.dataset.imageRefreshed;
+            status.textContent = 'Submitting prop image…';
+        }
+        container.querySelector('wa-button').disabled = true;
+    };
+    document.addEventListener('htmx:wsConfigSend', configureSubmission);
+    document.addEventListener('htmx:configRequest', configureSubmission);
     document.addEventListener('htmx:wsAfterSend', event => {
-        const container = event.target?.closest?.('[data-prop-image]');
+        const container = imageContainer(event);
         if (!container) return;
         container.querySelector('wa-button').disabled = true;
         const status = container.querySelector('[role="status"]');
@@ -27,6 +42,15 @@
     });
     document.addEventListener('htmx:afterRequest', event => {
         const field = event.detail?.elt;
+        if (field?.matches?.('[data-prop-submit]')) {
+            const container = imageContainer(event);
+            if (!event.detail.successful) {
+                container.querySelector('wa-button').disabled = false;
+                container.querySelector('[role="status"]').textContent = 'Could not submit prop image. Please try again.';
+            }
+            refreshImages();
+            return;
+        }
         if (!field?.matches?.('wa-input[name="name"], wa-textarea[name="description"]')) return;
         const form = field.closest('[data-prop-autosave]');
         const status = form?.querySelector('[data-save-status]');
@@ -39,13 +63,16 @@
         if (tab) tab.textContent = form.querySelector('[name="name"]').value;
     });
     document.addEventListener('htmx:wsError', event => {
-        const container = event.target?.closest?.('[data-prop-image]');
-        const status = container?.querySelector('[role="status"]');
-        if (status) status.textContent = 'Image service connection failed. Refresh the page and try again.';
-        const button = container?.querySelector('wa-button');
-        if (button) button.disabled = false;
+        const container = imageContainer(event);
+        const containers = container ? [container] : event.target?.querySelectorAll?.('[data-prop-image]') || [];
+        for (const item of containers) {
+            const status = item.querySelector('[role="status"]');
+            if (status) status.textContent = 'Image service connection failed. Refresh the page and try again.';
+            const button = item.querySelector('wa-button');
+            if (button) button.disabled = false;
+        }
     });
-    document.addEventListener('htmx:wsAfterMessage', () => {
+    function refreshImages() {
         document.querySelectorAll('[data-prop-image]').forEach(container => {
             const status = document.getElementById(`video-progress-${container.dataset.propImage}`);
             const state = status?.dataset.videoState;
@@ -59,5 +86,6 @@
             container.querySelector('[data-prop-preview]').replaceChildren(image);
             status.dataset.imageRefreshed = 'true';
         });
-    });
+    }
+    document.addEventListener('htmx:wsAfterMessage', refreshImages);
 })();

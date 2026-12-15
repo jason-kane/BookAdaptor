@@ -32,11 +32,19 @@ function voice_weights_have_changed(character_name) {
 (() => {
 if (window.characterImageHandlersInstalled) return;
 window.characterImageHandlersInstalled = true;
+document.addEventListener('change', event => {
+    const toggle = event.target.closest?.('[data-character-lora-toggle]');
+    if (toggle) toggle.textContent = toggle.checked ? 'LoRA Enabled' : 'LoRA Disabled';
+});
 // Capture the field directly so generation includes edits still waiting to save.
 document.addEventListener('htmx:wsConfigSend', event => {
     if (event.detail.parameters.action !== 'character_image') return;
     const tag = event.detail.parameters.character_tag;
-    const description = document.getElementById(`${tag}_description`)?.value || '';
+    const rawFacts = document.getElementById(`${tag}_description`)?.value || '';
+    const facts = /^no (description found|baseline description yet)[.! ]*$/i.test(rawFacts.trim()) ? '' : rawFacts;
+    const design = document.getElementById(`${tag}_visual_design`)?.value || '';
+    const useDesign = document.getElementById(`${tag}_visual_design_enabled`)?.checked === true;
+    const description = [facts.trim(), useDesign && design.trim() ? `Reference design: ${design.trim()}` : ''].filter(Boolean).join('\n\n');
     if (!description.trim()) {
         event.preventDefault();
         document.getElementById(`${tag}_description`)?.focus();
@@ -48,6 +56,7 @@ document.addEventListener('htmx:wsConfigSend', event => {
     const jobId = crypto.randomUUID().replace(/-/g, '');
     event.detail.parameters.job_id = jobId;
     event.detail.parameters.description = description;
+    event.detail.parameters.lora_enabled = container.querySelector('[data-character-lora-toggle]')?.checked !== false;
     container.dataset.characterImage = jobId;
     const status = container.querySelector('[id^="video-progress-"]');
     if (status) {
@@ -106,6 +115,20 @@ document.addEventListener('htmx:responseError', event => {
     const status = button.closest('.character-image-description-picker')?.querySelector('[data-image-description-status]');
     if (status) status.textContent = event.detail.xhr?.responseText || 'Unable to inspect this image. Please try again.';
 });
+
+// Surface extraction failures while preserving the current editable fields.
+for (const name of ['htmx:beforeRequest', 'htmx:afterRequest', 'htmx:responseError', 'htmx:sendError']) {
+    document.addEventListener(name, event => {
+        const tag = event.detail?.elt?.dataset?.characterDescription;
+        if (!tag) return;
+        const status = document.getElementById(`${tag}_description_status`);
+        if (!status) return;
+        if (name === 'htmx:beforeRequest') status.textContent = 'Reading book passages and preparing the description…';
+        else if (name === 'htmx:responseError') status.textContent = event.detail.xhr?.responseText || 'Extraction failed. Existing notes were kept.';
+        else if (name === 'htmx:sendError') status.textContent = 'Connection failed. Existing notes were kept; try again.';
+        else if (event.detail.successful) status.textContent = 'Description and visual design updated.';
+    });
+}
 
 document.addEventListener('htmx:wsError', event => {
     const container = (event.detail?.elt || event.target)?.closest?.('[data-character-image]');

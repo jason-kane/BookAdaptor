@@ -91,3 +91,57 @@ test('failed jobs and connection errors allow another intentional attempt', () =
     assert.equal(jack.button.disabled, false);
     assert.equal(tip.dataset.characterImage, 'initial-Tip');
 });
+
+test('image generation uses a separately enabled design even with no extracted facts', () => {
+    const s = setup(), c = s.card('White');
+    s.fields.White_description.value = '';
+    s.fields.White_visual_design = {value: 'An older man in a brown coat.'};
+    s.fields.White_visual_design_enabled = {checked: false};
+    assert.equal(s.send(c, 'White').cancelled, true);
+    s.fields.White_visual_design_enabled.checked = true;
+    const sent = s.send(c, 'White');
+    assert.equal(sent.cancelled, undefined);
+    assert.equal(sent.detail.parameters.description, 'Reference design: An older man in a brown coat.');
+    assert.equal(s.fields.White_description.value, '');
+});
+
+test('enabled design supplements facts while an unapproved proposal is excluded', () => {
+    const s = setup(), c = s.card('White');
+    s.fields.White_description.value = 'A brown coat.';
+    s.fields.White_visual_design = {value: 'Gray hair.'};
+    s.fields.White_visual_design_enabled = {checked: false};
+    assert.equal(s.send(c, 'White').detail.parameters.description, 'A brown coat.');
+    s.fields.White_visual_design_enabled.checked = true;
+    assert.equal(s.send(c, 'White').detail.parameters.description, 'A brown coat.\n\nReference design: Gray hair.');
+});
+
+test('legacy no-description messages are never treated as image descriptions', () => {
+    const s = setup(), c = s.card('White');
+    s.fields.White_description.value = 'No description found.';
+    assert.equal(s.send(c, 'White').cancelled, true);
+    s.fields.White_visual_design = {value: 'An older man in a brown coat.'};
+    s.fields.White_visual_design_enabled = {checked: true};
+    assert.equal(s.send(c, 'White').detail.parameters.description, 'Reference design: An older man in a brown coat.');
+});
+
+test('extraction errors are visible beside the button and success is acknowledged', () => {
+    const s = setup();
+    const status = s.fields.White_description_status = {textContent: ''};
+    const button = {dataset: {characterDescription: 'White'}, matches() {return false;}};
+    s.dispatch('htmx:beforeRequest', {detail: {elt: button}});
+    assert.match(status.textContent, /Reading book/);
+    s.dispatch('htmx:responseError', {detail: {elt: button, xhr: {responseText: 'Invalid model response. Existing notes were kept.'}}});
+    assert.equal(status.textContent, 'Invalid model response. Existing notes were kept.');
+    s.dispatch('htmx:afterRequest', {detail: {elt: button, successful: false}});
+    assert.match(status.textContent, /Invalid model response/);
+    s.dispatch('htmx:afterRequest', {detail: {elt: button, successful: true}});
+    assert.match(status.textContent, /updated/);
+});
+
+test('each character sends its own current LoRA switch value', () => {
+    const s = setup(), a = s.card('Jack'), b = s.card('Jill');
+    const query = a.querySelector.bind(a);
+    a.querySelector = selector => selector === '[data-character-lora-toggle]' ? {checked: false} : query(selector);
+    assert.equal(s.send(a, 'Jack').detail.parameters.lora_enabled, false);
+    assert.equal(s.send(b, 'Jill').detail.parameters.lora_enabled, true);
+});

@@ -38,7 +38,7 @@ def editor():
             catalog[tag].update(changes.get('attributes', {})),
             saved.append(deepcopy(catalog)), catalog[tag])[2]})
     character_api = SimpleNamespace(**model)
-    chapter = SimpleNamespace(number=3, author='Author', title='Book', language='english',
+    chapter = SimpleNamespace(number=3, bookdir=None, author='Author', title='Book', language='english',
                               kwargs=dict(author='Author', title='Book', chapter_number=3, language='english'),
                               get_phrase=lambda index: object() if int(index) == 7 else None)
     chapter.get_xml = lambda: BeautifulSoup('<chapter><phrase index="7">Current chapter text.</phrase></chapter>', 'xml')

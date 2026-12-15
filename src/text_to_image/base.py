@@ -42,6 +42,8 @@ class TextToImageProviderUI:
         """
         Call chapter.save_image(image_xml) after this to persist the change.
         """
+        from artifact_editor.chapter.scenes import ensure_scene_reference
+        ensure_scene_reference(self.chapter, image_xml)
         # prefer the styled prompt if there is one.
         if "styled_prompt" in image_xml.attrs:
             log.info("Using existing styled_prompt from image_xml")

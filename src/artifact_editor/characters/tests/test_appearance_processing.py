@@ -2,11 +2,13 @@
 import ast
 from copy import deepcopy
 import json
+import os
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import textwrap
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from bs4 import BeautifulSoup
 
@@ -20,6 +22,50 @@ def load_functions(names, namespace):
 
 
 class AppearanceProcessingTests(unittest.TestCase):
+    def setUp(self):
+        settings = patch("artifact_editor.config", SimpleNamespace(get_config=lambda _: {}), create=True)
+        self.config = settings.start()
+        self.addCleanup(settings.stop)
+
+    def test_vignette_skips_historical_chapters_even_for_manual_scans(self):
+        class Chapter:
+            bookdir = "Fables"
+            def __init__(self, author, title, number, language):
+                self.author, self.title, self.number, self.language = author, title, number, language
+
+        chapter = Chapter("Aesop", "Fables", 35, "english")
+        scan = Mock()
+        with TemporaryDirectory() as root:
+            for number in ("0001", "0002", "0035"):
+                (Path(root) / chapter.bookdir / "chapter" / number).mkdir(parents=True)
+            ns = load_functions({"extract_description_timeline"}, {
+                "os": os, "const": SimpleNamespace(LIBRARY_DIR=root),
+                "get_book_character": lambda c, tag: {"tag": tag},
+                "_extract_chapter_description_timeline": scan,
+            })
+            for enabled, expected in [(True, [35]), (False, [1, 2, 35])]:
+                scan.reset_mock()
+                self.config.get_config = lambda _, value=enabled: {"vignette_chapters": value}
+                ns["extract_description_timeline"](chapter, "Sheep")
+                self.assertEqual([call.args[0].number for call in scan.call_args_list], expected)
+
+    def test_vignette_only_scans_candidates_in_this_story(self):
+        catalog = {"Sheep": {}, "Bricklayer": {}, "Bird": {"description_timeline": [{"chapter": 35}]}}
+        chapter = SimpleNamespace(bookdir="Fables", number=35, get_xml=lambda: BeautifulSoup(
+            "<chapter><phrase>The sheep put on a hat.</phrase></chapter>", "xml"))
+        processor = Mock(return_value=[])
+        llm = Mock()
+        llm.json_prompt.return_value = ["Sheep"]
+        ns = load_functions({"extract_all_description_timelines", "_appearance_candidates"}, {
+            "get_book_catalog": lambda _: catalog, "extract_description_timeline": processor,
+            "json": json, "llm": llm, "log": Mock(),
+        })
+        with patch.object(self.config, "get_config", return_value={"vignette_chapters": True}), \
+             patch("llama_inference.prompt_token_info", return_value={"prompt_tokens": 100, "context_size": 32000}):
+            ns["extract_all_description_timelines"](chapter)
+        llm.json_prompt.assert_called_once()
+        self.assertEqual([call.args[1] for call in processor.call_args_list], ["Sheep", "Bird"])
+
     def test_appearance_json_prompt_retries_once_after_malformed_response(self):
         llm = Mock()
         llm.json_prompt.side_effect = [json.JSONDecodeError("bad JSON", "[", 1), []]
@@ -35,9 +81,11 @@ class AppearanceProcessingTests(unittest.TestCase):
         self.assertEqual(result, [])
         self.assertEqual(llm.json_prompt.call_count, 2)
         self.assertEqual(llm.json_prompt.call_args_list[0].args, ("same request",))
-        self.assertEqual(llm.json_prompt.call_args_list[0].kwargs, {"force": True})
+        self.assertTrue(llm.json_prompt.call_args_list[0].kwargs["force"])
+        self.assertEqual(llm.json_prompt.call_args_list[0].kwargs["response_schema"]["type"], "array")
         self.assertEqual(llm.json_prompt.call_args_list[1].args, ("same request",))
-        self.assertEqual(llm.json_prompt.call_args_list[1].kwargs, {"force": True})
+        self.assertTrue(llm.json_prompt.call_args_list[1].kwargs["force"])
+        self.assertEqual(llm.json_prompt.call_args_list[1].kwargs["response_schema"]["type"], "array")
         progress.assert_called_once_with(0, "Retrying extraction after invalid JSON")
 
     def test_appearance_json_prompt_reports_second_malformed_response(self):
@@ -63,11 +111,11 @@ class AppearanceProcessingTests(unittest.TestCase):
         processor = Mock(side_effect=extract)
         progress = Mock()
         ns = load_functions({"extract_all_description_timelines"}, {
-            "get_all_characters": lambda *args, **kwargs: catalog,
+            "get_book_catalog": lambda chapter: catalog,
             "extract_description_timeline": processor,
             "log": Mock(),
         })
-        result = ns["extract_all_description_timelines"](object(), progress=progress)
+        result = ns["extract_all_description_timelines"](SimpleNamespace(bookdir="Fables"), progress=progress)
         self.assertEqual([call.args[1] for call in processor.call_args_list], ["Tip", "Jack"])
         self.assertEqual(result, {"characters": 2, "changes": 1, "failures": []})
         percentages = [call.args[0] for call in progress.call_args_list]
@@ -78,11 +126,11 @@ class AppearanceProcessingTests(unittest.TestCase):
         catalog = {"Tip": {"name": "Tip"}, "Jack": {"name": "Jack Pumpkinhead"}}
         processor = Mock(side_effect=[RuntimeError("Model unavailable"), [{"phrase": 4}]])
         ns = load_functions({"extract_all_description_timelines"}, {
-            "get_all_characters": lambda *args, **kwargs: catalog,
+            "get_book_catalog": lambda chapter: catalog,
             "extract_description_timeline": processor,
             "log": Mock(),
         })
-        result = ns["extract_all_description_timelines"](object())
+        result = ns["extract_all_description_timelines"](SimpleNamespace(bookdir="Fables"))
         self.assertEqual(processor.call_count, 2)
         self.assertEqual(result["characters"], 1)
         self.assertEqual(result["changes"], 1)
@@ -92,17 +140,16 @@ class AppearanceProcessingTests(unittest.TestCase):
         catalog = {"Tip": {"tag": "Tip", "name": "Tip", "description": "Red shirt",
                            "description_timeline": []}}
         event = {"phrase": 4, "description": "Blue shirt", "evidence": "Tip put on a blue shirt."}
-        def prompt(text, force=False):
+        def prompt(text, force=False, response_schema=None):
             catalog["Tip"]["description"] = "User's updated book description"
             catalog["Tip"]["voices"] = [{"id": "new-voice"}]
             return [event]
-        def save(chapter, records, is_global):
-            catalog.clear()
-            catalog.update(deepcopy(records))
+        def save(chapter, tag, changes):
+            catalog[tag].update(changes["attributes"])
         ns = load_functions({"_appearance_json_prompt", "_extract_chapter_description_timeline", "character_description_at",
                              "_appearance_description"}, {
-            "get_all_characters": lambda *args, **kwargs: deepcopy(catalog),
-            "save_characters": save,
+            "get_book_character": lambda chapter, tag: deepcopy(catalog[tag]),
+            "update_book_character": save,
             "llm": SimpleNamespace(json_prompt=Mock(side_effect=prompt)),
             "json": json, "textwrap": textwrap,
         })

@@ -45,7 +45,7 @@ def test_register_recovers_finished_adapter_after_registration_failure(training_
     saved = {}
     monkeypatch.setattr(artifact_editor, 'config', SimpleNamespace(
         get_config=lambda path: {},
-        save_config=lambda path, settings: saved.update(settings)))
+        save_config=lambda path, settings: saved.update(settings)), raising=False)
     monkeypatch.setattr(loras, 'catalog', lambda: [])
     style = SimpleNamespace(style={'loras': '[]'}, save_to_redis=lambda: None)
     monkeypatch.setitem(sys.modules, 'styler.styles', SimpleNamespace(
@@ -85,7 +85,7 @@ def test_success_registers_final_adapter_and_selects_book(training_draft, monkey
     saved = {}
     monkeypatch.setattr(artifact_editor, 'config', SimpleNamespace(
         get_config=lambda path: {'default_loras': ['existing']},
-        save_config=lambda path, value: saved.update(value)))
+        save_config=lambda path, value: saved.update(value)), raising=False)
     from artifact_editor import loras
     monkeypatch.setattr(loras, 'catalog', lambda: [])
     def missing_style(key):
@@ -100,7 +100,18 @@ def test_success_registers_final_adapter_and_selects_book(training_draft, monkey
         (output / (name + '.safetensors')).write_bytes(b'trained adapter')
     monkeypatch.setattr(training.subprocess, 'run', train)
     training.enqueue(book, draft['id'])
-    training.run_job(book, draft['id'], folder)
+    from unittest.mock import Mock
+    import gpu_service
+    client = Mock()
+    client.get.return_value = 'training'
+    def handoff(redis_client, provider):
+        assert wizard.load(book, draft['id'])['status'] == 'complete'
+        assert saved['default_loras'][-1].endswith('.safetensors')
+        return {'job_id': 'return-to-comfy'}
+    switch = Mock(side_effect=handoff)
+    monkeypatch.setattr(gpu_service, 'queue_manual_switch', switch)
+    training.run_job(book, draft['id'], folder, client)
+    switch.assert_called_once_with(client, 'comfyui')
     result = wizard.load(book, draft['id'])
     assert result['status'] == 'complete'
     assert saved['default_loras'] == ['existing', result['filename']]
@@ -197,3 +208,100 @@ def test_submission_retries_home_start_without_duplicate_job(training_draft, mon
     monkeypatch.setattr(training, 'reconcile_trainer', lambda: calls.append(True))
     assert training.enqueue(book, draft['id'])['training_job_id'] == queued['training_job_id']
     assert calls == [True]
+
+
+def test_retry_reuses_final_adapter_without_gpu_or_training(training_draft, monkeypatch):
+    book, draft, folder = training_draft
+    name = training.training_config(book, draft)['config']['name']
+    output = folder / 'output' / name
+    output.mkdir(parents=True)
+    (output / (name + '.safetensors')).write_bytes(b'completed training')
+    draft.update(status='queued')
+    wizard.save(book, draft)
+    registered = []
+    monkeypatch.setattr(training, 'register', lambda book, draft: registered.append(draft['id']))
+    monkeypatch.setattr(training, 'gpu_available', lambda: pytest.fail('Registration recovery must not require a GPU'))
+    monkeypatch.setattr(training.subprocess, 'run', lambda *a, **kw: pytest.fail('Must not retrain a completed adapter'))
+    training.run_job(book, draft['id'], folder)
+    assert registered == [draft['id']]
+
+
+def test_attach_character_lora_resolves_worker_bookdir_and_preserves_attributes(monkeypatch):
+    from contextlib import contextmanager
+    from artifact_editor import db
+    from sqlalchemy.dialects import postgresql
+    record = SimpleNamespace(attributes={'headshot': 'reference.png', 'note': 'preserve'})
+    statements = []
+    class Session:
+        def scalar(self, statement):
+            statements.append(statement)
+            return record
+    @contextmanager
+    def session_scope():
+        yield Session()
+    monkeypatch.setattr(db, 'session_scope', session_scope)
+    training.attach_character_lora('Writer/Book', 'Alice', 'alice.safetensors')
+    assert record.attributes == {'headshot': 'reference.png', 'note': 'preserve', 'krea2_lora': 'alice.safetensors'}
+    compiled = statements[0].compile(dialect=postgresql.dialect())
+    assert set(compiled.params.values()) == {'Writer', 'Book', 'Alice'}
+    assert 'FOR UPDATE OF characters' in str(compiled)
+
+
+def test_completed_training_returns_gpu_through_shared_switch(training_draft, monkeypatch):
+    from unittest.mock import Mock
+    import gpu_service
+    book, draft, folder = training_draft
+    draft.update(status='complete', gpu_handoff_pending=True)
+    wizard.save(book, draft)
+    client = Mock()
+    client.get.return_value = 'training'
+    switch = Mock(return_value={'job_id': 'handoff'})
+    monkeypatch.setattr(gpu_service, 'queue_manual_switch', switch)
+    training.return_gpu_after_training(book, draft, client)
+    switch.assert_called_once_with(client, 'comfyui')
+    assert wizard.load(book, draft['id'])['status'] == 'complete'
+    assert 'gpu_handoff_pending' not in wizard.load(book, draft['id'])
+    training.return_gpu_after_training(book, draft, client)
+    assert switch.call_count == 1
+
+
+def test_handoff_failure_retries_without_failing_or_retraining_adapter(training_draft, monkeypatch):
+    from unittest.mock import Mock
+    import gpu_service
+    book, draft, folder = training_draft
+    draft.update(status='complete', gpu_handoff_pending=True)
+    wizard.save(book, draft)
+    client = Mock()
+    client.get.return_value = 'training'
+    switch = Mock(side_effect=[RuntimeError('Redis unavailable'), {'job_id': 'retry'}])
+    monkeypatch.setattr(gpu_service, 'queue_manual_switch', switch)
+    training.return_gpu_after_training(book, draft, client)
+    saved = wizard.load(book, draft['id'])
+    assert saved['status'] == 'complete' and saved['gpu_handoff_pending']
+    training.return_gpu_after_training(book, saved, client)
+    assert 'gpu_handoff_pending' not in wizard.load(book, draft['id'])
+    assert switch.call_count == 2
+
+
+def test_completed_training_does_not_override_another_active_mode(training_draft, monkeypatch):
+    from unittest.mock import Mock
+    import gpu_service
+    book, draft, folder = training_draft
+    draft.update(status='complete', gpu_handoff_pending=True)
+    client = Mock()
+    client.get.return_value = 'llama'
+    switch = Mock()
+    monkeypatch.setattr(gpu_service, 'queue_manual_switch', switch)
+    training.return_gpu_after_training(book, draft, client)
+    switch.assert_not_called()
+    assert 'gpu_handoff_pending' not in wizard.load(book, draft['id'])
+
+
+@pytest.mark.parametrize('switch_pending,transition,ready', [(False,False,True),(True,False,False),(False,True,False)])
+def test_next_training_waits_for_completion_handoff(switch_pending, transition, ready):
+    from unittest.mock import Mock
+    from gpu_service import GPU_SWITCH_REQUEST_KEY, TRANSITION_KEY
+    client = Mock()
+    client.get.return_value = 'training'
+    client.exists.side_effect = lambda key: {GPU_SWITCH_REQUEST_KEY:switch_pending, TRANSITION_KEY:transition}[key]
+    assert training.training_mode_ready(client) == ready

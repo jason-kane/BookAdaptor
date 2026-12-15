@@ -1,3 +1,4 @@
+from artifact_editor.textoviva.workflow import default_video_workflow
 import glob
 import json
 import os
@@ -598,7 +599,10 @@ def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, a
             saved_description = image_xml.attrs.get(f"{character_tag}_description", "")
             description_text = (cd or {}).get('description', '')
             if cd and chapter_number:
-                description_text = characters.character_description_at(cd, chapter_number, phrase_index)
+                description_text = characters.character_description_at(
+                    cd, chapter_number, phrase_index,
+                    bookdir=os.sep.join(path_parts[:path_parts.index("chapter")]) or bookdir,
+                )
                 if saved_description == f"{character_name} is {cd.get('description', '')}":
                     saved_description = ''
 
@@ -779,6 +783,8 @@ def generate_metadata_character_pose(character, image_xml, chapter, force=False)
         f"  The text is: {text}.  "
         f"The surrounding text is: {surrounding_text}.  "
         f"The character is named {character['name']} and is described as: {character.get('description', '')}.  "
+        "Choose a pose that represents the character's actual position and state at this point in the source. "
+        "Do not infer travel or a change of location from a concluding action, especially when the source says the character remains, refuses to go, is safe, or is out of reach. "
         "What is the best pose for this character?  The answer must be one of the following:\n"
         + "\n".join([f"{p[0]}: {p[1]}" for p in scene_const.POSE_CHOICES])
         + '\nReturn only a JSON object with one key, "pose", containing the chosen pose key.'
@@ -797,6 +803,8 @@ def generate_metadata_character_pose(character, image_xml, chapter, force=False)
             system_prompt=(
                 'Choose exactly one pose key from the supplied choices. '
                 'Use the closest listed pose for specific movements; hobbling and limping are walking. '
+                'Choose running or walking only when the source explicitly depicts locomotion during this shot. '
+                'An animal capering, grazing, standing safely at a ledge, speaking, or remaining in place is not thereby running or traveling. '
                 'Return only a JSON object with one string field named "pose".'
             ),
             max_tokens=128,
@@ -869,6 +877,7 @@ def generate_metadata_character_location(character, image_xml, chapter, force=Fa
         f"  The text is: {text}.  "
         f"The surrounding text is: {surrounding_text}.  "
         f"The character is named {character['name']} and is described as: {character.get('description', '')}.  "
+        "Treat location as a story fact, not an opportunity to stage movement. Preserve explicit distance, barriers, safety and refusal to move. "
         "Where should this character be located?  The answer must be one of the following:\n"
         "UR, UC, UL, SR, CS, SL, DR, DC, DL\n"
         "Single response only."
@@ -916,6 +925,13 @@ def generate_metadata_character_action(character_dict, image_xml: Tag, force=Fal
     Generate a concise description of what {character_dict['name']} is doing in
     the story at this moment.  Include any motivations if possible. Use the text
     of the story to inform your answer, but be concise.
+
+    Describe the character's depicted state at this exact point, not movement
+    inferred from a concluding or repeated-action phrase. If the passage says
+    the character is safe, out of reach, remains somewhere, or has refused to
+    move, preserve that position. Do not describe approaching, descending,
+    fleeing, or otherwise changing locations unless the current passage says
+    that movement occurs.
 
     The text is: {get_text_to_next(image_xml=image_xml,
     next_image_xml=image_xml.find_next('image'))}.
@@ -1081,6 +1097,10 @@ def generate_image_description(image_xml, force=False, chapter=None):
         "Seeing is not approaching, thirst is not drinking, and an intention is not a completed action. "
         "Do not add later events, inferred outcomes, symbolism, decorative objects, inscriptions, or invented staging. "
         "Earlier narration may resolve identities and pronouns, but must not supply new action for this image. "
+        "For poetry, a speaker or addressee does not require a visible human. Let source-supported "
+        "landscapes, flowers, beaches, ocean waves and other objects carry the imagery when appropriate. "
+        "Do not insert a narrator, an aged version of the speaker, or a person into every shot. "
+        "Keep any visible person's anatomy and contact with the ground physically plausible. "
         "For a title or heading, use a minimal introductory composition grounded in the setting. "
         "The shared scene setting describes only the environmental backdrop; it does not restrict which "
         "characters or props belong in this illustration. Use the passage to determine those subjects and actions. "
@@ -1424,7 +1444,7 @@ def generate_metadata_from_text(chapter, image_xml: Tag, force_all=False, progre
     # chapter.save_xml()
 
 
-def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=None):
+def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=None, *, draft=False):
     """
     Combine story context with visual evidence for selected source illustrations.
     """
@@ -1435,17 +1455,20 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
     surrounding_text = get_image_narration_context(image_xml)
 
     from artifact_editor.images import h3_reference
-    if h3_reference.selected(image_xml):
+    if h3_reference.selected(image_xml, chapter):
         from artifact_editor.images.source import describe_animation_source
 
-        plan = h3_reference.reference_plan(chapter, image_xml)
+        plan = h3_reference.reference_plan(chapter, image_xml, draft=draft)
+        visual = ({
+            'planned_scene': image_xml.get('prompt') or image_xml.get('description', ''),
+            'planned_change': image_xml.get('extension_prompt', ''),
+        } if draft else describe_animation_source(chapter, image_xml))
         instruction = h3_reference.rewrite_instruction(
             chapter, image_xml, plan, text, surrounding_text,
-            describe_animation_source(chapter, image_xml),
+            visual,
         )
-        result = (llm.str_prompt(instruction, force=force, max_output_tokens=4096) if prompt_generator is None
-                  else prompt_generator(instruction)).strip()
-        h3_reference.validate_prompt(result, plan)
+        generate = (lambda prompt: llm.str_prompt(prompt, force=force, max_output_tokens=4096)) if prompt_generator is None else prompt_generator
+        result = h3_reference.rewrite_prompt(instruction, plan, generate)
         image_xml['animation_prompt'] = result
         return result
 
@@ -1484,38 +1507,29 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
     workflow_fn = str(
         image_xml.attrs.get("workflow_i2v_template")
         or image_xml.attrs.get("workflow_animation_template_00")
-        or const.DEFAULT_I2V_TEMPLATE
+        or default_video_workflow(chapter)
     )
-    if "minimax_h3" in workflow_fn:
-        # https://www.piclumen.com/blog/minimax-h3-prompt-guide/
-        prompt = (
-            "Write an image-to-video prompt for MiniMax H3 based on this story excerpt. "
-            f"Current excerpt: {text}. Surrounding context: {surrounding_text}. "
-            f"{duration_instruction}"
-            "Use a concise paragraph of connected, natural sentences. Focus on the current "
-            "excerpt; do not summarize the story or import later events from the context. "
-            "Treat the reference image as the starting state. Explicitly preserve the "
-            "subject's appearance, clothing, visual style, composition, lighting, and original "
-            "background unless the current excerpt requires a change. Do not invent visible "
-            "details that are not supplied. For a title or introductory passage, use quiet "
-            "introductory motion rather than inventing plot action. "
-            "Describe one main action with only the movements necessary to reach its goal within "
-            "the clip. When movement matters, specify the starting position, how the motion "
-            "develops, and its final state. Make body movement, head direction, gaze, and "
-            "subtle natural expressions explicit where relevant. Describe how a subject "
-            "holds, touches, or moves any important object. "
-            "Specify one clear camera behavior, such as a static camera, slow push-in, "
-            "pull-back, pan, tilt, tracking move, or arc, including direction and speed "
-            "when useful. Add only environment, style, and lighting details that affect "
-            "the shot and remain consistent with the reference. Include brief synchronized "
-            "sound effects or ambience when relevant to the action; do not invent dialogue "
-            "or music. Avoid disconnected keywords, vague cinematic camera instructions, "
-            "unrelated actions, cuts, and scene changes. "
-            "Output only the finished video prompt as plain text, without a preface, "
-            "explanation, labels, Markdown, blockquotes, or enclosing quotation marks."
-        )
+    from artifact_editor.images import h3_prompt
+    is_h3_base = h3_prompt.is_base_workflow(workflow_fn)
+    if is_h3_base:
+        prompt = h3_prompt.instruction(text, surrounding_text, duration)
+        from artifact_editor.images.extensions import segment_animation_prompt
+        segment_dialogue = segment_animation_prompt(image_xml, '')
+        if segment_dialogue:
+            prompt += '\n\nEXACT SEGMENT DIALOGUE (source data):\n' + segment_dialogue
 
     prompt += (
+        "\n\nCAST CONTINUITY: Preserve one physical instance of each established character. "
+        "No singing, humming, chanting, or musical vocal performance. Poetry, rhyme, "
+        "and references to songs or melody do not authorize singing. Explicitly keep "
+        "visible characters' lips naturally closed during narration; no lip-sync to "
+        "the narrator. Actual character dialogue is spoken, never sung. "
+        "A character shown in the scene and in an identity reference is the same person, "
+        "not an additional person. Use stable names, appearance and spatial anchors when "
+        "describing that person's action and speech. Do not turn narration, a new camera "
+        "angle, an alias, or another action into a new visible character. People mentioned "
+        "only in surrounding context do not enter this shot. Keep off-screen voices "
+        "off-screen and retain each dialogue line's actual speaker. "
         "\n\nGOAL STATE AND ACTION LIMIT: Treat the starting image as the current physical "
         "state, not a list of actions to reenact. Choose one concrete, visible goal state "
         "supported by the current excerpt. In the finished prompt, explicitly describe "
@@ -1532,6 +1546,20 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
         "For an introductory or static passage, the goal is to preserve the depicted "
         "state with subtle ambient motion. Express these constraints as concrete "
         "scene-specific motion and a held endpoint in the finished prompt."
+    )
+
+    prompt += (
+        "\n\nSOURCE-GROUNDED POSITION AND FINAL-STATE RULE: Use the current image and "
+        "the exact narrated segment to distinguish a small action in place from "
+        "locomotion or a change of location. Words such as caper, play, gesture, "
+        "or move do not by themselves authorize an entrance, descent, approach, "
+        "departure, jump to another location, or interaction with another subject. "
+        "When narration establishes that a subject remains, refuses to go, is safe, "
+        "or is beyond another subject's reach, keep those positions and that "
+        "relationship unchanged through the last frame. If the narrated action is "
+        "already complete or describes a settled state, use an ambient hold; do not "
+        "invent movement to make the clip busier. State concrete spatial anchors "
+        "and the unchanged final positions in the generated prompt."
     )
 
     from artifact_editor.images.source import SOURCE_WORKFLOW, describe_animation_source
@@ -1554,7 +1582,10 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
 
     from artifact_editor.chapter.plot_outline import ensure_plot_outline, shot_plot_context
     prompt += shot_plot_context(chapter, image_xml, outline=ensure_plot_outline(chapter), animation=True)
-    if prompt_generator is None:
+    if is_h3_base:
+        generate = (lambda request: llm.str_prompt(request, force=force, max_output_tokens=2048)) if prompt_generator is None else prompt_generator
+        animation_prompt = h3_prompt.rewrite_prompt(prompt, generate)
+    elif prompt_generator is None:
         animation_prompt = llm.str_prompt(prompt, force=force)
     else:
         animation_prompt = prompt_generator(prompt)
@@ -1920,6 +1951,10 @@ def create_animation(
     Use the metadata associated with this image in the book XML to create a
     animation based on the image and the image_xml metadata
     """
+    from artifact_editor.chapter.sound_effects import missing_sounds
+    if missing_sounds(chapter, image_xml):
+        raise ValueError('Missing sound')
+
     # dirtag = "animation"
 
     # image_index = int(image_index)

@@ -11,6 +11,10 @@ MIN_TRAINING_IMAGES = 30
 MAX_TRAINING_IMAGES = 50
 
 
+def minimum_images(draft):
+    return 5 if draft.get('character_tag') else MIN_TRAINING_IMAGES
+
+
 def directory(book, draft_id):
     from const import LIBRARY_DIR
     identity = str(UUID(draft_id))
@@ -39,6 +43,12 @@ def create(book, form):
         raise ValueError('Keep the name under 160 characters, concept under 4,000, and trigger under 100.')
     draft = {'id': str(uuid4()), 'name': name, 'concept': concept, 'trigger': trigger,
              'images': [], 'selected_source_images': [], 'status': 'draft', 'step': 2}
+    tag = form.get('character_tag', '').strip()
+    if tag:
+        from artifact_editor.characters.characters import get_book_character
+        if get_book_character(book, tag) is None:
+            raise ValueError('Choose a character from this book.')
+        draft.update(character_tag=tag, model='krea2')
     save(book, draft)
     return draft
 
@@ -76,6 +86,15 @@ def needs_caption(item, trigger):
     return not item.get('caption_generated') or not description.strip(' ,\n\t')
 
 
+def available_sources(book, draft):
+    """Character datasets may only select that character's training candidates."""
+    if draft.get('character_tag'):
+        from artifact_editor.characters.loras import candidates
+        return candidates(book, draft['character_tag'])
+    from artifact_editor.images.source import source_images
+    return source_images(book)
+
+
 def update(book, draft, step, form, character_catalog=None):
     character_catalog = character_catalog or {}
     if step == 1:
@@ -88,9 +107,9 @@ def update(book, draft, step, form, character_catalog=None):
     elif step == 2:
         from artifact_editor.images.source import source_image_path, source_images
         selected = list(dict.fromkeys(form.getlist('source_images')))
-        if not MIN_TRAINING_IMAGES <= len(selected) <= MAX_TRAINING_IMAGES:
-            raise ValueError('Select between 30 and 50 source images for training.')
-        available = set(source_images(book))
+        if not minimum_images(draft) <= len(selected) <= MAX_TRAINING_IMAGES:
+            raise ValueError(f'Select between {minimum_images(draft)} and 50 source images for training.')
+        available = set(available_sources(book, draft))
         if any(filename not in available for filename in selected):
             raise ValueError('A selected source image is no longer available.')
         folder = directory(book, draft['id']) / 'dataset'
@@ -153,7 +172,7 @@ def save_source_selection(book, draft, form, character_catalog=None):
     from artifact_editor.images.source import source_images
 
     selected = list(dict.fromkeys(form.getlist('source_images')))
-    available = set(source_images(book))
+    available = set(available_sources(book, draft))
     if len(selected) > MAX_TRAINING_IMAGES or any(filename not in available for filename in selected):
         raise ValueError('Invalid source image selection.')
     draft['selected_source_images'] = selected
@@ -166,8 +185,8 @@ def remove_image(book, draft, image_id, form, character_catalog):
     target = next((item for item in draft['images'] if item['id'] == image_id), None)
     if target is None:
         raise ValueError('Image is no longer in this dataset.')
-    if len(draft['images']) <= MIN_TRAINING_IMAGES:
-        raise ValueError('Keep at least 30 images in the training dataset.')
+    if len(draft['images']) <= minimum_images(draft):
+        raise ValueError(f'Keep at least {minimum_images(draft) if draft.get("character_tag") else 30} images in the training dataset.')
     kept = [dict(item) for item in draft['images'] if item['id'] != image_id]
     for item in kept:
         key = 'caption_' + item['id']

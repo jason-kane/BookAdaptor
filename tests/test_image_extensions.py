@@ -416,7 +416,8 @@ def test_changed_predecessor_marks_extension_stale(chapter, tmp_path, monkeypatc
     assert extensions.is_stale(chapter, image)
 
 
-def test_application_builds_extension_workflow_with_frame_and_group_references(chapter, tmp_path, monkeypatch):
+@pytest.mark.parametrize('prompt_override', [None, 'Exactly two physical characters.', 'repair'])
+def test_application_builds_extension_workflow_with_frame_and_group_references(chapter, tmp_path, monkeypatch, prompt_override):
     image = extensions.add_extension(chapter, 0, 'Cut to Bob.')
     frame, group = tmp_path / 'last.png', tmp_path / 'group.png'
     frame.write_bytes(b'final frame')
@@ -426,6 +427,8 @@ def test_application_builds_extension_workflow_with_frame_and_group_references(c
     # The scene helper import is needed even though extensions supply their own references.
     sys.modules['artifact_editor.chapter.scenes'].scene_image_path = Mock()
     monkeypatch.setitem(sys.modules, 'artifact_editor.loras', SimpleNamespace(image_selection=Mock(), apply_to_workflow=Mock()))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters', SimpleNamespace(get_book_catalog=lambda _: {}))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.characters.narrator', SimpleNamespace(narrator_is_character=lambda _: False))
     chapter.nice, chapter.chapterdir = 'test', 'chapter'
     chapter.get_image_frames = lambda image: int(image.get('frames', 0))
     chapter.get_image_filename = lambda image: str(group) if image.get('index') == '4' else None
@@ -434,12 +437,20 @@ def test_application_builds_extension_workflow_with_frame_and_group_references(c
         json=json, os=os, shutil=shutil, Path=Path, Tag=object, as_int=int, log=Mock(),
         const=SimpleNamespace(FPS=10, IMG_TARGET_WIDTH=1280, IMG_TARGET_HEIGHT=720,
             LIBRARY_DIR=str(tmp_path), COMFY_DIRS={'artifactserver': dirs, 'comfyui': dirs})))
-    result = build(chapter, image, str(ROOT / 'templates/ui.ref2i.extend_Extend Image.json'), force_name='result.json')
+    environment = {'PROMPT': prompt_override} if prompt_override else None
+    if prompt_override == 'repair':
+        environment['CAST_REPAIR_IMAGE'] = str(frame)
+    result = build(chapter, image, str(ROOT / 'templates/ui.ref2i.extend_Extend Image.json'), force_name='result.json',
+                   template_environment=environment)
     workflow = json.loads((tmp_path / result).read_text())
     nodes = {node.get('title'): node for node in workflow['nodes']}
-    assert nodes['PROMPT']['widgets_values'][0].startswith('Cut to Bob.')
-    assert '<image2> is an identity and setting reference only.' in nodes['PROMPT']['widgets_values'][0]
-    for slot in ('IMAGE_1', 'IMAGE_2'):
+    assert nodes['PROMPT']['widgets_values'][0].startswith(prompt_override or 'Cut to Bob.')
+    if prompt_override == 'repair':
+        assert 'IMAGE_2' not in nodes
+        assert len(json.loads(nodes['REFERENCE_IMAGES']['widgets_values'][0])) == 1
+    else:
+        assert '<image2> is an identity and setting reference only.' in nodes['PROMPT']['widgets_values'][0]
+    for slot in (('IMAGE_1',) if prompt_override == 'repair' else ('IMAGE_1', 'IMAGE_2')):
         assert (tmp_path / nodes[slot]['widgets_values'][0]).is_file()
     sampler = next(node for node in workflow['nodes'] if node['type'] == 'KSampler')
     assert sampler['widgets_values_named']['seed'] == 456
@@ -609,6 +620,31 @@ def test_redraw_rebuilds_each_animation_before_transforming_the_next_extension(r
     case.events.clear()
     assert extensions.redraw_extensions(case.chapter, 4) == {'images': [], 'animations': []}
     assert not case.events
+
+
+@pytest.mark.parametrize('external_edit', [False, True])
+def test_redraw_accepts_only_the_generated_retry_seed(replay_sequence, monkeypatch, external_edit):
+    case = replay_sequence
+    jobs = sys.modules['artifact_editor.images.jobs']
+    generate = jobs.generate_timeline_image
+
+    def retry(chapter, index, force):
+        image = chapter.get_image(index)
+        seed = str(int(image['extension_seed']) + 1)
+        image['extension_seed'] = seed
+        generate(chapter, index, force)
+        if external_edit:
+            image['extension_seed'] = str(int(seed) + 1)
+        return seed
+
+    monkeypatch.setattr(jobs, 'generate_timeline_image', retry)
+    if external_edit:
+        with pytest.raises(ValueError, match='branch changed'):
+            extensions.redraw_extensions(case.chapter, 4)
+    else:
+        result = extensions.redraw_extensions(case.chapter, 4)
+        assert result['images'] == [case.first['index'], case.second['index']]
+        assert not extensions.sequence_needs_redraw(case.chapter, case.root)
 
 
 def test_redraw_honors_selected_older_base_frame(replay_sequence):
@@ -881,3 +917,61 @@ def test_sequence_boundaries_can_move_repeatedly_without_reordering_images(chapt
     assert [str(p) for p in soup.find_all('phrase')] == original_phrases
     assert extension['sequence_parent'] == '4'
     assert image_timings(soup)[extension['index']]['frames'] == 30
+
+
+@pytest.mark.parametrize('selected', ['4', '8'])
+def test_extension_save_validates_selected_source_not_adjacent_image(chapter, selected):
+    import flask
+
+    image = extensions.add_extension(chapter, 0, 'Old prompt')
+    image['extension_source_image'] = '4'
+    unrelated = chapter.get_xml().new_tag('image', index='99')
+    image.insert_before(unrelated)
+    chapter.save_image = Mock()
+    route = load_function('src/artifact_editor/chapter/views.py', 'update_timeline_extension', dict(
+        g=SimpleNamespace(chapter=chapter), request=flask.request, flask=flask))
+    with Flask(__name__).test_request_context(method='POST', data={
+        'action': 'save', 'extension_prompt': 'Corrected shot.', 'extension_source_image': selected,
+    }):
+        result = route(int(image['index']))
+    if selected == '4':
+        assert 'Extension saved.' in result
+        assert image['extension_source_image'] == '4'
+        chapter.save_image.assert_called_once_with(image)
+    else:
+        assert 'Choose a source from an earlier image in this same sequence.' in result
+        chapter.save_image.assert_not_called()
+
+
+@pytest.mark.parametrize('action', ['generate', 'regenerate_description'])
+def test_extension_generate_queues_selected_branch_despite_unrelated_neighbor(chapter, monkeypatch, action):
+    import flask
+
+    image = extensions.add_extension(chapter, 0, 'Old prompt')
+    image['extension_source_image'] = '4'
+    image.insert_before(chapter.get_xml().new_tag('image', index='99'))
+    chapter.save_image = Mock()
+    chapter.author, chapter.title, chapter.number, chapter.language = SimpleNamespace(name='Author'), 'Book', 1, 'english'
+    asset = Mock()
+    monkeypatch.setattr(extensions, 'source_asset', asset)
+    monkeypatch.setitem(sys.modules, 'worker_startup', SimpleNamespace(ensure_worker_services=Mock()))
+    client, enqueue = Mock(), Mock()
+    monkeypatch.setitem(sys.modules, 'redis', SimpleNamespace(Redis=Mock(return_value=client)))
+    route = load_function('src/artifact_editor/chapter/views.py', 'update_timeline_extension', dict(
+        g=SimpleNamespace(chapter=chapter), request=flask.request, flask=flask,
+        os=os, enqueue_task=enqueue, PRIORITY_QUEUE='priority'))
+    with Flask(__name__).test_request_context(method='POST', data={
+        'action': action, 'extension_prompt': 'Corrected shot.', 'extension_source_image': '4',
+    }):
+        result = route(int(image['index']))
+    task = enqueue.call_args.args[2]
+    assert task['image_index'] == int(image['index'])
+    if action == 'generate':
+        assert 'Extension image queued.' in result
+        asset.assert_called_once_with(chapter, image, 'displayed_end', '4')
+        assert task['action'] == 'timeline_image' and task['provider'] == 'comfyui'
+    else:
+        assert 'Transformation description queued.' in result
+        asset.assert_not_called()
+        assert task['action'] == 'timeline_extension_description' and task['provider'] == 'llama'
+        assert task['expected_settings']['extension_prompt'] == 'Corrected shot.'

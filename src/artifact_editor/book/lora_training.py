@@ -34,7 +34,7 @@ def training_config(book, draft):
     folder = wizard.directory(book, draft['id']).resolve()
     name = 'book_lora_' + draft['id'].replace('-', '')
     steps = training_steps(len(draft['images']))
-    return {'job': 'extension', 'config': {'name': name, 'process': [{
+    result = {'job': 'extension', 'config': {'name': name, 'process': [{
         'type': 'sd_trainer', 'training_folder': str(folder / 'output'), 'device': 'cuda:0',
         'trigger_word': draft['trigger'],
         'network': {'type': 'lora', 'linear': 32, 'linear_alpha': 32},
@@ -57,6 +57,13 @@ def training_config(book, draft):
                    'height': 1024, 'guidance_scale': 1, 'sample_steps': 9,
                    'prompts': [draft['trigger'] + ', ' + draft['concept']]},
     }]}}
+    if draft.get('model') == 'krea2':
+        process = result['config']['process'][0]
+        process['model'].update(name_or_path='krea/Krea-2-Raw', arch='krea2')
+        process['model'].pop('assistant_lora_path', None)
+        process['train'].update(timestep_type='linear', lr=.0001, cache_text_embeddings=True)
+        process['sample'].update(guidance_scale=3.5, sample_steps=52)
+    return result
 
 
 def reconcile_trainer():
@@ -94,12 +101,18 @@ def _enqueue(book, draft_id):
         draft = wizard.load(book, draft_id)
         if draft['status'] in (*ACTIVE, 'complete'):
             return draft
-        if not wizard.MIN_TRAINING_IMAGES <= len(draft['images']) <= wizard.MAX_TRAINING_IMAGES:
-            raise ValueError('Training requires between 30 and 50 source images.')
+        if not wizard.minimum_images(draft) <= len(draft['images']) <= wizard.MAX_TRAINING_IMAGES:
+            raise ValueError(f'Training requires between {wizard.minimum_images(draft)} and 50 source images.')
         if draft.get('step') != 4 or not draft['images'] or any(not i['caption'].strip() for i in draft['images']):
             raise ValueError('Complete all captions before training.')
+        if draft.get('character_tag'):
+            from artifact_editor.characters.characters import get_book_character
+            if draft.get('model') != 'krea2' or get_book_character(book, draft['character_tag']) is None:
+                raise ValueError('The Krea 2 character for this dataset is no longer available.')
         folder = wizard.directory(book, draft_id)
         for item in draft['images']:
+            if draft.get('character_tag') and draft['trigger'] not in item['caption']:
+                item['caption'] = draft['trigger'] + ', ' + item['caption']
             image = folder / 'dataset' / item['filename']
             if not image.is_file():
                 raise ValueError('A reference image is missing. Add it again before training.')
@@ -121,6 +134,24 @@ def gpu_available():
     return not result.stdout.strip()
 
 
+def attach_character_lora(bookdir, tag, filename):
+    """Attach a trained adapter without importing UI or inference dependencies."""
+    from sqlalchemy import select
+    from artifact_editor.db import session_scope
+    from artifact_editor.db.models import Author, Book, Character
+
+    parts = Path(bookdir).parts
+    if len(parts) < 2 or Path(bookdir).is_absolute() or '..' in parts:
+        raise ValueError('Invalid training book directory.')
+    with session_scope() as db:
+        character = db.scalar(select(Character).join(Book).join(Author).where(
+            Author.name == parts[0], Book.title == '/'.join(parts[1:]),
+            Character.tag == tag).with_for_update(of=Character))
+        if character is None:
+            raise ValueError('The character was deleted before training completed.')
+        character.attributes = {**(character.attributes or {}), 'krea2_lora': filename}
+
+
 def register(book, draft):
     import const
     from artifact_editor import config
@@ -137,10 +168,25 @@ def register(book, draft):
     shutil.copyfile(output, temporary)
     os.replace(temporary, destination)
     destination.with_name(filename + '.json').write_text(json.dumps({
-        'name': draft['name'], 'model': 'z-image-turbo', 'weight': 1,
+        'name': draft['name'], 'model': draft.get('model', 'z-image-turbo'), 'weight': 1,
+        'bookdir': str(book.bookdir), 'character_tag': draft.get('character_tag'),
         'trigger_words': [draft['trigger']], 'training_draft': draft['id'],
         'trainer': 'ostris/ai-toolkit'}, indent=2))
     from artifact_editor.loras import catalog
+    if draft.get('character_tag'):
+        attach_character_lora(book.bookdir, draft['character_tag'], filename)
+        catalog('krea2')
+        draft.update(status='complete', completed_at=time.time(), filename=filename, gpu_handoff_pending=True)
+        for key in ('error', 'failed_at', 'traceback'):
+            draft.pop(key, None)
+        wizard.save(book, draft)
+        try:
+            from artifact_editor.characters.reference_sheets import queue_sheet
+            queue_sheet(book, draft)
+        except Exception as error:
+            draft.update(minimax_sheet_state='failed', minimax_sheet_error=str(error))
+        wizard.save(book, draft)
+        return
     existing_same_name = {
         item['filename'] for item in catalog()
         if item['filename'] != filename
@@ -173,7 +219,7 @@ def register(book, draft):
         linked = [name for name in linked if name not in existing_same_name]
         style.style['loras'] = json.dumps(list(dict.fromkeys([*linked, filename])))
         style.save_to_redis()
-    draft.update(status='complete', completed_at=time.time(), filename=filename)
+    draft.update(status='complete', completed_at=time.time(), filename=filename, gpu_handoff_pending=True)
     for key in ('error', 'failed_at', 'traceback'):
         draft.pop(key, None)
     wizard.save(book, draft)
@@ -196,12 +242,48 @@ def training_failure_details(folder):
         return None, ''
 
 
+def return_gpu_after_training(book, draft, client):
+    """Durably request the normal GPU handoff after the training subprocess exits."""
+    if client is None or draft.get('status') != 'complete' or not draft.get('gpu_handoff_pending'):
+        return
+    try:
+        from gpu_service import queue_manual_switch
+        active = client.get('gpu:active-service')
+        if isinstance(active, bytes):
+            active = active.decode()
+        if active == 'training':
+            # Reuse the shared serial handoff, including progress and API readiness.
+            # An existing user switch takes precedence over this default return.
+            queue_manual_switch(client, 'comfyui')
+        draft.pop('gpu_handoff_pending', None)
+        wizard.save(book, draft)
+    except Exception as error:
+        # Keep the adapter complete and retry the handoff on the next worker scan.
+        print(f'ComfyUI handoff pending after LoRA training: {error}', flush=True)
+
+
+def training_mode_ready(client):
+    """Do not start another adapter while the completed one's handoff is queued."""
+    from gpu_service import GPU_SWITCH_REQUEST_KEY, TRANSITION_KEY
+    return (client.get('gpu:active-service') == 'training'
+            and not client.exists(GPU_SWITCH_REQUEST_KEY)
+            and not client.exists(TRANSITION_KEY))
+
+
 def run_job(book, draft_id, toolkit, client=None):
     with locked(book, draft_id):
         draft = wizard.load(book, draft_id)
         if draft['status'] not in ('queued', 'waiting_for_gpu'):
             return
         try:
+            folder = wizard.directory(book, draft_id)
+            job_name = training_config(book, draft)['config']['name']
+            final_adapter = folder / 'output' / job_name / (job_name + '.safetensors')
+            if final_adapter.is_file() and final_adapter.stat().st_size:
+                register(book, draft)
+                return_gpu_after_training(book, draft, client)
+                publish_training_event(client, book)
+                return
             if not gpu_available():
                 draft['status'] = 'waiting_for_gpu'
                 wizard.save(book, draft)
@@ -231,6 +313,7 @@ def run_job(book, draft_id, toolkit, client=None):
                     stop_watcher.set()
                     watcher.join()
             register(book, draft)
+            return_gpu_after_training(book, draft, client)
             publish_training_event(client, book)
         except Exception as error:
             summary, details = training_failure_details(wizard.directory(book, draft_id))
@@ -254,19 +337,31 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         recovered = False
         while True:
-            for path in sorted(root.glob('*/*/lora_training/*/draft.json')):
+            paths = sorted(root.glob('*/*/lora_training/*/draft.json'))
+            # Retry persisted completion handoffs before admitting any new training.
+            handoff_pending = False
+            for path in paths:
+                try:
+                    if json.loads(path.read_text()).get('gpu_handoff_pending'):
+                        handoff_pending = True
+                except (OSError, ValueError):
+                    handoff_pending = True
+            for path in paths:
                 book = SimpleNamespace(bookdir=str(path.parents[2].relative_to(root)))
                 try:
                     draft = wizard.load(book, path.parent.name)
                     if not recovered and draft['status'] == 'training':
                         draft.update(status='failed', failed_at=time.time(), error='Training worker restarted. Retry training; saved checkpoints remain in the output folder.')
                         wizard.save(book, draft)
-                    if client.get('gpu:active-service') == 'training' and draft['status'] in ('queued', 'waiting_for_gpu'):
+                    return_gpu_after_training(book, draft, client)
+                    if not handoff_pending and training_mode_ready(client) and draft['status'] in ('queued', 'waiting_for_gpu'):
                         run_job(book, draft['id'], toolkit, client)
+                        if wizard.load(book, draft['id']).get('status') == 'complete':
+                            handoff_pending = True
                 except (ValueError, OSError) as error:
                     print(f'Cannot process LoRA draft {path}: {error}', flush=True)
             recovered = True
-            if not any(entry['state'] in ('queued', 'running') for entry in queue_entries(root)):
+            if not handoff_pending and not any(entry['state'] in ('queued', 'running') for entry in queue_entries(root)):
                 try:
                     reconcile_trainer()
                 except Exception as error:
@@ -338,7 +433,7 @@ def queue_entries(library_dir=None, now=None, bookdir=None):
             message = {'queued': 'Waiting for the local AI Toolkit worker',
                        'waiting_for_gpu': 'Waiting for the GPU to be released',
                        'training': 'Training LoRA with AI Toolkit',
-                       'complete': 'LoRA trained and selected for this book',
+                       'complete': 'LoRA trained and selected for this character' if draft.get('character_tag') else 'LoRA trained and selected for this book',
                        'failed': draft.get('error') or 'LoRA training failed'}[status]
             percent = 100 if status == 'complete' else 0
             progress = training_progress(path.parent) if status == 'training' else {}

@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% block title %}<title>Create LoRA · {{ title }}</title>{% endblock %}
+{% set min_training_images = 5 if draft and draft.get('character_tag') else 30 %}
 {% block scripts %}
-<script defer src="/static/js/styler-samples.js?v=completion-audio-2" data-styler-websocket="{{ websocket_url().replace('/ws', '/styler-ws') }}"></script>
-<script src="/static/js/lora-wizard.js?v=source-selection-autosave-1" defer></script>
+<script defer src="/static/js/lora-live.js?v=3"></script>
+<script defer src="/static/js/styler-samples.js?v=llama-description-1" data-styler-websocket="{{ websocket_url().replace('/ws', '/styler-ws') }}"></script>
+<script src="/static/js/lora-wizard.js?v=websocket-3" defer></script>
 {% endblock %}
 {% block styles %}
 <link rel="stylesheet" href="/static/styles/gpu-queue.css?v=dual-llama-1">
@@ -44,13 +46,10 @@
 {% block body %}
 <main id="lora-wizard" class="lora-wizard wa-stack"
     data-last-modified-image="{{ draft.get('last_modified_image_id', '') if draft else '' }}"
-    {% if draft and (draft.status in ('queued', 'waiting_for_gpu', 'training') or (step == 3 and draft.get('caption_state') in ('queued', 'running'))) %}
-    hx-get="{{ book.set_book_metadata_url }}loras/new?draft={{ draft.id }}&amp;step={{ step }}"
-    hx-trigger="every 5s" hx-select="#lora-wizard" hx-swap="outerHTML"
-    hx-on:htmx:before-request="if (document.activeElement?.closest('#lora-add-character-form')) event.preventDefault()"
-    {% endif %}>
+    {% if draft %}data-live-url="{{ websocket_url('/lora-wizard-ws?' ~ {'author': book.author.name, 'title': book.title, 'draft': draft.id}|urlencode) }}"
+    data-status="{{ draft.status }}" data-caption-state="{{ draft.get('caption_state', '') }}"{% endif %}>
     <div><wa-button href="{{ book.bookurl }}">Back to book</wa-button></div>
-    <h2>Create a Z-Image Turbo LoRA</h2>
+    <h2>Create a {{ 'Krea 2 character' if (draft or values).get('character_tag') else 'Z-Image Turbo' }} LoRA</h2>
     <p>Teach a consistent style, character, or concept for {{ title }}.</p>
     <ol class="lora-steps" aria-label="Creation steps">
         {% for label in steps %}<li {% if loop.index == step %}aria-current="step"{% endif %}>{{ loop.index }}. {{ label }}</li>{% endfor %}
@@ -75,6 +74,8 @@
     <form method="post" class="wa-stack" {% if step == 2 and draft %}data-source-selection-autosave action="{{ book.set_book_metadata_url }}loras/new?draft={{ draft.id }}&amp;step=2"{% endif %}>
     {% if step == 1 %}
         <h3>1. Define your concept</h3>
+        {% if values.get('character_tag') %}<input type="hidden" name="character_tag" value="{{ values.character_tag }}">
+        <p>This adapter belongs to {{ values.character_tag }} and will be used only for that character in Krea 2 images.</p>{% endif %}
         <wa-input name="name" label="LoRA name" value="{{ values.get('name', '') }}" maxlength="160" required></wa-input>
         <wa-textarea name="concept" label="What should this LoRA learn?" maxlength="4000"
             hint="Describe the style, character, or visual concept you want to reproduce."
@@ -82,13 +83,13 @@
         <wa-input name="trigger" label="Trigger word" maxlength="100" value="{{ values.get('trigger', '') }}"
             hint="A distinctive word or phrase to include in captions and future image prompts." required></wa-input>
     {% elif step == 2 %}
-        <h3>2. Choose book source images</h3>
-        <p>{{ source_images|length }} images found in this book’s source directory, including its subdirectories. Choose 30–50 images. The first 50 are selected initially; uncheck extras or select replacements.</p>
+        <h3>2. Choose {{ 'character training' if draft.get('character_tag') else 'book source' }} images</h3>
+        <p>{{ source_images|length }} {{ 'training images for this character.' if draft.get('character_tag') else 'images found in this book’s source directory, including its subdirectories.' }} Choose {{ min_training_images }}–50 images. The first 50 are selected initially; uncheck extras or select replacements.</p>
         <p id="lora-source-selection-count" role="status" aria-live="polite"></p>
         {% if not source_images %}
             <wa-callout variant="neutral">No images found in this book’s source directory. Add illustrations there, then reload this page.</wa-callout>
-        {% elif source_images|length < 30 %}
-            <wa-callout variant="warning">At least 30 source images are required; this book currently has {{ source_images|length }}.</wa-callout>
+        {% elif source_images|length < min_training_images %}
+            <wa-callout variant="warning">At least {{ min_training_images }} source images are required; this book currently has {{ source_images|length }}.</wa-callout>
         {% endif %}
         <div class="lora-references">
             {% for filename in source_images %}<div class="lora-reference wa-stack">
@@ -105,12 +106,14 @@
     {% elif step == 3 %}
         <h3>3. Review automatic captions</h3>
         <p>Qwen3.5 captions the selected images locally and includes “{{ draft.trigger }}”. You can edit the results after captioning finishes. Selected characters are included as [NAME] tags in training captions.</p>
+        <div id="lora-live-caption-status" role="status">
         {% if draft.get('caption_state') in ('queued', 'running') %}
             <wa-callout variant="neutral">{{ 'Queued for local Qwen captioning.' if draft.caption_state == 'queued' else 'Generating captions with local Qwen.' }}
                 {{ draft.images|selectattr('caption_generated')|list|length }} of {{ draft.images|length }} captions saved. This page updates automatically.</wa-callout>
         {% elif draft.get('caption_state') == 'failed' %}
             <wa-callout variant="danger">{{ draft.caption_error }} Completed captions are saved.</wa-callout>
         {% endif %}
+        </div>
         <div class="lora-references">
             {% for image in draft.images %}<div class="lora-reference wa-stack" id="lora-image-{{ image.id }}"
                 data-lora-image="{{ image.id }}"
@@ -152,10 +155,11 @@
                 <p>{{ caption_text(image) }}</p>
             </div>{% endfor %}
         </div>
-        <p>Trainer: Ostris AI Toolkit · Local GPU · Z-Image Turbo</p>
-        <p>{{ training_steps }} steps · LoRA rank 32 · 768×768 square crops · cached latents and text embeddings · Adafactor at 0.0003 · transformer layers offloaded to CPU</p>
+        <p>Trainer: Ostris AI Toolkit · Local GPU · {{ 'Krea 2 RAW → Krea 2 Turbo' if draft.get('model') == 'krea2' else 'Z-Image Turbo' }}</p>
+        <p>{{ training_steps }} steps · LoRA rank 32 · 768×768 square crops · cached latents and text embeddings · Adafactor at {{ '0.0001' if draft.get('model') == 'krea2' else '0.0003' }} · transformer layers offloaded to CPU</p>
+        <div id="lora-live-training" data-task-timing-ignore>
         {% if draft.status == 'complete' %}
-            <wa-callout variant="success">Training complete. {{ draft.name }} is available in the catalog and selected for this book.</wa-callout>
+            <wa-callout variant="success">Training complete. {{ draft.name }} is available in the catalog and selected for {{ 'this character' if draft.get('character_tag') else 'this book' }}.</wa-callout>
         {% elif draft.status == 'failed' %}
             <wa-callout variant="danger">Training failed: {{ draft.error }} Your dataset is saved; you can retry.</wa-callout>
         {% elif draft.status == 'training' %}
@@ -169,11 +173,12 @@
         {% else %}
             <p>Your dataset and captions are ready. Training runs locally and may download the base model and training adapter on first use.</p>
         {% endif %}
+        </div>
         <wa-button href="{{ book.set_book_metadata_url }}loras/drafts/{{ draft.id }}/log" target="_blank">View training log</wa-button>
     {% endif %}
         <div class="wa-cluster">
             {% if step > 1 and draft.status not in ('queued', 'waiting_for_gpu', 'training', 'complete') and draft.get('caption_state') not in ('queued', 'running') %}<wa-button href="{{ book.set_book_metadata_url }}loras/new?draft={{ draft.id }}&amp;step={{ step - 1 }}">Back</wa-button>{% endif %}
-            {% if step < 4 %}<wa-button {% if step == 2 %}id="lora-select-source-submit"{% endif %} type="submit" variant="brand" {% if (step == 2 and source_images|length < 30) or (draft and draft.get('caption_state') in ('queued', 'running')) %}disabled{% endif %}>{{ 'Review dataset' if step == 3 else 'Use selected images' if step == 2 else 'Continue' }}</wa-button>
+            {% if step < 4 %}<wa-button {% if step == 2 %}id="lora-select-source-submit" data-min-images="{{ min_training_images }}"{% endif %} type="submit" variant="brand" {% if (step == 2 and source_images|length < min_training_images) or (draft and draft.get('caption_state') in ('queued', 'running')) %}disabled{% endif %}>{{ 'Review dataset' if step == 3 else 'Use selected images' if step == 2 else 'Continue' }}</wa-button>
             {% else %}<wa-button type="submit" variant="brand" {% if draft.status in ('queued', 'waiting_for_gpu', 'training', 'complete') %}disabled{% endif %}>{{ 'Retry training' if draft.status == 'failed' else 'Train LoRA' }}</wa-button>{% endif %}
         </div>
     </form>

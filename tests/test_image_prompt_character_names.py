@@ -121,7 +121,7 @@ def test_book_name_and_appearance_history_work_without_character_file(prompt_bui
     assert 'The focus is Jack Pumpkinhead.' in image['prompt']
     assert 'A wooden body wearing a fresh green coat.' in image['prompt']
     assert 'Jack Pumpkinhead' in image['prompt'] and 'Old default.' not in image['prompt']
-    prompt_builder.timeline.assert_called_once_with(catalog['Jack_Pumpkinhead'], 2, 19)
+    prompt_builder.timeline.assert_called_once_with(catalog['Jack_Pumpkinhead'], 2, 19, bookdir='Book')
 
 
 def test_short_tag_does_not_expand_inside_an_existing_display_name(prompt_builder):

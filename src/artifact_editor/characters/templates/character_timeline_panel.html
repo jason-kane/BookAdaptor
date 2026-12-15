@@ -1,12 +1,16 @@
 <div id="character-timeline-panel" class="wa-stack">
     {% if timeline_message %}<p role="status">{{ timeline_message }}</p>{% endif %}
-    <p>Appearance changes take effect at the selected phrase and continue until the next change.</p>
+    {% set independent = chapter.config is defined and chapter.config.get('vignette_chapters') %}
+    <p>Appearance changes take effect at the selected phrase and continue until the next change{% if independent %} or the end of this chapter{% endif %}.</p>
     {% for tag, character in characters.items() if tag != 'Narrator' %}
     <details class="wa-stack"{% if active_character == tag %} open{% endif %}>
         <summary><strong>{{ character.name }}</strong> <small>({{ tag }})</small></summary>
         <p><strong>Starting appearance in this chapter:</strong> {{ starting_descriptions.get(tag) or 'No baseline description yet.' }}</p>
         {% set invalid_descriptions = ['No description found.', 'No baseline description yet.'] %}
         {% set history = character.get('description_timeline', [])|rejectattr('description', 'in', invalid_descriptions)|sort(attribute='chapter') %}
+        {% if independent %}
+        {% set history = history|selectattr('chapter', 'equalto', chapter.number)|list %}
+        {% endif %}
         {% if history %}
         <details class="wa-stack character-appearance-history"{% if active_character == tag %} open{% endif %}>
             <summary>Appearance change history ({{ history|length }})</summary>

@@ -1,4 +1,5 @@
 import glob
+from datetime import datetime, timezone
 from html import escape
 import io
 import json
@@ -99,7 +100,7 @@ def base(embedded=False, extraction_message=""):
             chapter=g.chapter,
             characters=book_characters,
             starting_descriptions={
-                tag: characters.character_description_at(record, g.chapter.number, -1)
+                tag: characters.character_description_at(record, g.chapter.number, -1, bookdir=g.chapter.bookdir)
                 for tag, record in book_characters.items()
             },
         )
@@ -223,7 +224,7 @@ def save_character_timeline_event(character_tag):
         timeline_message="Appearance change saved.",
         characters=(book_characters := characters.get_book_catalog(g.chapter)),
         starting_descriptions={
-            tag: characters.character_description_at(record, g.chapter.number, -1)
+            tag: characters.character_description_at(record, g.chapter.number, -1, bookdir=g.chapter.bookdir)
             for tag, record in book_characters.items()
         },
     )
@@ -238,7 +239,7 @@ def extract_character_timeline(character_tag):
         chapter=g.chapter,
         characters=book_characters,
         starting_descriptions={
-            tag: characters.character_description_at(record, g.chapter.number, -1)
+            tag: characters.character_description_at(record, g.chapter.number, -1, bookdir=g.chapter.bookdir)
             for tag, record in book_characters.items()
         },
     )
@@ -255,7 +256,7 @@ def delete_character_timeline_event(character_tag, phrase_index):
         timeline_message="Incorrect appearance change deleted.",
         characters=(book_characters := characters.get_book_catalog(g.chapter)),
         starting_descriptions={
-            tag: characters.character_description_at(record, g.chapter.number, -1)
+            tag: characters.character_description_at(record, g.chapter.number, -1, bookdir=g.chapter.bookdir)
             for tag, record in book_characters.items()
         },
     )
@@ -342,13 +343,31 @@ def generate_description(character_tag):
     """
     Extract a character description from matching passages across the book.
     """
-    description = characters.generate_description(g.chapter, character_tag)
+    if characters.get_book_character(g.chapter, character_tag) is None:
+        return "Character not found.", 404
+    try:
+        description = characters.generate_description(g.chapter, character_tag)
+    except ValueError as exc:
+        return escape(str(exc)), 400
+    except Exception:
+        log.exception('Character text extraction failed', character_tag=character_tag)
+        return 'Unable to extract the description. Existing notes and design were kept.', 502
+    return (htmx.character_description_response(g.chapter, character_tag, description)
+            + htmx.character_design_panel(g.chapter, character_tag, oob=True))
 
-    return htmx.character_description_response(
-        g.chapter,
-        character_tag,
-        description,
-    )
+
+@bp.post('<character_tag>/actions/update_visual_design')
+def update_visual_design(character_tag):
+    character = characters.get_book_character(g.chapter, character_tag)
+    if character is None:
+        return 'Character not found.', 404
+    design = request.form.get('visual_design', '').strip()
+    enabled = request.form.get('visual_design_enabled') == 'true'
+    if enabled and not design:
+        return 'Enter a visual design before using it for reference images.', 400
+    character = characters.update_book_character(g.chapter, character_tag, {
+        'attributes': {'visual_design': design, 'visual_design_enabled': enabled}})
+    return htmx.character_design_panel(g.chapter, character_tag, character)
 
 
 @bp.route("<character_tag>/actions/describe_from_image", methods=["POST"])
@@ -419,13 +438,12 @@ def fanciful_description(character_tag):
     """
     Generate a fanciful description for the character loosely based on the entire chapter.
     """
-    description = characters.fanciful_description(g.chapter, character_tag)
+    try:
+        description = characters.fanciful_description(g.chapter, character_tag, request.form.get('description'))
+    except ValueError as exc:
+        return escape(str(exc)), 400
 
-    return htmx.character_description_response(
-        g.chapter,
-        character_tag,
-        description,
-    )
+    return htmx.character_design_panel(g.chapter, character_tag)
 
 
 # remove_voice_weights
@@ -1124,7 +1142,14 @@ def open_workflow(character_tag):
     if character is None:
         return 'Character not found', 404
     try:
-        return redirect(open_reference_workflow('characters', request.args.get('description', character.get('description', ''))))
+        from .text_description import reference_description
+        description = request.args.get('description', character.get('description', '')).strip()
+        if character.get('visual_design_enabled') is True and character.get('visual_design', '').strip():
+            description = reference_description({**character.as_dict(), 'description': description})
+        return redirect(open_reference_workflow(
+            'characters', description, chapter=g.chapter,
+            character_tag=character_tag if request.args.get('lora_enabled') == 'true' else None,
+        ))
     except ValueError as exc:
         return str(exc), 400
 
@@ -1155,3 +1180,159 @@ def regenerate_audio(character_tag):
         client.close()
     return htmx.regenerate_audio_control(chapter, tag,
         "Queued for all chapters. Progress appears in the CPU task queue. Rebuild videos when complete.")
+
+
+@bp.get('/<character_tag>/minimax-reference.png')
+def minimax_reference_sheet(character_tag):
+    from pathlib import Path
+    character = characters.get_book_character(g.chapter, character_tag)
+    if character is None:
+        abort(404)
+    field = 'minimax_portrait_sheet' if request.args.get('portrait') == '1' else 'minimax_reference_sheet'
+    relative = character.get(field)
+    if not relative:
+        abort(404)
+    root = (Path(const.LIBRARY_DIR) / g.chapter.bookdir).resolve()
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root / 'characters' / 'minimax') or not path.is_file():
+        abort(404)
+    return send_file(path, mimetype='image/png')
+
+
+@bp.delete('/<character_tag>/lora/images/<path:filename>')
+def delete_character_lora_image(character_tag, filename):
+    """Delete only a review candidate owned by this character."""
+    from . import loras
+    from artifact_editor.images.source import source_image_path
+    character = characters.get_book_character(g.chapter, character_tag)
+    if character is None:
+        abort(404)
+    if filename not in loras.candidates(g.chapter, character_tag):
+        return {'error': 'Choose an image belonging to this character.'}, 404
+    try:
+        source_image_path(g.chapter, filename).unlink()
+    except (ValueError, FileNotFoundError) as exc:
+        return {'error': str(exc)}, 404
+    from . import lora_dataset
+    try:
+        status = lora_dataset.ensure(g.chapter, character_tag, retry=True) if lora_dataset.configured(character) else {'state': 'idle'}
+    except (ValueError, FileNotFoundError) as exc:
+        status = {'state': 'failed', 'message': str(exc)}
+    lora_dataset.notify(g.chapter, character_tag)
+    return {'deleted': filename, 'generation': status}
+
+
+@bp.route('/<character_tag>/lora', methods=['GET', 'POST'])
+def character_lora(character_tag):
+    """Review identities and train a book-owned character adapter."""
+    from pathlib import Path
+    from uuid import uuid4
+    from . import loras, lora_dataset
+    from .text_description import reference_description
+    from artifact_editor.images.source import source_images, source_image_path
+    from artifact_editor.book import lora_wizard
+    character = characters.get_book_character(g.chapter, character_tag)
+    if character is None:
+        abort(404)
+    error = None
+    job_id = request.args.get('job', '')
+    if request.method == 'GET' and request.args.get('job_status') == '1':
+        from artifact_editor.book.lora_live import character_snapshot
+        return character_snapshot(g.chapter, character_tag), 200, {'Cache-Control': 'no-store'}
+    try:
+        if request.method == 'POST':
+            action = request.form.get('action')
+            if action in ('set_size', 'fill_missing', 'generate'):
+                if action == 'set_size' or not lora_dataset.configured(character):
+                    target = int(request.form.get('size', request.form.get('count', '30')))
+                    if target not in lora_dataset.SIZES:
+                        raise ValueError('Choose a LoRA Size from 5 to 50 in steps of 5.')
+                    characters.update_book_character(g.chapter, character_tag,
+                        {'attributes': {'krea2_lora_size': target}})
+                status = lora_dataset.ensure(g.chapter, character_tag, retry=action != 'fill_missing')
+                lora_dataset.notify(g.chapter, character_tag)
+                return status
+            if action == 'minimax_sheet':
+                from .reference_sheets import queue_sheet
+                from artifact_editor.book import lora_training
+                from pathlib import Path
+                adapter = character.get('krea2_lora')
+                draft_path = next((path for path in (Path(const.LIBRARY_DIR) / g.chapter.bookdir / 'lora_training').glob('*/draft.json')
+                    if json.loads(path.read_text()).get('filename') == adapter
+                    and json.loads(path.read_text()).get('character_tag') == character_tag), None)
+                if draft_path is None:
+                    raise ValueError('Complete a character LoRA before generating the MiniMax sheet.')
+                with lora_training.locked(g.chapter, draft_path.parent.name):
+                    draft = lora_wizard.load(g.chapter, draft_path.parent.name)
+                    queue_sheet(g.chapter, draft)
+                    lora_wizard.save(g.chapter, draft)
+                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
+            if action == 'choose':
+                filename = request.form.get('reference', '')
+                if filename not in loras.candidates(g.chapter, character_tag):
+                    raise ValueError('Choose an image belonging to this character.')
+                selected = source_image_path(g.chapter, filename)
+                root = Path(const.LIBRARY_DIR) / g.chapter.bookdir
+                from filelock import FileLock
+                with FileLock(str(root / '.character-references.lock')):
+                    destinations = {root / 'characters' / (character_tag + '.png'),
+                                    Path(const.LIBRARY_DIR) / g.chapter.chapterdir / 'characters' / (character_tag + '.png')}
+                    destinations.update((root / 'chapter').glob('*/characters/' + character_tag + '.png'))
+                    for destination in destinations:
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(selected, destination)
+                    characters.register_character_reference(g.chapter, character_tag,
+                                                             root / 'characters' / (character_tag + '.png'))
+                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
+            if action == 'train':
+                from werkzeug.datastructures import MultiDict
+                selected = list(dict.fromkeys(request.form.getlist('source_images')))
+                if not 5 <= len(selected) <= lora_wizard.MAX_TRAINING_IMAGES:
+                    raise ValueError('Choose 5–50 reviewed images of this character before training.')
+                available = set(loras.candidates(g.chapter, character_tag))
+                if any(filename not in available for filename in selected):
+                    raise ValueError('A selected image is unavailable.')
+                trigger = 'ba_char_' + uuid4().hex[:16]
+                draft = lora_wizard.create(g.chapter, {
+                    'name': character.get('name', character_tag) + ' · Krea 2',
+                    'concept': reference_description(character) or character.get('name', character_tag),
+                    'trigger': trigger, 'character_tag': character_tag})
+                form = MultiDict([('source_images', filename) for filename in selected]
+                                 + [('characters_' + filename, character_tag) for filename in selected])
+                lora_wizard.update(g.chapter, draft, 2, form, characters.get_book_catalog(g.chapter))
+                from artifact_editor.book import lora_captioning
+                lora_captioning.enqueue(g.chapter, draft['id'])
+                return redirect(url_for('library.book.lora_creation_wizard',
+                                        author=g.chapter.author.name, title=g.chapter.title, draft=draft['id'], step=3))
+            if action == 'adapter':
+                filename = request.form.get('adapter', '')
+                from artifact_editor.loras import catalog
+                allowed = {item['filename'] for item in catalog('krea2')
+                           if item.get('bookdir') == str(g.chapter.bookdir) and item.get('character_tag') == character_tag}
+                if filename and filename not in allowed:
+                    raise ValueError('Choose a completed adapter for this character.')
+                characters.update_book_character(g.chapter, character_tag, {'attributes': {'krea2_lora': filename}})
+                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
+            raise ValueError('Unknown character image action.')
+    except (ValueError, FileNotFoundError) as exc:
+        if request.form.get('action') in ('set_size', 'fill_missing', 'generate'):
+            return {'error': str(exc)}, 400
+        error = str(exc)
+    from artifact_editor.loras import catalog
+    drafts = []
+    for path in (Path(const.LIBRARY_DIR) / g.chapter.bookdir / 'lora_training').glob('*/draft.json'):
+        draft = json.loads(path.read_text())
+        if draft.get('character_tag') == character_tag:
+            drafts.append(draft)
+    training_dates = {
+        draft['filename']: datetime.fromtimestamp(draft['completed_at'], timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+        for draft in drafts if draft.get('filename') and draft.get('completed_at')
+    }
+    return render_template('character_lora.html', training_dates=training_dates, chapter=g.chapter, author=g.chapter.author,
+                           title=g.chapter.title, section='characters', character=character,
+                           character_tag=character_tag, images=lora_dataset.images(g.chapter, character_tag, character),
+                           generated=set(loras.candidates(g.chapter, character_tag)),
+                           adapters=[item for item in catalog('krea2') if item.get('bookdir') == str(g.chapter.bookdir)
+                                     and item.get('character_tag') == character_tag],
+                           drafts=drafts, error=error, job_id=job_id, dataset_size=lora_dataset.size(character),
+                           dataset_configured=lora_dataset.configured(character))

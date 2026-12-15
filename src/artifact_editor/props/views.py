@@ -77,6 +77,43 @@ def image(tag):
     return response
 
 
+@bp.route('/<tag>/generate_image', methods=['POST'])
+def generate_image(tag):
+    """Persist the request without depending on an available WebSocket slot."""
+    from cpu_queue import connection
+    from task_queue import enqueue_task, VIDEO_QUEUE, VIDEO_EVENTS
+    from worker_startup import ensure_worker_services
+    from artifact_editor.library.storage import guard_task
+    from markupsafe import escape
+
+    if tag not in props.get_all_props(g.chapter):
+        abort(404)
+    description = request.form.get('description', '').strip()
+    try:
+        job_id = uuid.UUID(request.form.get('job_id', '')).hex
+    except ValueError:
+        abort(400, 'A valid job ID is required.')
+    if not description:
+        abort(400, 'Enter a prop description before generating an image.')
+    task = dict(action='prop_image', job_id=job_id, prop_tag=tag, description=description,
+                author=g.chapter.author.name, title=g.chapter.title,
+                chapter_number=int(g.chapter.number), language=g.chapter.language)
+    guard_task(task)
+    status = dict(task, state='queued', percent=0, message='Queued for prop image generation',
+                  job_type='Prop image')
+    status.pop('description')
+    with connection() as client:
+        enqueue_task(client, VIDEO_QUEUE, task, status_key=f'video_job:{job_id}',
+                     status=status, event_channel=VIDEO_EVENTS, event=status,
+                     submission_nonce=job_id)
+    ensure_worker_services()
+    with connection() as client:
+        status = client.hgetall(f'video_job:{job_id}') or status
+    return (f'<div id="video-progress-{job_id}" hx-swap-oob="outerHTML" role="status" '
+            f'aria-live="polite" data-video-job="{job_id}" data-video-state="{escape(status["state"])}">'
+            f'{escape(status["message"])}</div>')
+
+
 @bp.route('/<tag>/generate_description', methods=['POST'])
 def generate_description(tag):
     if tag not in props.get_all_props(g.chapter):

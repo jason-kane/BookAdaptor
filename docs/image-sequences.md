@@ -24,7 +24,9 @@ source scan; when it is missing, import can resolve the illustration adjacent
 to the matching heading in the book's source HTML. It adds a dedicated source-image slot,
 frames the printed title and artwork, and keeps it out of AI animation. Existing
 title selections are preserved; nearby story illustrations are not substitutes.
-After three through six injections a new base composition resets the view. Saved seeds
+Import resets the view after three through six injections. Director may join short
+groups up to ten extensions per base, counting holds and all children of a merged
+base. Existing longer groups and manual editing remain available. Saved seeds
 make these sequence-length choices repeatable.
 
 A pacing pass combines closely related micro-beats, using a word budget before
@@ -53,16 +55,36 @@ event actually narrated in that shot. Holds and ongoing ambience are not treated
 as repeated plot events merely because their directions are similar.
 Subtle mouth movement remains allowed for an already visible assigned speaker
 during source dialogue.
-Each finding includes a confidence percentage. Corrections at **80% or higher**
-are applied after each pass. After the initial continuity-planning pass, the
-resulting plan is reviewed for at most three detailed narrative passes. Lower-confidence findings remain unapplied suggestions.
+**Genres**, in the book's Metadata tab, is a saved multi-select shared by all
+chapters. Leave it empty for general story interpretation. Selected genres supply
+context to plot outlining, causal and depiction analysis, narrative and continuity
+review, action coverage, and focused corrections. Baseball interpretation lives in
+`src/artifact_editor/genres/baseball.py`; it supplies vocabulary and rules without
+prescribing a cast, score, setting, camera composition or ending. The source always
+controls the actual story. There are no title- or character-name overrides.
+Changing genres invalidates saved plot analysis, review checkpoints and prepared
+comparisons; run Prepare and Review again. Old outlines are regenerated on the next
+requested review, so earlier global baseball assumptions cannot be reused.
+
+To add a genre, register a stable ID and label in `artifact_editor/genres/__init__.py`.
+Optional domain knowledge belongs in its own module, registered in `RULES`. Keep
+that knowledge reusable across stories and subordinate to the narration. Shared
+Director code validates evidence, corrections and timing; it must not synthesize
+story-specific scenes or approve coverage from keywords.
+
+Director uses one workflow with two sections. **Prepare and Review** performs the
+upfront analysis and saves proposed corrections on a detached plan. **Process Changes**
+reads those saved findings without another model call: validated changes **above 80%**
+apply automatically, **50–80% inclusive** await approval, modification or denial, and
+changes **below 50%** are omitted. Bulk generation uses these same sections and stops
+before generating media when decisions remain pending.
 Qualifying corrections are retained even when further findings remain at the
 review limit. A finding whose quotation cannot be verified against source text
 is rejected individually, regardless of confidence; other valid findings in
 that pass still apply. Quotes copied from generated metadata are not source
 evidence. Structural response errors or high-confidence errors that require manual
 timeline changes stop visual generation. The report marks each finding as
-applied, skipped for low confidence, rejected for an unsupported citation, or
+applied, awaiting approval, skipped for low confidence, rejected for an unsupported citation, or
 requiring a manual change.
 A dedicated compact continuity pass now runs before the detailed narrative passes.
 It evaluates scene boundaries and materially similar independent shots as separate
@@ -75,7 +97,7 @@ source-supported setting/time boundary, and convert independent image/phrase
 segments into a continuous conversation using **Inject Image Change**. Similar
 shots share an earlier base or final displayed frame; an empty transformation
 holds that exact frame. These structural findings use the same verified source
-quotes and 80% confidence threshold, and appear explicitly in the director report.
+quotes and confidence approval policy, and appear explicitly in the director report.
 A conversation cannot cross a scene boundary or source illustration, skip an
 unrelated image, or split an existing sequence with a new scene panel. Existing
 children of an adopted base retain their source choices within the joined sequence.
@@ -93,6 +115,13 @@ or audio generated. **View director report** shows source-backed findings and
 corrections by pass, plus original and reviewed plans. Reports are persisted as
 `director-review.json` beside the chapter's workflow state. Existing media must
 be regenerated separately to reflect corrected metadata.
+
+**Process Changes** uses the same confidence ranges for prepared proposals:
+changes above 80% apply automatically, 50–80% are presented for approval, modification
+or denial, and below 50% are omitted with a reason. Automatic applications are labeled
+separately from human approvals and do not become human preference feedback. Both
+application paths validate evidence, preserve existing media, detect concurrent edits,
+and track media that needs rebuilding.
 
 **Rebuild Director Changes**, beside the review control in Timeline actions, rebuilds
 only media affected by committed director changes. The report shows pending image
@@ -224,3 +253,67 @@ byte-based fallback behavior. A whole 46-shot Chapter 1 review measured about
 43,400 input tokens, so 64K is already sufficient for that chapter; larger
 windows primarily accommodate larger plans. Context benchmarks under `work/`
 use detached inputs and never apply proposed patches to books.
+
+Timed image insertion isolates a narration phrase longer than eight seconds when
+at least two seconds precede it in the current image. It places a boundary before
+that phrase and another before the following phrase, so the long phrase is the
+only spoken phrase in its image. A long phrase already at an image opening is
+isolated from subsequent speech too. Source audio remains intact; trailing pauses
+stay with the preceding phrase. Required duration boundaries survive automatic
+visual-beat pacing and take precedence over optional six-second slot spacing.
+
+### Qwen Image 2.1 transformation references
+
+Extension transformations use Qwen Image 2.1. The exported workflow supplies the
+selected source frame first, the original sequence image second (when it is a
+different file), then selected character portraits and prop references. The same
+book catalog and alias resolution used for paragraph images resolves these
+selections. Missing selected references fail explicitly. The ten-image limit
+includes both scene images; references are never silently truncated.
+
+Each numbered image has an explicit job. The source supplies the current action
+state; the original supplies setting and visual continuity; portraits determine
+individual identities; prop images determine object appearance. People repeated
+across scene and portrait references represent the same person, not extra cast.
+An offscreen character can be restored from their portrait. The requested edit
+controls framing and action, while supported lighting, palette and medium stay
+consistent. Prompts describe the shot, subjects, actions and spatial relationships,
+setting, explicitly requested lettering, then the visual finish. Lettering must
+be quoted exactly and located; reference labels are not image text.
+
+This follows the five-part prompt and numbered-reference guidance in
+[Pixel Dojo's Qwen Image 2.1 guide](https://pixeldojo.ai/guides/qwen-image-2-1-prompting-guide).
+Existing generated images remain unchanged until explicitly regenerated.
+
+### Cast validation and retries
+
+Generated extensions with selected scene characters now establish an intended
+visible cast from the requested edit and current source passage before drawing.
+Offscreen characters are excluded from that target. The generated prompt states
+the exact visible count and one instance of each identity.
+
+Before selecting a new output, the vision model inventories all physical figures
+without receiving the expected headcount. The application compares the count and
+identity inventory against the target; extra, repeated, missing, unknown, or
+uncertain identities fail the check. A rejected candidate triggers a new seed and
+feedback in the next prompt, with at most three cast attempts. Invalid
+review responses stop the job rather than approving unchecked media.
+
+Each checked output has a `.cast-review.json` sidecar with the expected cast,
+observed figures, decision, seed, attempt, and image digest. Pending or rejected
+outputs are excluded from the candidate gallery. No files are deleted. The
+selected image, animation, and saved extension seed change only after a candidate
+passes. These checks use local text and vision models and add inference time and
+GPU provider transitions; they reduce duplicates but cannot make vision infallible.
+
+When all required identities are already visible and the failure is an extra or
+duplicated figure, the retry edits the failed candidate itself. The vision
+inventory supplies spatial anchors identifying which figures to keep and which
+to remove. This corrective pass uses one image reference, avoiding reintroducing
+portrait subjects as new people. Missing or uncertain identities use a fresh
+full-reference generation instead. If the second attempt fails, the final attempt uses two edits.
+The first removes all people and animals from the source frame. Its output
+stays outside the gallery and must pass an empty-cast review. The second
+repopulates that setting with the requested cast and available portraits from
+a substantially different camera position. The original occupied frame and
+group image are excluded. The redraw undergoes the normal cast check.

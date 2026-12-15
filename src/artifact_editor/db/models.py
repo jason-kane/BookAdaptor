@@ -214,7 +214,7 @@ class Character(Identity, Timestamps, Base):
             "name": self.name,
             "description": self.description,
             "aliases": self.aliases,
-            "reference_asset_id": self.reference_asset_id,
+            "reference_asset_id": str(self.reference_asset_id) if self.reference_asset_id is not None else None,
             "attributes": self.attributes,
             "age": self.age,
             "gender": self.gender,

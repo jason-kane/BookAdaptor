@@ -1,21 +1,39 @@
 # MiniMax H3 Reference animation
 
-Choose **MiniMax H3 Reference** in the animation workflow selector, then use
+Choose **MiniMax H3 Reference** under **Book → Meta → Video engine** to use it
+for shots without an explicit animation workflow. Each book saves its own selection;
+books without a selection retain the application default. Existing animations are
+kept until regeneration is requested. Theater rough/final films also use the saved
+book selection; without one, they retain their Turbo presets.
+
+Alternatively, choose **MiniMax H3 Reference** in a shot’s animation workflow selector, then use
 **Regenerate Description** to create its full Ref2VA prompt. Existing concise
 prompts are rewritten automatically when rendering with this workflow. The
 workflow is registered as `i2v.h3ref` so it works with the existing animation
 selector and render queue; its generation node is reference-to-video.
 
-In **Book → Characters**, **Generate Missing Character References** fills in
-missing descriptions and draws missing images using the local Krea 2 Turbo
-workflow. Existing descriptions and images are kept. **Is Visible** defaults to
-whether the character has any visual appearances in the displayed scope; an
-explicit checkbox choice overrides that default. The book bulk action uses
-book-wide visibility. If the source text supplies no physical description, that
-character is reported for attention instead of drawing an invented identity.
-The queued job pushes progress over a WebSocket above the tabs and refreshes the cards when it
-finishes. Shared book references are available to later chapters; chapter-specific
-reference images take precedence.
+In **Book → Characters**, **Extract Text Description** reviews the book in bounded
+source windows, including passages without an exact name match. It saves a factual
+appearance description, verifiable quotations under **Book evidence**, and a
+separate **Proposed visual design** for the adaptation. Context such as family
+roles can inform the proposal without becoming a claimed physical fact. The UI
+lists unspecified traits chosen for the design. Existing design edits are kept.
+
+Review or edit the proposal, then enable **Use this design for reference images**
+to use it alongside the appearance description. Single-character generation,
+ComfyUI export, and **Generate Missing Character References** respect this setting.
+A design is never copied into the factual description. With no attributable source
+evidence, add aliases or enter a design manually rather than inventing a source claim.
+
+**Generate Missing Character References** fills missing descriptions and draws
+missing images using the local Krea 2 Turbo workflow. Existing descriptions and
+images are kept. If no factual appearance or enabled design is available, it
+reports the character for review instead of drawing an invented identity.
+**Is Visible** defaults to whether the character has visual appearances in the
+displayed scope; an explicit checkbox choice overrides that default. The book bulk
+action uses book-wide visibility. The queued job pushes progress over a WebSocket
+above the tabs and refreshes the cards when it finishes. Shared book references
+are available to later chapters; chapter-specific reference images take precedence.
 
 **Narrator is a character** is a book-level setting, off by default. Enable it
 when the narrator has a physical identity in the story. An enabled narrator has
@@ -83,3 +101,22 @@ containers do not depend on a developer's Codex skill directory. Local reference
 input names and label rules were checked against the running
 ComfyUI schema and `comfy_extras/nodes_minimax_h3.py`. The similarly named
 `MinimaxHailuo03ReferenceNode` is a separate partner API node and is not used.
+
+## Standard and Turbo prompt generation
+
+**MiniMax H3** and **MiniMax H3 Turbo** use the bundled official base guide's
+I2VA format: an explicit `<Picture 1>` first-frame alignment instruction,
+followed by `integrated_multimodal_description`, `overall_soundscape`, and
+`non_diegetic_music`. Workflow selector IDs, legacy template filenames, and the
+book's inherited video engine all select the same prompt builder. These installed
+workflows supply a first frame only; they do not supply reference speech or a
+last-frame target.
+
+Regenerated descriptions preserve cast continuity, perform one supported action,
+and hold the outcome. Narration stays off-screen and the original speech remains
+in the chapter audio timeline; no dialogue or score is invented. Generated output
+is validated and may be corrected up to twice before an actionable error is
+reported. A failed rewrite does not replace the saved description. Structured H3
+prompts pass through export without appended plot context or legacy character and
+segment substitutions. Existing descriptions remain available until regenerated.
+The Reference workflow retains its separate six-section Ref2VA contract.

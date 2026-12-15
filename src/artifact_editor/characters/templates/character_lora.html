@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}<title>{{ character.name }} · Krea 2 identity</title>{% endblock %}
+{% block scripts %}
+<script defer src="/static/js/styler-samples.js?v=llama-description-1" data-styler-websocket="{{ websocket_url().replace('/ws', '/styler-ws') }}"></script>
+<script defer src="{{ url_for('static', filename='js/character-lora.js', v='11') }}"></script>
+{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="/static/styles/gpu-queue.css?v=dual-llama-1">
+<style>
+.training-view-count { border:0; padding:0; margin:0 0 1rem; }
+.training-view-count-options { display:flex; gap:1.5rem; flex-wrap:wrap; }
+.training-view-count-options label { display:flex; flex-direction:column; align-items:center; gap:.4rem; cursor:pointer; }
+.training-view-count-options input { margin:0; }
+.character-queues { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; margin:1.5rem 0; align-items:start; }
+.character-queues #cpu-job-queue, .character-queues #styler-job-queue { position:relative !important; inset:auto !important; width:100% !important; height:32rem; max-height:32rem; min-width:0; box-sizing:border-box; z-index:auto; }
+.character-queues #cpu-job-queue { order:-1; }
+.character-queues #cpu-job-queue.is-minimized, .character-queues #styler-job-queue.is-minimized { height:auto; }
+.character-queues [data-queue-drag-handle] { cursor:default; }
+</style>
+{% endblock %}
+{% block body %}
+<main style="max-width:1100px;margin:2rem auto;padding:1rem">
+<a href="{{ url_for('library.book.chapter.characters.base', **chapter.kwargs) }}">Back to characters</a>
+<h1>{{ character.name }} · Images and LoRA</h1>
+<p>Choose an identity reference, generate varied views, then review the images that preserve the same identity. Review captions before starting training. Completed LoRAs are used in Krea 2 images featuring this character.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post" id="training-views-form" action="{{ url_for('library.book.chapter.characters.character_lora', character_tag=character_tag, **chapter.kwargs) }}" data-live-url="{{ websocket_url('/character-lora-ws?' ~ {'author': chapter.author.name, 'title': chapter.title, 'chapter': chapter.number, 'language': chapter.language, 'character': character_tag}|urlencode) }}" data-job-id="{{ job_id }}" data-size="{{ dataset_size }}" data-configured="{{ 'true' if dataset_configured else 'false' }}">
+<input type="hidden" name="action" value="set_size">
+<fieldset class="training-view-count">
+<legend>LoRA Size</legend>
+<div class="training-view-count-options">
+{% for count in range(5, 51, 5) %}
+<label><span>{{ count }}</span><input type="radio" name="size" value="{{ count }}" {% if count == dataset_size %}checked{% endif %} required></label>
+{% endfor %}
+</div>
+</fieldset>
+<wa-button type="submit" id="training-views-submit" {% if job_id %}loading disabled{% endif %}>Fill missing images</wa-button>
+</form>
+<p id="training-views-status" role="status">{{ 'Missing images fill automatically. Finished images appear below.' if dataset_configured else 'Choose a LoRA Size to save it for this character and fill the image slots.' }}</p>
+<div class="character-queues">{% include "job-queue.html" %}</div>
+<h2>Chosen identity reference</h2>
+<img src="{{ url_for('library.book.chapter.characters.headshot', character_tag=character_tag, **chapter.kwargs) }}" alt="Chosen character identity" style="max-width:240px;max-height:360px;object-fit:contain">
+<h2>MiniMax reference sheets</h2>
+<p>After character LoRA training completes, a separate sheet is generated with full-body views above distinct close-ups, consistent clothing, even lighting and a neutral background. The single-image identity reference above stays in place.</p>
+<div id="minimax-sheet-preview">
+{% if character.get('minimax_reference_sheet') %}
+<a href="{{ url_for('library.book.chapter.characters.minimax_reference_sheet', character_tag=character_tag, **chapter.kwargs) }}" target="_blank" rel="noopener"><img src="{{ url_for('library.book.chapter.characters.minimax_reference_sheet', character_tag=character_tag, **chapter.kwargs) }}?v={{ character.get('minimax_reference_sheet_lora', '') }}" alt="MiniMax full-body and detail reference sheet" style="width:100%;max-height:600px;object-fit:contain"></a>
+{% if character.get('minimax_portrait_sheet') %}<p><a href="{{ url_for('library.book.chapter.characters.minimax_reference_sheet', character_tag=character_tag, portrait=1, **chapter.kwargs) }}" target="_blank" rel="noopener">Open portrait reference sheet</a></p>{% endif %}
+{% endif %}
+</div>
+<p id="minimax-sheet-live-status" role="status"></p>
+
+{% if character.get('krea2_lora') %}<form method="post"><button type="submit" name="action" value="minimax_sheet">Build or retry MiniMax reference sheets</button></form>{% endif %}
+<h2>Active character LoRA</h2>
+<form method="post"><input type="hidden" name="action" value="adapter">
+<label>Adapter <select name="adapter"><option value="">None</option>
+{% for adapter in adapters %}<option value="{{ adapter.filename }}" {% if character.get('krea2_lora') == adapter.filename %}selected{% endif %}>{{ adapter.name }} · {% if adapter.filename in training_dates %}Trained {{ training_dates[adapter.filename] }}{% else %}Training date unknown{% endif %} · {{ adapter.filename }}</option>{% endfor %}
+</select></label><button type="submit">Use selected adapter</button></form>
+{% if drafts %}<h2>Training drafts</h2><ul>{% for draft in drafts %}<li><a href="{{ url_for('library.book.lora_creation_wizard', author=chapter.author.name, title=chapter.title, draft=draft.id, step=draft.step) }}">{{ draft.name }} · {{ draft.status }}</a></li>{% endfor %}</ul>{% endif %}
+<h2>Review images</h2>
+<p>Generation mixes face close-ups, half-body and full-body views with varied angles, expressions, lighting, backgrounds and ordinary clothing. Permanent costume details stay fixed. Use one clean, single-character identity reference; keep separate outfit or body references separate from face references.</p>
+<p id="training-images-error" role="alert" hidden></p>
+<p>Only check images of {{ character.name }} whose face, proportions and defining details match. Exclude identity drift, duplicates and poor anatomy. Use varied framing and poses.</p>
+<form method="post">
+
+<div id="review-images-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:1rem">
+{% for filename in images %}
+{% set image_url = url_for('library.book.lora_book_source_image', author=chapter.author.name, title=chapter.title, file=filename) %}
+{% include "character_lora_image.html" %}
+{% endfor %}
+{% for slot in range(images|length, dataset_size) %}<div data-empty-slot style="min-height:310px;display:grid;place-content:center;border:1px dashed #888;padding:.75rem">Image {{ slot + 1 }} · Waiting</div>{% endfor %}
+</div>
+<template id="review-image-template">
+{% set filename = '' %}{% set image_url = '' %}{% include "character_lora_image.html" %}
+</template>
+<p><wa-button type="button" id="training-images-include-all">Include All</wa-button></p>
+<p><button type="submit" name="action" value="choose">Use chosen identity reference</button>
+<button type="submit" name="action" value="train">Caption selected images and prepare training</button></p>
+</form>
+</main>
+{% endblock %}

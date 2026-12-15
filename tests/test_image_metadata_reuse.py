@@ -1,5 +1,6 @@
 """Existing character metadata is complete unless regeneration is forced."""
 import ast
+from contextvars import ContextVar
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -41,6 +42,33 @@ class MetadataReuseTests(unittest.TestCase):
         function({'tag': 'jack', 'name': 'Jack'}, image, force=True)
         self.assertEqual(image.attrs['jack_action'], 'new action')
         self.assertTrue(llm.json_prompt.call_args.kwargs['force'])
+        prompt = llm.json_prompt.call_args.args[0]
+        self.assertIn('refused to', prompt)
+        self.assertIn('Do not describe approaching, descending', prompt)
+
+    def test_position_prompts_preserve_distance_and_refusal(self):
+        path = Path(__file__).resolve().parents[1] / 'src/artifact_editor/images/images.py'
+        node = next(node for node in ast.parse(path.read_text()).body
+                    if isinstance(node, ast.FunctionDef) and node.name == 'generate_metadata_character_pose')
+        llm_call = Mock(return_value='{"pose": "standing"}')
+        scope = dict(scene_const=SimpleNamespace(POSE_CHOICES=[('running', 'Running'), ('standing', 'Standing')]),
+                     log=Mock(), os=__import__('os'), json=__import__('json'),
+                     redis=SimpleNamespace(Redis=Mock(return_value=SimpleNamespace(close=Mock()))),
+                     get_image_narration_context=lambda _: 'A wolf is too far below to reach her.',
+                     get_text_to_next=lambda **_: 'She stays safe above the wolf after refusing to go down.')
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), scope)
+        image = SimpleNamespace(attrs={}, find_next=lambda *_: None)
+        with patch.dict(sys.modules, {
+            'llama_inference': SimpleNamespace(chat_completion=llm_call),
+            'gpu_tasks': SimpleNamespace(gpu_label=ContextVar('pose_position_test', default=None)),
+        }):
+            scope['generate_metadata_character_pose']({'name': 'Goat', 'tag': 'goat'}, image, None)
+        prompt = llm_call.call_args.args[1]
+        system = llm_call.call_args.kwargs['system_prompt']
+        assert image.attrs['goat_pose'] == 'standing'
+        assert 'refuses to go' in prompt
+        assert 'explicitly depicts locomotion' in system
+        assert 'capering' in system
 
     def test_batch_only_generates_missing_fields_unless_forced(self):
         for missing, force in ((None, False), ('action', False), (None, True)):

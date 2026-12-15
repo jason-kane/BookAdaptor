@@ -6,35 +6,53 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 
-def reference_workflow(kind, description):
+HEADROOM = (
+    'Keep the entire head in frame from chin to crown, including all hair, ears and any headwear. '
+    'Leave a clear band of background about 10% of the image height above the highest point of the head or headwear. '
+)
+
+
+def character_prompt(chapter, prompt):
+    """Apply the book's catalog style to the final prompt, never to saved identity text."""
+    bookdir = getattr(chapter, 'bookdir', None)
+    if not isinstance(bookdir, str) or not bookdir:
+        return prompt
+    from artifact_editor import config
+    from artifact_editor.images.style_selection import catalog_style
+    key = catalog_style(config.get_config(bookdir).get('default_style'))
+    if not key or key == 'none':
+        return prompt
+    from styler.styles import Style
+    style = Style(key)
+    template = style.prompt.strip()
+    # A bare style name after a long identity description is easy to overlook.
+    # Keep authored prefix/suffix instructions intact for richer templates.
+    prefix, marker, suffix = template.partition('{prompt}')
+    if marker and not prefix.strip() and suffix.strip() and suffix.strip() == style.name:
+        return f'Render the character in {suffix.strip()}. {prompt}'
+    if '{prompt}' in template:
+        return template.replace('{prompt}', prompt)
+    return f'{prompt} {template}'.strip()
+
+
+def reference_workflow(kind, description, *, chapter=None):
     import comfy
     description = description.strip()
     if not description:
         raise ValueError('Enter a description before opening the workflow.')
     if kind == 'characters':
+        identity = ' '.join(description.split())
+        if not identity.endswith(('.', '!', '?')):
+            identity += '.'
         prompt = (
-            'Create a clean, detailed identity reference image for MiniMax H3 reference-to-video. '
-            'Exactly one character, one coherent view, a crisp readable silhouette, natural '
-            'proportions and undistorted perspective. '
-            'Show the entire figure from head to feet, large and centered, in a relaxed neutral '
-            'pose facing forward or at a slight three-quarter angle. For a person, keep arms '
-            'slightly separated from the torso with hands and feet visible; for an animal or '
-            'creature, use its natural anatomy and resting stance. Keep the face, eyes, markings '
-            'and defining features readable. Preserve any explicitly described headwear or mask '
-            'while avoiding accidental occlusion. Use soft, even front lighting and balanced '
-            'exposure so facial features, skin or fur, hair, clothing colors, materials, and small '
-            'accessories are easy to distinguish. Use a simple light neutral background with gentle '
-            'contrast and strong contrast along the outline. No dramatic scene, silhouette, '
-            'backlighting, deep shadows, spotlight, dramatic color cast, monochrome treatment, '
-            'cropped limbs, multiple views, collage, contact sheet, extra characters, text, '
-            'watermark, or decorative frame. Follow '
-            'the character description closely: preserve every specified physical feature, species, '
-            'age, color, garment, and accessory; do not omit described details or invent new ones. '
-            'Include described equipment or carried items, but no other props. No scenery. '
-            'Depict physical appearance only; omit narrative events, personality, voice traits, '
-            'and biographical history. Keep one consistent outfit and identity. '
-            'Character description: ' + description
+            f'{identity} Show this character alone, entire body visible from head to feet, '
+            'centered in a relaxed front or three-quarter view with natural anatomy and space below the feet. '
+            + HEADROOM +
+            'Keep the face, markings, clothing and described accessories clearly readable. '
+            'Plain, solid-color background with strong contrast against the character. '
+            'One view only, no scenery, collage, lettering or watermark.'
         )
+        prompt = character_prompt(chapter, prompt)
         width, height = 768, 1152
     elif kind == 'props':
         prompt = ('A single prop, fully visible and centered on a plain, solid-color background '
@@ -57,9 +75,12 @@ def reference_workflow(kind, description):
     return workflow, {'PROMPT': prompt, 'FILENAME_PREFIX': kind + '/' + uuid.uuid4().hex}
 
 
-def open_reference_workflow(kind, description):
+def open_reference_workflow(kind, description, *, chapter=None, character_tag=None):
     import const
-    workflow, environment = reference_workflow(kind, description)
+    workflow, environment = reference_workflow(kind, description, chapter=chapter)
+    if kind == 'characters' and character_tag:
+        from artifact_editor.characters.loras import apply_reference_lora
+        apply_reference_lora(chapter, character_tag, workflow)
     def render(value):
         if isinstance(value, str):
             for key, replacement in environment.items():

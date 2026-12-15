@@ -127,7 +127,12 @@ class Ref2iTests(unittest.TestCase):
         scene_spec = importlib.util.spec_from_file_location('chapter_scenes', ROOT / 'src/artifact_editor/chapter/scenes.py')
         scenes = importlib.util.module_from_spec(scene_spec)
         scene_spec.loader.exec_module(scenes)
-        with patch.dict(sys.modules, {'artifact_editor.ref2i': ref2i, 'artifact_editor.chapter.scenes': scenes}):
+        from artifact_editor.characters.characters import resolve_character_tag
+        catalog = json.loads((self.root / 'characters.json').read_text())
+        with patch.dict(sys.modules, {'artifact_editor.ref2i': ref2i, 'artifact_editor.chapter.scenes': scenes,
+                'artifact_editor.chapter.plot_outline': SimpleNamespace(shot_plot_context=lambda *_, **kw: ''),
+                'artifact_editor.characters.characters': SimpleNamespace(
+                    get_book_catalog=lambda _: catalog, resolve_character_tag=resolve_character_tag)}):
             filename = ns['get_workflow_by_filename'](chapter, image, str(template))
         self.assertIn('qwen-image-2.1-paragraph', filename)
         data = json.loads((self.root / 'workflows' / filename).read_text())
@@ -144,3 +149,128 @@ class Ref2iTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_book_catalog_resolves_character_without_legacy_chapter_json(tmp_path):
+    scene = tmp_path / 'scene.png'
+    scene.write_bytes(b'scene')
+    (tmp_path / 'characters').mkdir()
+    (tmp_path / 'characters' / 'Herbert_White.png').write_bytes(b'character')
+    records = {'Herbert_White': {'name': 'Herbert White', 'alias': ['Herbert']}}
+    references = ref2i.reference_inputs(scene, tmp_path,
+        {'scene_characters': 'Herbert_White,Herbert'}, character_catalog=records)
+    assert [item.get('tag') for item in references] == [None, 'Herbert_White']
+    assert references[1]['name'] == 'Herbert White'
+
+
+def test_empty_book_catalog_does_not_adopt_legacy_character_records(tmp_path):
+    import pytest
+    scene = tmp_path / 'scene.png'
+    scene.write_bytes(b'scene')
+    (tmp_path / 'characters.json').write_text('{"Herbert_White": {"name": "Herbert White"}}')
+    with pytest.raises(ValueError, match='selected characters record: Herbert_White'):
+        ref2i.reference_inputs(scene, tmp_path, {'scene_characters': 'Herbert_White'}, character_catalog={})
+
+
+def test_reference_manifest_preserves_prop_description(tmp_path):
+    scene = tmp_path / 'scene.png'
+    scene.write_bytes(b'scene')
+    (tmp_path / 'props').mkdir()
+    (tmp_path / 'props' / 'board.png').write_bytes(b'prop')
+    (tmp_path / 'props.json').write_text(json.dumps({'board': {
+        'name': 'chess board', 'alias': ['board'], 'description': 'Alternating wood squares'}}))
+    refs = ref2i.reference_inputs(scene, tmp_path, {'scene_props': 'board'})
+    assert refs[1]['description'] == 'Alternating wood squares'
+    assert refs[1]['name'] == 'chess board'
+
+
+def test_extension_references_include_distinct_identities_and_valid_graph(tmp_path):
+    scene, original = tmp_path / 'source.png', tmp_path / 'original.png'
+    scene.write_bytes(b'source')
+    original.write_bytes(b'original')
+    (tmp_path / 'characters').mkdir()
+    catalog = {}
+    for tag in ('father', 'mother', 'son'):
+        catalog[tag] = {'name': tag}
+        (tmp_path / 'characters' / (tag + '.png')).write_bytes(tag.encode())
+    refs = ref2i.extension_references(scene, original, tmp_path,
+        {'scene_characters': 'father,mother,son'}, character_catalog=catalog)
+    assert [r['name'] for r in refs] == ['Selected source frame', 'Original sequence image', 'father', 'mother', 'son']
+    data = json.loads((ROOT / 'templates/ui.ref2i.extend_Extend Image.json').read_text())
+    ref2i.prepare_workflow(data, refs, tmp_path / 'input')
+    Ref2iTests().assert_graph(data)
+    encoder = next(n for n in data['nodes'] if n['type'] == 'TextEncodeQwenImage21')
+    assert sum(s.get('link') is not None for s in encoder['inputs'] if s['name'].startswith('images.')) == 5
+    prompt = ref2i.reference_instructions(refs)
+    assert 'mother is the person in <image4>' in prompt
+    assert 'do not add the portrait subject beside the existing depiction' in prompt
+
+
+def test_extension_total_limit_counts_both_scene_images(tmp_path):
+    import pytest
+    scene, original = tmp_path / 'source.png', tmp_path / 'original.png'
+    scene.write_bytes(b'source')
+    original.write_bytes(b'original')
+    (tmp_path / 'characters').mkdir()
+    catalog = {str(i): {'name': str(i)} for i in range(9)}
+    for tag in catalog:
+        (tmp_path / 'characters' / (tag + '.png')).write_bytes(tag.encode())
+    with pytest.raises(ValueError, match='10 total'):
+        ref2i.extension_references(scene, original, tmp_path,
+            {'scene_characters': ','.join(catalog)}, character_catalog=catalog)
+
+
+def test_conflicting_portrait_is_skipped_before_drawing_or_numbering(tmp_path):
+    scene = tmp_path / 'frame.png'
+    scene.touch()
+    (tmp_path / 'characters').mkdir()
+    (tmp_path / 'characters/Hen.png').touch()
+    refs = ref2i.extension_references(scene, None, tmp_path, {'scene_characters': 'Bird,Hen'},
+        character_catalog={'Bird': {}, 'Hen': {}}, generation_chapter=object(), excluded_portraits=['Bird'])
+    assert [(ref.get('tag'), ref['slot']) for ref in refs] == [(None, 'IMAGE_1'), ('Hen', 'IMAGE_2')]
+
+
+def test_extension_uses_existing_supporting_portrait_without_changing_selection(tmp_path):
+    scene = tmp_path / 'source.png'
+    scene.write_bytes(b'scene')
+    (tmp_path / 'characters').mkdir()
+    catalog = {'Mr_White': {'name': 'Mr. White'}, 'Mrs_White': {'name': 'Mrs. White'},
+               'Visitor': {'name': 'Visitor'}, 'Hidden': {'name': 'Hidden'}}
+    for tag in ('Mr_White', 'Mrs_White', 'Hidden'):
+        (tmp_path / 'characters' / (tag + '.png')).write_bytes(b'portrait')
+    image = {'scene_characters': 'Mr_White'}
+    refs = ref2i.extension_references(scene, None, tmp_path, image, character_catalog=catalog,
+        supporting_portraits=['Mrs. White', 'Mr. White', 'Visitor', 'Hidden', 'Unknown'],
+        excluded_portraits=['Hidden'])
+    assert [r['tag'] for r in refs[1:]] == ['Mr_White', 'Mrs_White']
+    assert refs[-1]['image'] == '<image3>'
+    assert image == {'scene_characters': 'Mr_White'}
+
+
+def test_redraw_binds_available_portraits_to_actions_and_keeps_empty_base_first():
+    refs = [{'kind': 'continuation', 'path': 'frame'},
+            {'kind': 'characters', 'tag': 'b', 'name': 'Bea', 'path': 'b'},
+            {'kind': 'props', 'name': 'cup', 'path': 'cup'},
+            {'kind': 'characters', 'tag': 'a', 'name': 'Al', 'path': 'a'}]
+    cast = {'a': {'name': 'Al', 'description': 'Profile. In this shot: Turning around.'},
+            'Bea': {'name': 'Bea'}}
+    for index, ref in enumerate(refs, 1):
+        ref['image'] = f'<image{index}>'
+    prompt = ref2i.redraw_instructions(refs, cast)
+    assert '<image4> for Al' in prompt and 'Turning around.' in prompt
+    assert '<image2> for Bea' in prompt and '<image3> for cup' in prompt
+    assert '<image2> for Bea' in ref2i.redraw_instructions(refs[:-1], cast)
+
+
+def test_redraw_separates_unspecified_background_positions():
+    cast = {tag: dict(name=tag, description='In this shot: Background; listening.') for tag in 'ABC'}
+    refs = [dict(tag=tag, name=tag, kind='characters', image=f'<image{i}>') for i, tag in enumerate(cast, 2)]
+    prompt = ref2i.redraw_instructions(refs, cast)
+    for place in ('left', 'middle', 'right'):
+        assert f'Background {place}; listening.' in prompt
+
+
+def test_prop_reference_resolves_typographic_apostrophe(tmp_path):
+    (tmp_path / 'props.json').write_text(json.dumps({'paw': {'name': 'monkey’s paw'}}))
+    refs = ref2i.reference_inputs(None, tmp_path, {'scene_props': "monkey's paw"}, draft=True)
+    assert refs[1]['tag'] == 'paw'

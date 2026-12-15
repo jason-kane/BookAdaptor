@@ -2,6 +2,7 @@
 import ast
 from pathlib import Path
 import unittest
+from unittest.mock import Mock, patch
 
 
 class AppearanceInheritanceTests(unittest.TestCase):
@@ -16,6 +17,19 @@ class AppearanceInheritanceTests(unittest.TestCase):
         namespace = {}
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"), namespace)
         cls.resolve = staticmethod(namespace["character_description_at"])
+
+    def test_vignette_resets_at_chapter_boundary_and_keeps_local_changes(self):
+        character = {"description": "Red shirt", "description_timeline": [
+            {"chapter": 2, "phrase": 3, "description": "Blue shirt"},
+            {"chapter": 3, "phrase": 7, "description": "Green shirt"},
+        ]}
+        config = Mock()
+        with patch("artifact_editor.config", config, create=True):
+            config.get_config.return_value = {"vignette_chapters": True}
+            self.assertEqual(self.resolve(character, 3, -1, bookdir="Fables"), "Red shirt")
+            self.assertEqual(self.resolve(character, 3, 7, bookdir="Fables"), "Green shirt")
+            config.get_config.return_value = {"vignette_chapters": False}
+            self.assertEqual(self.resolve(character, 3, -1, bookdir="Fables"), "Blue shirt")
 
     def test_chapter_starts_with_final_state_from_previous_chapter(self):
         character = {

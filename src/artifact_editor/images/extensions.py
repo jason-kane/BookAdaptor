@@ -121,7 +121,7 @@ def repair_automatic_sequence_roots(chapter):
     return [str(image['index']) for image, _ in changes]
 
 
-def detach_extension(chapter, image_index, default_workflow):
+def detach_extension(chapter, image_index, default_workflow, *, save=True):
     """Make a selected still independent, preserving media and source branches."""
     image = chapter.get_image(int(image_index))
     if image is None or not image.has_attr('sequence_parent'):
@@ -158,7 +158,8 @@ def detach_extension(chapter, image_index, default_workflow):
         image.attrs.pop('sequence_seed', None)
     if not any(segment.get('sequence_parent') == original_root for segment in segments):
         root.attrs.pop('sequence_seed', None)
-    chapter.save_timeline()
+    if save:
+        chapter.save_timeline()
     return image
 
 
@@ -419,7 +420,7 @@ def redraw_extensions(chapter, image_index, progress=None, *, regenerate_start=F
     Existing source animations are reused. A missing prerequisite is prepared
     before its consumer, without visiting the prerequisite's sibling branches.
     Explicit redraw can force the selected extension; automatic repair resumes
-    completed media and never changes source choices, prompts or seeds.
+    completed media. Cast validation may select a new seed on retry.
     """
     import const
     from artifact_editor.images.jobs import generate_timeline_image
@@ -437,14 +438,14 @@ def redraw_extensions(chapter, image_index, progress=None, *, regenerate_start=F
     # Snapshot only this branch and its actual source ancestors. Other branches
     # can be edited without changing the scope of this job.
     settings, identities = {}, {}
+    tracked = ('sequence_parent', 'extension_source_image', 'extension_source_frame',
+               'extension_prompt', 'extension_seed', 'do_not_animate')
 
     def remember(segment):
         index = str(segment['index'])
         if index in settings:
             return
-        settings[index] = tuple(segment.get(key) for key in (
-            'sequence_parent', 'extension_source_image', 'extension_source_frame',
-            'extension_prompt', 'extension_seed', 'do_not_animate'))
+        settings[index] = {key: segment.get(key) for key in tracked}
         identities[index] = (segment.get('src'), segment.get('image_generation_id'))
         if segment.has_attr('sequence_parent'):
             remember(selected_segment(chapter, segment))
@@ -459,9 +460,7 @@ def redraw_extensions(chapter, image_index, progress=None, *, regenerate_start=F
     def current(index):
         chapter.load_xml(force=True)
         segment = chapter.get_image(int(index))
-        if segment is None or tuple(segment.get(key) for key in (
-                'sequence_parent', 'extension_source_image', 'extension_source_frame',
-                'extension_prompt', 'extension_seed', 'do_not_animate')) != settings[index]:
+        if segment is None or {key: segment.get(key) for key in tracked} != settings[index]:
             raise ValueError('The image branch changed during redraw; run Redraw Extensions again.')
         if (segment.get('src'), segment.get('image_generation_id')) != identities[index]:
             raise ValueError('An image in this branch changed during redraw; run Redraw Extensions again.')
@@ -483,7 +482,10 @@ def redraw_extensions(chapter, image_index, progress=None, *, regenerate_start=F
                 if force_image or missing or is_stale(chapter, segment):
                     report(min(95, 100 * completed / total),
                            f'Image {index} · Reapplying saved image transformation')
-                    generate_timeline_image(chapter, int(index), force=True)
+                    seed = generate_timeline_image(chapter, int(index), force=True)
+                    # Accept only the generator's own retry seed, never a later XML edit.
+                    if seed is not None:
+                        settings[index]['extension_seed'] = seed
                     generated.append(index)
                     chapter.load_xml(force=True)
                     segment = chapter.get_image(int(index))
@@ -553,9 +555,13 @@ def workflow_inputs(chapter, image):
         prompt += shot_plot_context(chapter, image)
     return {
         'IMAGE_1': str(source_frame(chapter, image)),
-        'PROMPT': ('Edit <image1>, ' + ('the first frame (base image) of the selected source segment.\n'
+        'PROMPT': ('Create one narrative scene, using the requested shot type and composition. Edit <image1>, ' + ('the first frame (base image) of the selected source segment.\n'
                    if source_mode(image) == 'first' else 'the final displayed frame of the selected source animation.\n')
                    + 'Requested change: ' + prompt + '\n'
+                   'Compose the requested subjects and their individual actions with clear spatial '
+                   'relationships in the stated setting. Render lettering only when explicitly requested, '
+                   'spelled exactly as quoted and in its specified position. Otherwise add no lettering. '
+                   'Keep the source lighting, palette and visual medium unless the request changes them. '
                    'Make this change clearly visible in the edited image. The requested change '
                    'takes priority over the existing poses, gaze directions, camera framing and '
                    'composition in the reference images. This is an editorial cut: use a decisively '

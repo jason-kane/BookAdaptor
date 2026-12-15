@@ -7,9 +7,10 @@ if (!window.loraSourceImageLimitsBound) {
     if (!checkboxes.length) return;
     const selected = checkboxes.filter(input => input.checked).length;
     const status = document.getElementById('lora-source-selection-count');
-    if (status) status.textContent = `${selected} selected. Choose 30–50 images.`;
     const submit = document.getElementById('lora-select-source-submit');
-    if (submit) submit.disabled = selected < 30 || selected > 50;
+    const minimum = Number(submit?.dataset?.minImages) || 30;
+    if (status) status.textContent = `${selected} selected. Choose ${minimum}–50 images.`;
+    if (submit) submit.disabled = selected < minimum || selected > 50;
   };
   document.addEventListener('change', event => {
     if (event.target.matches?.('#lora-wizard input[name="source_images"]')) updateSourceCount();
@@ -230,12 +231,19 @@ if (!window.loraImageAutosaveBound) {
       let response = await fetch(url, { method: 'POST' });
       let result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not queue caption.');
-      while (!result.ready && ['queued', 'running'].includes(result.state)) {
-        showSaveStatus(card, result.state === 'queued' ? 'Waiting for local Qwen…' : 'Generating caption…');
-        await new Promise(resolve => setTimeout(resolve, 1200));
-        response = await fetch(url, { cache: 'no-store' });
-        result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Could not read caption status.');
+      if (!result.ready && ['queued', 'running'].includes(result.state)) {
+        showSaveStatus(card, 'Waiting for the caption worker…');
+        result = await new Promise((resolve, reject) => {
+          const accept = data => {
+            if (data.caption_job_id !== result.caption_job_id) return false;
+            if (data.caption_state === 'failed') { reject(new Error(data.caption_error || 'Caption generation failed.')); return true; }
+            if (data.caption_state !== 'complete') return false;
+            const image = data.images.find(item => item.id === card.dataset.loraImage);
+            resolve({ready:image?.ready, caption:image?.caption}); return true;
+          };
+          const listener = event => {if (accept(event.detail)) document.removeEventListener('lora:draft-update', listener);};
+          if (!window.loraLatestDraft || !accept(window.loraLatestDraft)) document.addEventListener('lora:draft-update', listener);
+        });
       }
       if (!result.ready) throw new Error(result.error || 'Caption generation failed. Click the wand to retry.');
       document.querySelectorAll('[data-lora-image]').forEach(other => {

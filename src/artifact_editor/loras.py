@@ -12,13 +12,13 @@ def normalize(value):
     return list(dict.fromkeys(value))
 
 
-def catalog():
+def catalog(model="z-image-turbo"):
     import const
     items = []
     for path in sorted(Path(const.LORA_DIR).glob('*.safetensors')):
         metadata = path.with_name(path.name + '.json')
         info = json.loads(metadata.read_text()) if metadata.exists() else {}
-        if info.get('model', 'z-image-turbo') != 'z-image-turbo':
+        if info.get('model', 'z-image-turbo') != model:
             continue
         items.append({**info, 'filename': path.name, 'name': info.get('name') or path.stem,
                       'weight': float(info.get('weight', 1))})
@@ -30,9 +30,11 @@ def catalog():
         with session_scope() as session:
             for info in items:
                 session.execute(insert(Lora).values(filename=info['filename'], name=info['name'],
-                    weight=info['weight'], details=info).on_conflict_do_nothing(index_elements=['filename']))
+                    weight=info['weight'], model=model, details=info).on_conflict_do_nothing(index_elements=['filename']))
+            present = {item['filename'] for item in items}
             items = [{**row.details, 'filename': row.filename, 'name': row.name, 'weight': float(row.weight)}
-                     for row in session.scalars(select(Lora).where(Lora.model == 'z-image-turbo').order_by(Lora.name))]
+                     for row in session.scalars(select(Lora).where(Lora.model == model).order_by(Lora.name))
+                     if model != 'krea2' or row.filename in present]
     return sorted(items, key=lambda item: item['name'].lower())
 
 
@@ -56,14 +58,34 @@ def image_selection(chapter, image):
     return selected
 
 
-def apply_to_workflow(workflow, filenames):
+def apply_to_workflow(workflow, filenames, model="z-image-turbo", *, strength_scale=1.0):
     """Insert model-only loaders after each diffusion model loader, including subgraphs."""
     if not filenames:
         return
-    weights = {item['filename']: item['weight'] for item in catalog()}
+    import math
+    if isinstance(strength_scale, bool) or not isinstance(strength_scale, (int, float)) or not math.isfinite(strength_scale) or strength_scale <= 0:
+        raise ValueError('LoRA strength scale must be a positive finite number')
+    weights = {item['filename']: item['weight'] * strength_scale
+               for item in (catalog() if model == 'z-image-turbo' else catalog(model))}
     missing = set(filenames) - weights.keys()
     if missing:
         raise ValueError('Unknown LoRAs: ' + ', '.join(sorted(missing)))
+
+    if 'nodes' not in workflow:
+        for source_id, source in list(workflow.items()):
+            if source.get('class_type') not in ('UNETLoader', 'CheckpointLoaderSimple', 'CheckpointLoader'):
+                continue
+            consumers = [(node, key) for node in workflow.values()
+                         for key, value in node.get('inputs', {}).items() if value == [source_id, 0]]
+            previous = source_id
+            for filename in filenames:
+                identity = str(max([int(key) for key in workflow if str(key).isdigit()] + [0]) + 1)
+                workflow[identity] = {'class_type': 'LoraLoaderModelOnly', 'inputs': {
+                    'model': [previous, 0], 'lora_name': filename, 'strength_model': weights[filename]}}
+                previous = identity
+            for node, key in consumers:
+                node['inputs'][key] = [previous, 0]
+        return
 
     def apply(graph):
         nodes = graph.get('nodes', [])

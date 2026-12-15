@@ -20,7 +20,9 @@ def shot(tmp_path, monkeypatch):
     directory = tmp_path / 'chapter'
     directory.mkdir()
     (directory / 'characters').mkdir()
-    (directory / 'characters.json').write_text(json.dumps({'Alice': {'name': 'Alice', 'alias': ['Al']}}))
+    from artifact_editor.characters import characters
+    monkeypatch.setattr(characters, 'get_book_catalog',
+                        lambda chapter: {'Alice': {'name': 'Alice', 'alias': ['Al']}})
     Image.new('RGB', (400, 300), 'blue').save(directory / 'scene.png')
     Image.new('RGB', (80, 400), 'red').save(directory / 'characters/Alice.png')
     for filename in ('one.wav', 'two.wav'):
@@ -188,6 +190,9 @@ def test_animation_prompt_entrypoint_routes_to_ref2va(shot, monkeypatch):
     assert result == image['animation_prompt'] == valid_prompt(plan)
     assert 'APPLICATION REQUIREMENTS' in captured[0]
     assert 'Output only the six Ref2VA sections' in captured[0]
+    with pytest.raises(ValueError, match='after 3 attempts'):
+        scope['generate_animation_prompt'](chapter, image, prompt_generator=lambda _: result + '\n<Picture 9>')
+    assert image['animation_prompt'] == result
 
 
 def test_chapter_export_keeps_structured_prompt_and_local_seed(shot, tmp_path, monkeypatch):
@@ -219,3 +224,157 @@ def test_chapter_export_keeps_structured_prompt_and_local_seed(shot, tmp_path, m
     node = next(n for n in workflow['nodes'] if n['type'] == 'RandomNoise')
     assert node['widgets_values_named']['noise_seed'] == 2**63 - 1
     assert node['widgets_values'][0] == 2**63 - 1
+
+
+def test_book_default_enables_reference_prompts_without_overwriting_shot(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(DEFAULT_I2V_TEMPLATE='i2v.h3turbo'))
+    from artifact_editor.textoviva.workflow import default_video_workflow
+    reference_book = SimpleNamespace(config={'default_i2v_template': 'i2v.h3ref'})
+    other_book = SimpleNamespace(config={})
+    image = BeautifulSoup('<image/>', 'xml').image
+    assert default_video_workflow(other_book) == 'i2v.h3turbo'
+    assert default_video_workflow(reference_book) == 'i2v.h3ref'
+    assert h3.needs_prompt(image, reference_book)
+    assert not h3.needs_prompt(image, other_book)
+    assert not image.has_attr('workflow_i2v_template')
+    image['workflow_i2v_template'] = 'i2v.h3turbo'
+    assert not h3.needs_prompt(image, reference_book)
+
+
+def test_reference_plan_reads_book_catalog_without_chapter_character_json(shot, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from artifact_editor.characters import characters
+    chapter, image = shot
+    assert not (tmp_path / chapter.chapterdir / 'characters.json').exists()
+    catalog = Mock(return_value={'Alice': {'name': 'Alice', 'alias': ['Al']}})
+    monkeypatch.setattr(characters, 'get_book_catalog', catalog)
+    plan = h3.reference_plan(chapter, image)
+    catalog.assert_called_once_with(chapter)
+    assert [r.get('tag') for r in plan['images']] == [None, 'Alice']
+
+
+def test_h3_rewriter_receives_available_prop_names_and_descriptions(shot, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.plot_outline',
+                        SimpleNamespace(ensure_plot_outline=lambda _: [], shot_plot_context=lambda *a, **kw: ''))
+    chapter, image = shot
+    records = {'prop-1': {'name': 'chess board', 'alias': ['board'], 'description': 'Alternating wood squares'}}
+    chapter.get_scene = lambda image: {'prop_catalog': records}
+    instruction = h3.rewrite_instruction(chapter, image, h3.reference_plan(chapter, image), 'Story', '', '')
+    assert all(value in instruction for value in ('prop-1', 'chess board', 'board', 'Alternating wood squares'))
+    assert 'does not authorize adding unselected objects' in instruction
+
+
+def test_prompt_repair_reports_missing_provenance_and_preserves_mapping(shot):
+    chapter, image = shot
+    plan = h3.reference_plan(chapter, image)
+    good = valid_prompt(plan)
+    bad = good.replace('<Picture 2>', 'Alice')
+    requests = []
+
+    def generate(request):
+        requests.append(request)
+        return bad if len(requests) == 1 else good
+
+    assert h3.rewrite_prompt('Original instruction', plan, generate) == good
+    assert len(requests) == 2
+    assert 'Missing: <Picture 2>' in requests[1]
+    assert requests[1].startswith('Original instruction')
+    assert 'do not add, remove or renumber' in requests[1]
+
+
+def test_prompt_repair_is_bounded_and_does_not_accept_unknown_assets(shot):
+    chapter, image = shot
+    plan = h3.reference_plan(chapter, image)
+    bad = valid_prompt(plan) + '\n<Picture 9>'
+    requests = []
+
+    def generate(request):
+        requests.append(request)
+        return bad
+
+    with pytest.raises(ValueError, match='Unexpected: <Picture 9>.*after 3 attempts'):
+        h3.rewrite_prompt('Original instruction', plan, generate)
+    assert len(requests) == len(set(requests)) == 3
+
+
+def test_complete_sections_with_stale_reference_mapping_require_rewrite(shot):
+    chapter, image = shot
+    plan = h3.reference_plan(chapter, image)
+    image['animation_prompt'] = valid_prompt(plan).replace('<Picture 2>', 'Alice')
+    assert h3.needs_prompt(image, chapter)
+    image['animation_prompt'] = valid_prompt(plan)
+    assert not h3.needs_prompt(image, chapter)
+
+
+def test_cast_contract_deduplicates_identity_and_separates_narration_from_dialogue(shot):
+    chapter, image = shot
+    plan = h3.reference_plan(chapter, image)
+    contract = h3.manifest(plan)['cast_and_speakers']
+    assert contract['maximum_visible_characters'] == 1
+    assert contract['visible_cast'] == [{'tag': 'Alice', 'name': 'Alice', 'picture': '<Picture 2>',
+                                        'max_visible_instances': 1}]
+    voices = contract['speaker_bindings']
+    assert voices[0]['speaker_id'] == 'S1' and voices[0]['delivery'] == 'off_screen_voice'
+    assert voices[0]['picture'] is None
+    assert voices[1]['speaker_id'] == 'S2' and voices[1]['picture'] == '<Picture 2>'
+    assert [cue['speaker_id'] for cue in contract['speech_cues']] == ['S1', 'S2']
+    assert contract['speech_cues'][1]['start'] == 1.5
+    assert contract['speech_cues'][1]['end'] == 2.5
+
+
+def test_cast_contract_reuses_alias_voice_and_keeps_unselected_speaker_off_screen(shot):
+    chapter, image = shot
+    plan = h3.reference_plan(chapter, image)
+    plan['events'].extend([
+        dict(kind='phrase', speaker='Al', start=3, duration=1, text='Again.', phrase='2'),
+        dict(kind='phrase', speaker='Bob', start=4, duration=1, text='Outside.', phrase='3')])
+    contract = h3.cast_and_speakers(plan)
+    assert len(contract['visible_cast']) == 1
+    assert len(contract['speaker_bindings']) == 3
+    assert contract['speech_cues'][2]['speaker_id'] == 'S2'
+    assert contract['speaker_bindings'][2]['delivery'] == 'off_screen_voice'
+    assert contract['speaker_bindings'][2]['picture'] is None
+
+
+def test_cast_contract_without_identity_references_does_not_claim_an_empty_scene(shot):
+    chapter, image = shot
+    plan = h3.reference_plan(chapter, image)
+    plan['images'] = plan['images'][:1]
+    contract = h3.cast_and_speakers(plan)
+    assert contract['maximum_visible_characters'] is None
+    assert contract['cast_policy'] == 'preserve_source_people'
+    assert all(v['delivery'] == 'off_screen_voice' for v in contract['speaker_bindings'])
+
+
+def test_markdown_reference_response_is_normalized_before_retry():
+    plan = {'images': [{'label': '<Picture 1>', 'connection': '<Picture 1>'}], 'audio_duration': 2}
+    prompt = valid_prompt(plan).replace('summary:\nN/A', 'summary:\n<Subject 1> says <d>[English] Wait.</d>')
+    markdown = prompt
+    for section in h3.SECTIONS:
+        markdown = markdown.replace(section + ':', '## ' + section)
+    for token in ('<Picture 1>', '<Audio 1>', '<Subject 1>', '<d>[English] Wait.</d>'):
+        markdown = markdown.replace(token, '`' + token + '`')
+    responses = iter([markdown])
+    result = h3.rewrite_prompt('instruction', plan, lambda _: next(responses))
+    assert result == prompt
+    assert h3.validate_prompt(result, plan) == result
+
+
+@pytest.mark.parametrize('bad_heading', ['## summary', '## unknown', ''])
+def test_markdown_does_not_bypass_reference_section_validation(bad_heading):
+    plan = {'images': [], 'audio_duration': 0}
+    response = valid_prompt(plan).replace('retention_analysis:', bad_heading)
+    with pytest.raises(ValueError, match='six Ref2VA sections in order.*after 3 attempts'):
+        h3.rewrite_prompt('instruction', plan, lambda _: response)
+
+
+def test_draft_reserves_picture_numbers_without_files_but_export_requires_them(shot, tmp_path):
+    chapter, image = shot
+    expected = h3.reference_plan(chapter, image)
+    (tmp_path / 'chapter/scene.png').unlink()
+    (tmp_path / 'chapter/characters/Alice.png').unlink()
+    assert h3.manifest(h3.reference_plan(chapter, image, draft=True)) == h3.manifest(expected)
+    with pytest.raises(ValueError, match='existing current scene'):
+        h3.reference_plan(chapter, image)

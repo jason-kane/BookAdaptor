@@ -109,22 +109,30 @@ def gender_selection(chapter, character_dict, tag):
 
 
 def headshot(character: Character, chapter, tag):
+    from .text_description import reference_description
     import uuid
     from markupsafe import escape
 
+    from .references import reference_image_file
+    image_path = reference_image_file(os.path.join(const.LIBRARY_DIR, chapter.chapterdir), tag)
     job_id = uuid.uuid4().hex
     task = escape(json.dumps({
         "action": "character_image", "job_id": job_id,
         "author": chapter.author.name, "title": chapter.title,
         "chapter_number": chapter.number, "language": chapter.language,
         "character_tag": tag,
-        "description": character.description,
+        "character_name": character.get("name"),
+        "description": reference_description(character),
     }))
     src = url_for("library.book.chapter.characters.headshot", **chapter.kwargs, character_tag=tag)
     image = (f'<img src="{escape(src)}?v={job_id}" alt="Full-body character image" '
              'style="display:block;width:100%;max-height:600px;object-fit:contain;object-position:left top">'
-             if character.reference_asset_id else '<span>No Image</span>')
-    label = "Regenerate Image" if character.reference_asset_id else "Generate Image"
+             if image_path else '<span>No Image</span>')
+    sheet_link = ''
+    if character.get('minimax_reference_sheet'):
+        sheet_url = url_for('library.book.chapter.characters.minimax_reference_sheet', character_tag=tag, **chapter.kwargs)
+        sheet_link = f'<a href="{escape(sheet_url)}" target="_blank" rel="noopener">MiniMax reference sheet</a>'
+    label = "Regenerate Image" if image_path else "Generate Image"
     return f"""<div class="wa-stack" id="headshot_{escape(tag)}" hx-ext="ws"
         ws-connect="{websocket_url()}" data-character-image="{job_id}"
         data-character-tag="{escape(tag)}" data-image-src="{escape(src)}">
@@ -133,13 +141,18 @@ def headshot(character: Character, chapter, tag):
         <wa-button type="button" ws-send hx-trigger="click" hx-vals='{task}'>{label}</wa-button>
         {render_template('reference_workflow_button.html', workflow_url=url_for('library.book.chapter.characters.open_workflow', character_tag=tag, **chapter.kwargs), description_id=tag + '_description', subject='character image')}
         </div>
+        <wa-switch checked data-character-lora-toggle>LoRA Enabled</wa-switch>
+        <a href="{url_for('library.book.chapter.characters.character_lora', **chapter.kwargs, character_tag=tag)}">Character images and Krea 2 LoRA</a>
+        {sheet_link}
         <div id="video-progress-{job_id}" role="status" aria-live="polite"></div>
     </div>"""
 
 
 # Tip is a young boy from the country of the Gillikins in the Land of Oz. He was raised by an old woman named Mombi, who was rumored to have magical abilities. Despite being brought up by Mombi, Tip does not remember anything
 def character_description_response(chapter, character_name, description):
-    html_escaped_description = description.replace('"', "&quot;").replace("'", "&#39;")
+    from .characters import _appearance_description
+    from html import escape
+    html_escaped_description = escape(_appearance_description(description), quote=True)
 
     update_description_url = url_for(
         "library.book.chapter.characters.update_character_description",
@@ -160,6 +173,50 @@ def character_description_response(chapter, character_name, description):
         style="width: 100%"
     ></wa-textarea>
     """
+
+
+def character_design_panel(chapter, character_tag, character=None, oob=False):
+    """Keep adaptation choices visibly separate from extracted source facts."""
+    from html import escape
+    from .characters import get_book_character
+    character = character or get_book_character(chapter, character_tag)
+    if character is None:
+        return ''
+    tag = escape(character_tag, quote=True)
+    design = escape(character.get('visual_design', ''), quote=True)
+    url = escape(url_for('library.book.chapter.characters.update_visual_design',
+                         **chapter.kwargs, character_tag=character_tag), quote=True)
+    evidence = ''.join(
+        f'<li>Chapter {escape(str(item.get("chapter", "")))}: '
+        f'{escape(str(item.get("quote", "")))}</li>'
+        for item in character.get('description_evidence', []) if isinstance(item, dict))
+    status = ''
+    if character.get('description_extracted') and not evidence:
+        status = '<p>No attributable source evidence found. Add aliases or enter a visual design.</p>'
+    elif character.get('description_extracted') and not character.get('description'):
+        status = '<p>No explicit physical traits found. Review the proposed visual design.</p>'
+    gaps = ', '.join(str(value) for value in character.get('description_missing_traits', []))
+    checked = 'checked' if character.get('visual_design_enabled') is True else ''
+    values = escape('js:{visual_design: document.getElementById(' + json.dumps(character_tag + '_visual_design')
+                    + ').value, visual_design_enabled: document.getElementById('
+                    + json.dumps(character_tag + '_visual_design_enabled') + ').checked ? "true" : "false"}', quote=True)
+    return f'''<div id="{tag}_visual_design_panel" class="wa-stack" hx-vals="{values}" {'hx-swap-oob="outerHTML"' if oob else ''}>
+        {status}
+        <details><summary>Book evidence</summary>
+            {('<ul>' + evidence + '</ul>') if evidence else '<p>No source evidence recorded yet.</p>'}
+        </details>
+        <wa-textarea id="{tag}_visual_design" label="Proposed visual design" name="visual_design" value="{design}" rows="5"
+            hint="Adaptation choices for the reference image. These details are not all stated in the book."
+            hx-post="{url}" hx-trigger="change delay:500ms" hx-include="#{tag}_visual_design_panel"
+            hx-target="#{tag}_visual_design_panel" hx-swap="outerHTML"></wa-textarea>
+        {('<p>Unspecified in the text: ' + escape(gaps) + '</p>') if gaps else ''}
+        <wa-checkbox id="{tag}_visual_design_enabled" name="visual_design_enabled" value="true" {checked}
+            hx-post="{url}" hx-trigger="change" hx-include="#{tag}_visual_design_panel"
+            hx-target="#{tag}_visual_design_panel" hx-swap="outerHTML">
+            Use this design for reference images
+        </wa-checkbox>
+        <small>Extract Text Description proposes a design when none is saved. Existing design edits are kept.</small>
+    </div>'''
 
 
 def character_image_description_picker(chapter, character_tag):
@@ -727,41 +784,18 @@ def character_data(chapter, character, whole_book=False):
         character.description = description
         save_character(chapter, character.tag, character)
 
+    from .references import reference_image_file
     panel_background = ""
-    headshot_fn = os.path.join(
-        const.LIBRARY_DIR, chapter.chapterdir, "characters", f"{character.tag}.png"
-    )
-    if character.reference_asset_id:
-        # we have a character reference image
-        with Session(session.get_engine()) as db:
-            asset = db.scalar(
-                select(Asset).where(Asset.id == character.reference_asset_id)
-            )
-
-
-            image_url = url_for(
-                "library.book.chapter.characters.headshot",
-                **chapter.kwargs,
-                character_tag=character.tag,
-            )
-
-            panel_background = (
-                "background-image: linear-gradient(rgba(0,0,0,.38), "
-                f"rgba(0,0,0,.38)), url('{image_url}?v={int(os.path.getmtime(headshot_fn))}'); "
-                "background-size: cover; background-position: center 20%; background-repeat: no-repeat;"
-            )
-
-        # dict.get("headshot") and os.path.isfile(headshot_fn):
-        # image_url = url_for(
-        #     "library.book.chapter.characters.headshot",
-        #     **chapter.kwargs,
-        #     character_tag=tag,
-        # )
-        # panel_background = (
-        #     "background-image: linear-gradient(rgba(0,0,0,.38), "
-        #     f"rgba(0,0,0,.38)), url('{image_url}?v={int(os.path.getmtime(headshot_fn))}'); "
-        #     "background-size: cover; background-position: center 20%; background-repeat: no-repeat;"
-        # )
+    headshot_fn = reference_image_file(os.path.join(const.LIBRARY_DIR, chapter.chapterdir), character.tag)
+    if headshot_fn:
+        image_url = url_for(
+            "library.book.chapter.characters.headshot", **chapter.kwargs, character_tag=character.tag,
+        )
+        panel_background = (
+            "background-image: linear-gradient(rgba(0,0,0,.38), "
+            f"rgba(0,0,0,.38)), url('{image_url}?v={headshot_fn.stat().st_mtime_ns}'); "
+            "background-size: cover; background-position: center 20%; background-repeat: no-repeat;"
+        )
 
     tts_engine = character.tts_engine or "kokoro"
     from artifact_editor.characters.appearance_counts import appearance_summary, character_has_voice, character_is_visible
@@ -793,12 +827,15 @@ def character_data(chapter, character, whole_book=False):
 
     description_editor = "" if is_narrator and not narrator_character else f"""
         {character_description_response(chapter, character.tag, description)}
+        {character_design_panel(chapter, character.tag, character)}
         <div class="wa-cluster">
             <wa-button
                 hx-post="{url_for('library.book.chapter.characters.generate_description', **chapter.kwargs, character_tag=character.tag)}"
                 hx-target="#{character.tag}_description"
                 hx-params="none"
+                hx-disabled-elt="this" data-character-description="{character.tag}"
                 hx-swap="outerHTML transition:true">Extract Text Description</wa-button>
+            <small id="{character.tag}_description_status" role="status" aria-live="polite"></small>
 
             <wa-button type="button"
                 hx-post="{url_for('library.book.chapter.characters.simplify_description', **chapter.kwargs, character_tag=character.tag)}"
@@ -811,7 +848,8 @@ def character_data(chapter, character, whole_book=False):
 
             <wa-button
                 hx-post="{url_for('library.book.chapter.characters.fanciful_description', **chapter.kwargs, character_tag=character.tag)}"
-                hx-target="#{character.tag}_description"
+                hx-target="#{character.tag}_visual_design_panel" hx-include="#{character.tag}_description"
+                hx-disabled-elt="this" title="Add imagined appearance and clothing appropriate to the story setting."
                 hx-swap="outerHTML transition:true">Fanciful Description</wa-button>
 
             <wa-button

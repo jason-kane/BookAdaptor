@@ -258,3 +258,54 @@ def test_import_never_merges_narration_with_interrupted_dialogue(monkeypatch, tm
         offset = end
     assert ''.join(chapter.soup.find_all('phrase')[i].get_text() for i in range(len(texts))).strip() == text
     audio.assert_not_called()
+
+
+@pytest.mark.parametrize('title', ['Mr.', 'Mrs.', 'Dr.', 'Prof.'])
+def test_import_keeps_title_with_name(monkeypatch, tmp_path, title):
+    import ast
+    import html
+    import json
+    import logging
+    import os
+    import re
+    import sys
+    from typing import Any
+    from unittest.mock import Mock
+    from artifact_editor.images import source
+
+    filenames = [f'images/image{i}.jpg' for i in range(53, 56)]
+    monkeypatch.setattr(source, 'source_images', lambda _: filenames)
+    choose = Mock()
+    monkeypatch.setattr(source, 'choose_source_image', choose)
+    monkeypatch.setitem(sys.modules, 'artifact_editor.textoviva.workflow', SimpleNamespace(default_image_workflow=lambda *_: 'default'))
+    audio = Mock(side_effect=AssertionError('Import must not generate audio'))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.phrases.phrases', SimpleNamespace(generate_all_audio=audio))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.illustrations', load('illustrations'))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.timeline', load('timeline'))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.speech', load('speech'))
+    scope = dict(__package__='artifact_editor.chapter', Any=Any, json=json, html=html,
+                 os=os, re=re, BeautifulSoup=BeautifulSoup, log=logging.getLogger(__name__),
+                 const=SimpleNamespace(LIBRARY_DIR=str(tmp_path), FPS=24,
+                                       GEOMETRY={'test': {'TEXT_WIDTH': 100}}, DEFAULT_IMAGE_TEMPLATE='default'),
+                 sentence_pipeline=lambda text: SimpleNamespace(sents=[SimpleNamespace(text_with_ws=text, text=text)] if text else []),
+                 t=SimpleNamespace(ops_to_internal_representation=lambda ops: SimpleNamespace(render_tree=lambda **_: ''.join(op['insert'] for op in ops))),
+                 enqueue_typesetting=Mock(), generate_chapter_mood=Mock(), generate_chapter_theme=Mock(),
+                 render_sections=lambda *args: '', font_preamble=lambda: '', video_page_geometry=lambda _: '')
+    path = ROOT / 'views.py'
+    names = {'compress_ops', 'apply_paragraph_alignment', 'import_chapter_content', 'finish_chapter_import'}
+    nodes = [node for node in ast.parse(path.read_text()).body if isinstance(node, ast.FunctionDef) and node.name in names]
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), scope)
+    chapter = SimpleNamespace(soup=BeautifulSoup('<chapter/>', 'xml'), language='en', aspect='test', title='Oz', chapter_title='Chapter One', number=1, author=SimpleNamespace(name='Baum', pretty_name='Baum'),
+                              get_chapterdir=lambda: 'chapter', get_paragraph_dir=lambda i: f'paragraphs/{i}',
+                              save_delta=Mock(), save_timeline=Mock())
+    chapter.replace_content = lambda soup: setattr(chapter, 'soup', soup)
+    chapter.get_xml = lambda: chapter.soup
+    text = f'{title} White looked up sharply, just in time to intercept a knowing glance between mother and son. '
+    # spaCy keeps the title within this sentence.
+    scope['sentence_pipeline'] = lambda _: SimpleNamespace(sents=[
+        SimpleNamespace(text_with_ws=text, text=text)])
+    scope['import_chapter_content'](chapter, json.dumps([
+        {'typesetting_method': 'plain', 'ops': [{'insert': text}]}]))
+    texts = [phrase.get_text() for phrase in chapter.soup.find_all('phrase')]
+    assert texts[0].strip() == f'{title} White looked up sharply,'
+    assert ''.join(texts) == text

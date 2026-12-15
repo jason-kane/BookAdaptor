@@ -23,7 +23,7 @@ def expand_character_references(chapter, image, prompt):
         record = catalog[tag]
         description = image.get(f'{tag}_description', '')
         if not description:
-            description = characters.character_description_at(record, chapter.number, phrase_index)
+            description = characters.character_description_at(record, chapter.number, phrase_index, bookdir=getattr(chapter, "bookdir", None))
         if not description or not description.strip():
             return match.group(0)
         name = record.get('name') or tag.replace('_', ' ')

@@ -14,8 +14,10 @@ from bs4 import BeautifulSoup
 import pytest
 
 @pytest.fixture(autouse=True)
-def independent_of_plot_outline(monkeypatch):
+def independent_of_scene_and_plot_generation(monkeypatch):
     import sys
+    monkeypatch.setitem(sys.modules, "artifact_editor.chapter.scenes",
+                        SimpleNamespace(ensure_scene_reference=lambda chapter, image: None))
     monkeypatch.setitem(sys.modules, "artifact_editor.chapter.plot_outline",
                         SimpleNamespace(ensure_plot_outline=lambda *args: [], shot_plot_context=lambda *args, **kwargs: ""))
 
@@ -59,7 +61,7 @@ def test_each_completed_batch_image_notifies_after_being_saved(monkeypatch, tmp_
         image_workflow_name=image_workflow_name,
         comfy=SimpleNamespace(run_workflow_fn_batch=batch),
         selector_htmx=SimpleNamespace(gather_candidate_images=lambda *_: [str(finished)])))
-    function(SimpleNamespace(chapter=chapter))
+    function(SimpleNamespace(chapter=chapter, prepare_missing_image_prompts=Mock()))
     assert notifications == ['saved', 'saved', 'notified']
     chapter.load_xml.assert_called_once_with(force=True)
     assert chapter.get_workflow.call_args.kwargs['workflow_name'] == expected
@@ -108,9 +110,9 @@ def test_image_progress_finishes_only_after_base_and_injections(monkeypatch, tmp
         selector_htmx=SimpleNamespace(gather_candidate_images=lambda *_: [str(finished)])))
     if not complete_extensions:
         with pytest.raises(ValueError, match='did not prepare stills for Images 1, 2'):
-            function(SimpleNamespace(chapter=chapter), progress=lambda percent, message:events.append((percent,message)))
+            function(SimpleNamespace(chapter=chapter, prepare_missing_image_prompts=Mock()), progress=lambda percent, message:events.append((percent,message)))
         return
-    function(SimpleNamespace(chapter=chapter), progress=lambda percent, message:events.append((percent,message)))
+    function(SimpleNamespace(chapter=chapter, prepare_missing_image_prompts=Mock()), progress=lambda percent, message:events.append((percent,message)))
     assert generated == [0]  # One coordinator rebuilds both dependent shots and their animations.
     assert events[-1][0] == 100
     assert [p for p, _ in events] == sorted(p for p, _ in events)
@@ -180,7 +182,7 @@ def test_missing_stills_recovers_candidate_without_queueing_generation(monkeypat
     comfy = SimpleNamespace(run_workflow_fn_batch=Mock())
     function = load_function('src/artifact_editor/textoviva/textoviva.py', 'generate_missing_images', dict(
         const=SimpleNamespace(DEFAULT_IMAGE_TEMPLATE='default'), os=os, log=Mock(), comfy=comfy))
-    function(SimpleNamespace(chapter=chapter))
+    function(SimpleNamespace(chapter=chapter, prepare_missing_image_prompts=Mock()))
     assert image['src'] == completed.name
     chapter.get_workflow.assert_not_called()
     comfy.run_workflow_fn_batch.assert_not_called()
@@ -287,10 +289,10 @@ def test_image_progress_counts_actual_completions_out_of_order(monkeypatch, tmp_
         selector_htmx=SimpleNamespace(gather_candidate_images=lambda *_: [])))
     if failed:
         with pytest.raises(RuntimeError, match='Could not generate 1 of 3'):
-            function(SimpleNamespace(chapter=chapter), progress=report)
+            function(SimpleNamespace(chapter=chapter, prepare_missing_image_prompts=Mock()), progress=report)
         assert report.call_args.args[1] == 'Generated 2 of 3 images · 1 failed · Image 9 complete'
     else:
-        function(SimpleNamespace(chapter=chapter), progress=report)
+        function(SimpleNamespace(chapter=chapter, prepare_missing_image_prompts=Mock()), progress=report)
         assert report.call_args.args == (100, 'Generated 3 of 3 images · Image 9 complete')
     percentages = [call.args[0] for call in report.call_args_list]
     assert percentages == sorted(percentages)

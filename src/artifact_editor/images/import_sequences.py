@@ -183,14 +183,20 @@ def plan_import_sequences(chapter, fingerprint, progress=None, request=None):
         from artifact_editor.llm import json_prompt
         report(0, 'Preparing required plot outline from narration')
         outline = ensure_plot_outline(chapter)
-        request = lambda prompt: json_prompt(prompt, label='Planning chapter visual scenes',
-                                            max_output_tokens=6144, response_schema=_response_schema(batch))
+
+    def submit(prompt, batch, label):
+        if request is not None:
+            return request(prompt)
+        return json_prompt(prompt, label=label, max_output_tokens=6144,
+                           response_schema=_response_schema(batch))
+
     soup = chapter.get_xml()
     phrases = [p for p in soup.find_all('phrase')
                if p.get('section_type', 'chapter_text') == 'chapter_text' and p.get_text(strip=True)]
     if not phrases:
         return
     planned, context, offset = [], None, 0
+    batch_number = 0
     while offset < len(phrases):
         batch, characters = [], 0
         for phrase in phrases[offset:offset + BATCH_PHRASES]:
@@ -199,12 +205,17 @@ def plan_import_sequences(chapter, fingerprint, progress=None, request=None):
                 break
             batch.append(phrase)
             characters += size
-        report(int(100 * offset / len(phrases)), f'Planning visual scenes · phrase {batch[0]["index"]}')
+        batch_number += 1
+        first, last = batch[0]['index'], batch[-1]['index']
+        span = f'phrase {first}' if first == last else f'phrases {first}–{last}'
+        label = f'Planning visual scenes · batch {batch_number} · {span}'
+        percent = int(100 * offset / len(phrases))
+        report(percent, label)
         batch_ids = {str(phrase['index']) for phrase in batch}
         prompt = _prompt(batch, context, [beat for beat in outline if beat['phrase'] in batch_ids])
         response = None
         try:
-            response = request(prompt)
+            response = submit(prompt, batch, label)
             beats = _validate(response, batch)
         except ValueError as error:
             correction = ('\nCorrect the previous invalid plan: ' + str(error)
@@ -214,7 +225,9 @@ def plan_import_sequences(chapter, fingerprint, progress=None, request=None):
                           + '\nRejected plan (data): ' + json.dumps(response, ensure_ascii=False)
                           + '\nReturn a complete replacement beats object covering the first phrase. '
                             'Use exact contiguous quotations without ellipses for evidence.')
-            beats = _validate(request(prompt + correction), batch)
+            retry_label = f'Correcting visual scenes · batch {batch_number} · {span}'
+            report(percent, retry_label)
+            beats = _validate(submit(prompt + correction, batch, retry_label), batch)
         planned.extend(beats)
         context = {key: beats[-1][key] for key in ('setting', 'description')}
         context['last_phrases'] = [p.get_text(' ', strip=True) for p in batch[-3:]]
@@ -321,7 +334,7 @@ def upgrade_extension_defaults(soup, root_index=None):
     return changed
 
 
-def pace_visual_beats(soup):
+def pace_visual_beats(soup, *, use_timing=True):
     """Combine micro-beats, preserving real scene changes and all manual assets.
 
     Before speech exists, use a modest word budget. Once it exists, use actual
@@ -330,7 +343,7 @@ def pace_visual_beats(soup):
     phrases so a later timed subdivision can still adopt the appropriate edit.
     """
     phrases = soup.find_all('phrase', visual_scene=True)
-    timed = bool(phrases) and all(p.get('duration') is not None for p in phrases)
+    timed = use_timing and bool(phrases) and all(p.get('duration') is not None for p in phrases)
     threshold = MIN_BEAT_SECONDS if timed else MIN_BEAT_WORDS
     scene, elapsed = None, 0
     removed = 0
@@ -354,7 +367,8 @@ def pace_visual_beats(soup):
                         and (not tag.get('auto_visual_signature') or tag['auto_visual_signature'] == _signature(tag)))
             if not eligible:
                 scene, elapsed = None, 0
-            elif scene == following['visual_scene'] and elapsed < threshold:
+            elif (scene == following['visual_scene'] and elapsed < threshold
+                  and tag.get('duration_boundary') != 'long_phrase'):
                 tag.decompose()
                 removed += 1
             else:
@@ -377,7 +391,7 @@ def configure_sequences(soup, new_indices=()):
         if tag.name != 'image':
             continue
         image = tag
-        if str(image['index']) in new_indices:
+        if str(image['index']) in new_indices and image.get('duration_boundary') != 'long_phrase':
             next_image = image.find_next('image')
             if next_image is not None and next_image.get('sequence_parent') and (
                 next_image.get('src') or next_image.get('auto_visual_plan') != PLAN_VERSION

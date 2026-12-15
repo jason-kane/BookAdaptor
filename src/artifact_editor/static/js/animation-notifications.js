@@ -28,7 +28,15 @@
         audio.play().catch(speak);
     }
 
-    function observe(task, fallbackState, freshCompletion = false) {
+    function failureMessage(label, task) {
+        const detail = String(task.message || task.error || '').split(/Traceback|Debug details:|\n|\{/i)[0]
+            .replace(/^.{0,80}?\bfailed:\s*/i, '').replace(/\b(?:Required subjects|Observed):\s*$/i, '')
+            .replace(/\s+/g, ' ').trim();
+        const reason = detail.length > 160 ? detail.slice(0, 160).replace(/\s+\S*$/, '') + '…' : detail;
+        return reason && !/^failed\.?$/i.test(reason) ? `${label} failed. ${reason}` : `${label} failed`;
+    }
+
+    function observe(task, fallbackState, freshEvent = false) {
         if (!task.job_id) return;
         const state = task.state || fallbackState;
         let indices = task.completed_image_indices || [];
@@ -37,8 +45,13 @@
         }
         const completed = new Set(Array.isArray(indices) ? indices.map(String) : []);
         const previous = observed.get(task.job_id);
+        const label = task.label || task.job_type || previous?.label ||
+            String(task.action || 'Task').replaceAll('_', ' ');
+        if (state === 'failed' && (previous ? previous.state !== 'failed' : freshEvent)) {
+            announce(`${task.job_id}:failed`, failureMessage(label, task));
+        }
         // The first snapshot establishes a baseline, including past completions.
-        if (previous && actions.has(task.action)) {
+        if (previous && state !== 'failed' && actions.has(task.action)) {
             for (const index of completed) {
                 if (!previous.completed.has(index)) announce(`${task.job_id}:image:${index}`);
             }
@@ -49,15 +62,14 @@
         const started = Number(task.started_at || task.queue_started_at || previous?.started || 0);
         const duration = Number(task.duration_seconds ?? task.timing?.elapsed_seconds ??
             (started ? Number(task.completed_at || Date.now() / 1000) - started : 0));
-        if (state === 'complete' && (previous ? previous.state !== 'complete' : freshCompletion)) {
+        if (state === 'complete' && (previous ? previous.state !== 'complete' : freshEvent)) {
             const chapterVideo = ['encode_video', 'video_render', 'textoviva_rerender'].includes(task.action);
             if (chapterVideo || (duration > 300 && !actions.has(task.action))) {
                 const key = task.action === 'encode_video' ? task.parent_job_id || task.job_id : task.job_id;
-                const label = task.label || task.job_type || String(task.action || 'Task').replaceAll('_', ' ');
                 announce(`${key}:complete`, chapterVideo ? 'Chapter video assembled' : `${label} complete`);
             }
         }
-        observed.set(task.job_id, {state, completed, started});
+        observed.set(task.job_id, {state, completed, started, label});
     }
 
     document.addEventListener('cpu:queue-plan', ({detail: plan}) => {
@@ -67,7 +79,7 @@
         }
         cpuInitialized = true;
     });
-    document.addEventListener('task:progress', ({detail}) => observe(detail, undefined, detail.state === 'complete'));
+    document.addEventListener('task:progress', ({detail}) => observe(detail, undefined, true));
     document.addEventListener('task:queue-plan', ({detail: plan}) => {
         if (plan.running) observe(plan.running, 'running');
         for (const [group, state] of [['jobs', 'queued'], ['completed', 'complete'], ['failed', 'failed']]) {

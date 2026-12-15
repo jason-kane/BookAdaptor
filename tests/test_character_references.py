@@ -133,7 +133,11 @@ def test_krea_character_template_and_h3_prompt(monkeypatch):
     assert workflow['1']['inputs']['unet_name'] == 'krea2_turbo_fp8_scaled.safetensors'
     assert workflow['6']['inputs']['width'] == 768
     assert workflow['6']['inputs']['height'] == 1152
-    assert 'MiniMax H3' in environment['PROMPT']
+    assert environment['PROMPT'].startswith('A small Morgan horse')
+    assert 'deep shadows' not in environment['PROMPT']
+    assert len(environment['PROMPT'].split()) < 120
+    assert 'entire head in frame' in environment['PROMPT']
+    assert '10% of the image height above' in environment['PROMPT']
     assert 'natural anatomy' in environment['PROMPT']
     assert 'collage' in environment['PROMPT']
     assert 'A small Morgan horse with a white star.' in environment['PROMPT']
@@ -222,3 +226,37 @@ def test_visibility_toggle_persists_and_keeps_book_scope():
     assert record['is_visible'] is True
     assert record['description'] == 'Existing description.'
     render.assert_called_once_with('chapter', record)
+
+
+def test_extension_draws_only_missing_selected_identity_and_reuses_it(assets, monkeypatch):
+    from artifact_editor.ref2i import extension_references
+    chapter, catalog, store, directory, root = assets
+    store.resolve_character_tag = lambda records, name: 'Description' if name == 'Bird' else name
+    monkeypatch.setitem(sys.modules, 'comfy', SimpleNamespace(workflow_progress=SimpleNamespace(get=lambda: None)))
+    scene = root / 'scene.png'
+    scene.touch()
+    image = {'scene_characters': 'Narrator, Bird, Description, Complete'}
+    args = (scene, None, directory.parent, image)
+    with pytest.raises(ValueError, match='missing for characters'):
+        extension_references(*args, character_catalog=catalog)
+    store.draw_headshot.assert_not_called()
+    for _ in range(2):
+        refs = extension_references(*args, character_catalog=catalog, generation_chapter=chapter)
+        assert [ref.get('tag') for ref in refs] == [None, 'Description', 'Complete']
+        assert all(ref['path'].is_file() for ref in refs)
+    store.draw_headshot.assert_called_once_with(chapter, 'Description', force=False, description='Keep this.')
+    store.generate_description.assert_not_called()
+    assert (root / chapter.bookdir / 'characters/Description.png').is_file()
+
+
+def test_on_demand_reference_respects_design_approval_and_visibility(assets, monkeypatch):
+    chapter, catalog, store, *_ = assets
+    monkeypatch.setitem(sys.modules, 'comfy', SimpleNamespace(workflow_progress=SimpleNamespace(get=lambda: None)))
+    catalog['Both']['visual_design'] = 'Unapproved'
+    catalog['Invisible']['is_visible'] = False
+    with pytest.raises(ValueError, match='review and enable'):
+        references.ensure_character_reference(chapter, 'Both')
+    with pytest.raises(ValueError, match='hidden'):
+        references.ensure_character_reference(chapter, 'Invisible')
+    store.draw_headshot.assert_not_called()
+    store.generate_description.assert_not_called()

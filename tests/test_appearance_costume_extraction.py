@@ -83,7 +83,7 @@ def test_default_uses_whole_chapter_when_review_fits(monkeypatch):
     _, model, _ = extract([], [], batch_size=None)
 
     measure.assert_called_once()
-    assert model.call_count == 2
+    assert model.call_count == 1
     for call in model.call_args_list:
         assert PHRASES[0]['text'] in call.args[0]
         assert PHRASES[-1]['text'] in call.args[0]
@@ -102,8 +102,8 @@ def test_default_splits_when_output_reserve_would_overflow(monkeypatch):
 
     assert measure.call_count == 3
     assert [call.args[1] for call in model.call_args_list] == [
-        "extraction", "review", "extraction", "review",
+        "extraction", "extraction",
     ]
-    for call, boundary in zip(model.call_args_list[::2], (PHRASES[:len(PHRASES)//2], PHRASES[len(PHRASES)//2:])):
+    for call, boundary in zip(model.call_args_list, (PHRASES[:len(PHRASES)//2], PHRASES[len(PHRASES)//2:])):
         sequence = call.args[0].split("Current sequence: ", 1)[1].split("\n", 1)[0]
         assert json.loads(sequence) == boundary

@@ -358,6 +358,8 @@ def timeline_image_editor(image_index):
         from artifact_editor.images.extensions import branch_segments
         return render_template('chapter_timeline_extension_redraw.html', chapter=g.chapter,
             image=image, redraw_extensions_required=len(branch_segments(g.chapter, image)) > 1)
+    if request.method == "GET" and request.args.get("fragment") == "extension_description":
+        return render_template('chapter_timeline_extension_description.html', image=image)
     if request.method == "GET" and request.args.get("fragment") == "animation_description":
         return render_template(
             "chapter_timeline_animation_description.html",
@@ -418,7 +420,7 @@ def timeline_image_editor(image_index):
             task = {
                 "action": "timeline_animation_description",
                 "job_id": job_id,
-                "provider": "llama",
+                "provider": "llama_context",
                 "author": g.chapter.author.name,
                 "title": g.chapter.title,
                 "chapter_number": g.chapter.number,
@@ -646,7 +648,7 @@ def timeline_image_editor(image_index):
         preview_version=time.time_ns(),
         default_image_template=default_image_workflow(g.chapter, const.DEFAULT_IMAGE_TEMPLATE),
         thumbnails=thumbnails,
-        recent_frame_choices=recent_frame_choices(g.chapter, image),
+        recent_frame_choices=([] if image.has_attr('sequence_parent') else recent_frame_choices(g.chapter, image)),
         active_editor_tab=(
             request.form.get("editor_tab") or request.args.get("tab") or "image"
         ),
@@ -771,20 +773,19 @@ def detach_timeline_extension(image_index):
 
 @bp.post('/timeline/image/<int:image_index>/extension')
 def update_timeline_extension(image_index):
-    from artifact_editor.images.extensions import source_asset, source_mode, previous_segment, selected_segment
+    from artifact_editor.images.extensions import source_asset, source_mode, selected_segment
     from markupsafe import escape
 
     image = g.chapter.get_image(image_index)
     if image is None or not image.has_attr('sequence_parent'):
         return 'Extension no longer exists; reload the chapter.', 404
     try:
-        previous_segment(image)
         prompt = request.form.get('extension_prompt', '').strip()
         seed = int(request.form.get('extension_seed', image.get('extension_seed', '0')))
         if not 0 <= seed < 2**32:
             raise ValueError('Seed must be between 0 and 4294967295.')
         action = request.form.get('action', 'save')
-        if action not in ('save', 'generate'):
+        if action not in ('save', 'generate', 'regenerate_description'):
             raise ValueError('Invalid extension action.')
         mode = source_mode(image, request.form.get('extension_source_frame', image.get('extension_source_frame', 'displayed_end')))
         source = selected_segment(g.chapter, image, request.form.get('extension_source_image', image.get('extension_source_image')))
@@ -798,7 +799,7 @@ def update_timeline_extension(image_index):
         g.chapter.save_image(image)
         if action == 'save':
             return '<span role="status">Extension saved.</span>'
-        if not prompt:
+        if not prompt and action == 'generate':
             from artifact_editor.images.extensions import use_source_frame
             use_source_frame(g.chapter, image)
             response = flask.make_response(timeline_image_editor(image_index))
@@ -814,14 +815,20 @@ def update_timeline_extension(image_index):
 
     job_id = uuid.uuid4().hex
     task = {
-        'action': 'timeline_image', 'provider': 'comfyui', 'priority': True,
+        'action': ('timeline_extension_description' if action == 'regenerate_description' else 'timeline_image'),
+        'provider': ('llama' if action == 'regenerate_description' else 'comfyui'), 'priority': True,
         'job_id': job_id, 'author': g.chapter.author.name, 'title': g.chapter.title,
         'chapter_number': g.chapter.number, 'language': g.chapter.language,
         'image_index': image_index,
     }
     client = redis.Redis(host=os.environ.get('REDIS_HOST', 'redis'), decode_responses=True)
+    if action == 'regenerate_description':
+        task['expected_settings'] = {key: image.get(key, '') for key in (
+            'extension_prompt', 'extension_source_image', 'extension_source_frame', 'extension_seed')}
     enqueue_task(client, PRIORITY_QUEUE, task)
-    return f'<div id="video-progress-{job_id}" role="status" aria-live="polite">Extension image queued.</div>'
+    label = 'Transformation description' if action == 'regenerate_description' else 'Extension image'
+    return (f'<div id="video-progress-{job_id}" data-video-job="{job_id}" data-video-state="queued" '
+            f'role="status" aria-live="polite">{label} queued.</div>')
 
 
 @bp.post('/timeline/image/<int:image_index>/redraw-extensions')

@@ -64,9 +64,11 @@ def gather_candidate_images(image_xml: Tag, chapter: Chapter):
     current_image = chapter.get_image_filename(image_xml)
     if current_image and os.path.isfile(current_image):
         image_paths.add(current_image)
+    from artifact_editor.images.cast_quality import candidate_allowed
     # Continuation frames belong exclusively to extended animation workflows.
     return sorted(path for path in image_paths
-                  if not os.path.basename(path).endswith("_last_frame_of_previous.png"))
+                  if not os.path.basename(path).endswith("_last_frame_of_previous.png")
+                  and candidate_allowed(path))
     
 
 def gather_candidate_videos(image_xml: Tag, chapter: Chapter):

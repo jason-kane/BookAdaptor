@@ -18,19 +18,19 @@ class PropTests(unittest.TestCase):
     def test_description_uses_story_phrases_and_current_object_name(self):
         story = BeautifulSoup('<chapter><paragraph><phrase>She held a silver cup.</phrase>'
                               '<image description="Invented golden goblet"/></paragraph></chapter>', 'xml')
-        model = Mock(return_value='A silver cup.')
+        model = Mock(return_value={'object_name': 'Cup', 'description': 'Cup: A silver cup.', 'evidence_quotes': ['She held a silver cup.']})
         with TemporaryDirectory() as root, patch.object(props.const, 'LIBRARY_DIR', root), patch.dict(
-            sys.modules, {'artifact_editor': SimpleNamespace(llm=SimpleNamespace(str_prompt=model))}
+            sys.modules, {'artifact_editor': SimpleNamespace(llm=SimpleNamespace(json_prompt=model))}
         ):
             chapter = SimpleNamespace(chapterdir='a/b/1', get_xml=lambda: story)
             props.save_props(chapter, {'cup': {'name': 'Old name', 'description': ''}})
-            self.assertEqual(props.generate_description(chapter, 'cup', name='Cup'), 'A silver cup.')
-            prompt = model.call_args.kwargs['prompt']
-            self.assertIn('Target object: Cup', prompt)
+            self.assertEqual(props.generate_description(chapter, 'cup', name='Cup'), 'Cup: A silver cup.')
+            prompt = model.call_args.args[0]
+            self.assertIn('\"target_object\": \"Cup\"', prompt)
             self.assertIn('She held a silver cup.', prompt)
             self.assertNotIn('golden', prompt)
             self.assertEqual(props.get_all_props(chapter)['cup'],
-                             {'name': 'Cup', 'description': 'A silver cup.'})
+                             {'name': 'Cup', 'description': 'Cup: A silver cup.'})
             story.find('phrase').decompose()
             model.reset_mock()
             self.assertEqual(props.generate_description(chapter, 'cup'), 'No description found.')
@@ -71,6 +71,9 @@ class PropTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 props.extract_props(chapter)
             self.assertEqual(props.get_all_props(chapter), records)
+            model.side_effect = [[], {'name': 'Table', 'description': 'A table',
+                                      'evidence': 'the table'}]
+            self.assertEqual(props.extract_props(chapter), 1)
             story.find('phrase').decompose()
             model.reset_mock()
             self.assertEqual(props.extract_props(chapter), 0)

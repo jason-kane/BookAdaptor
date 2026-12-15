@@ -79,7 +79,7 @@ time to keep the Qwen encoder's cache pass within GPU memory.
 The worker records queued, waiting for GPU, training, complete, and failed
 states. The review page refreshes while a job is active and links to the last
 64 KiB of its log. A failed job can be retried. Jobs interrupted by a worker
-restart become failed rather than remaining falsely marked as running; Retries reuse the existing output directory; checkpoint recovery follows AI Toolkit’s behavior.
+restart become failed rather than remaining falsely marked as running; Retries reuse the existing output directory; checkpoint recovery follows AI Toolkit’s behavior. If the final named adapter already exists, a retry completes registration without starting training or requiring a free GPU. This recovers failures after training, such as catalog or character registration errors.
 
 On success the final named adapter is copied to `active/loras`, its metadata
 records the trigger and draft, the database catalog is refreshed, and the book's
@@ -88,3 +88,86 @@ registered as completed LoRAs.
 
 References: [AI Toolkit CLI](https://github.com/ostris/ai-toolkit),
 [Z-Image Turbo training configuration](https://ostris.com/docs/ai-toolkit/models/zimage-turbo).
+
+## Character identity with Krea 2
+
+Each character card links to **Character images and Krea 2 LoRA**. Generate an
+initial reference on the card, then choose an identity image on this page.
+Choosing a reference updates that character's shared reference and existing
+chapter references throughout the book. Generated character references are
+also preserved as candidates in `source/character_training/<character hash>/`.
+
+**LoRA Size** saves a target of 5–50 images (in steps of five) for this character
+across chapters. Selecting a size fills missing grid slots automatically. The
+worker checks the current target between images, repeated requests share one
+job, and completed images appear without losing review selections. Deleting a
+candidate uses `DELETE` and fills its empty slot automatically. Reducing the size
+keeps extra candidates saved for later reuse. Interrupted jobs without a queue
+entry or worker owner recover automatically; failed model jobs require a retry.
+
+Each training image contains exactly one depiction of the individual. Generation
+varies framing, expressions, lighting, background and ordinary clothing while
+keeping the chosen identity reference fixed. Select 5–50 reviewed images for a
+character, then choose **Caption selected images and prepare training**. Standard
+book/style LoRAs still require 30–50 images. Captions remain editable before
+**Train LoRA** submits training.
+
+Successful character LoRA training automatically queues separate **MiniMax
+reference sheets** with that exact adapter. Four independently rendered full-body views
+use consistent clothing, neutral lighting and a clean background: front, back,
+left profile and right profile. Enlarged face, profile/hair and outfit/marking
+crops from those same views form the lower row, preserving exact consistency.
+The app assembles a full sheet plus a portrait-focused sheet and links them from
+the character's Images and LoRA page; the main sheet also appears as a character
+card link. These assets do not replace the single-image identity reference or
+enter its training candidates. Completed panels survive failures for retry, and
+sheet failures do not invalidate a trained adapter. Use the sheet to define one
+reusable subject in MiniMax Ref2VA, citing its image provenance rather than
+interpreting the panels as multiple individuals.
+
+Character adapters train against `krea/Krea-2-Raw` (`arch: krea2`) and are used by
+Krea 2 Turbo. The configuration uses rank 32, cached text embeddings, layer
+offloading, 768-pixel crops, linear flowmatch timesteps and learning rate 0.0001.
+The model repository requires accepted Hugging Face license access and a token
+available to AI Toolkit if its files are not already cached. See the
+[AI Toolkit Krea 2 reference](https://ostris.com/docs/ai-toolkit/models/krea2).
+
+A completed adapter is attached to its book-owned character, with model, book,
+character, trigger and training-draft metadata. It is never added to book or
+style defaults. The character page can select an earlier completed adapter or
+turn adapter use off. Retraining selects the newly completed adapter.
+
+Choose **Krea 2 Character References** in an image's **Choose Workflow** selector
+to build a new scene using the trained character adapters. The template exposes
+`CHARACTER_REFERENCES` as a JSON list of canonical tags, names, descriptions,
+adapter filenames, weights and trigger words. This list feeds the source prompt
+builder; the model loaders and final identity triggers are inserted by the shared
+character adapter code. These references use trained LoRAs rather than image
+attachments. Named string primitives can receive list/object environment values,
+serialized as JSON, so additional structured template inputs need no new node type.
+The template opts in with `extra.bookadaptor.character_references: true`.
+Its `character_lora_strength_scale` is `0.6`, multiplying each saved adapter
+weight for this workflow only. Full-strength multi-character stacks can dominate
+framing; the reduced strength leaves room for scene composition. Actual scaled
+weights are recorded in `character_loras`. Final framing instructions are joined
+after prompt rewriting and styling so the rewriter cannot omit them.
+
+Krea 2 still-image workflows load adapters for the image's `scene_characters`
+(resolved by canonical tag, name or alias), plus bracketed character references
+in its raw/styled prompt. Keep those cast assignments accurate. Triggers are
+inserted immediately before text encoding, after any prompt rewriting and
+styling, and multiple character adapters are chained. Actual adapter filenames,
+weights and draft IDs are saved on the image as `character_loras`. Existing
+images are not automatically regenerated. Video workflows and other image model
+families do not load these adapters. Missing or incorrectly owned adapters stop
+generation with an explicit error.
+
+## Returning the GPU after training
+
+After the final adapter is saved and registered, the trainer queues the shared
+GPU handoff back to ComfyUI. This releases Training mode so character reference
+sheets and other queued image jobs can proceed without a manual mode switch.
+Another queued LoRA does not start ahead of this handoff; select Training again
+when ready to run it. An already requested user mode switch takes precedence.
+A handoff submission failure leaves the LoRA complete and is retried from the
+saved draft rather than retraining the adapter.

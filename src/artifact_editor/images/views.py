@@ -395,6 +395,10 @@ def comfyui_workflow_run(image_index: int = 0):
     # we want to always use the ui workflow:
     if workflow_template:
         try:
+            from artifact_editor.chapter.scenes import ensure_scene_reference
+            ensure_scene_reference(g.chapter, image_xml)
+            from artifact_editor.chapter.scenes import ensure_scene_reference
+            ensure_scene_reference(g.chapter, image_xml)
             workflow_fn = g.chapter.get_workflow(
                 image_xml,
                 workflow_name=workflow_template,
@@ -2117,6 +2121,8 @@ def draw_all_missing_images():
                 workflow_template = image_workflow_name(workflow_template)
                 image_xml.attrs["workflow_image_template"] = workflow_template
 
+            from artifact_editor.chapter.scenes import ensure_scene_reference
+            ensure_scene_reference(g.chapter, image_xml)
             workflow_fn = g.chapter.get_workflow(
                 image_xml,
                 workflow_name=workflow_template,

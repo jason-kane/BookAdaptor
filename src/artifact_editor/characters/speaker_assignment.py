@@ -466,7 +466,8 @@ def assign_speakers(chapter: ChapterContent, records: Mapping[str, dict[str, Any
             'mentioned in dialogue. Never assign a quoted turn to Narrator just because the '
             'speaker is uncertain; use Unknown. For unquoted legacy targets, ordinary narration '
             'belongs to Narrator. Select a listed character tag, Narrator, or Unknown. '
-            'Return a JSON list with one object per target: index, reasoning, speaker, evidence. '
+            'Return only a top-level JSON array, without a wrapper or comments. '
+            'Include one object per target with index (copy the string exactly), reasoning, speaker, evidence. '
             'Write reasoning BEFORE choosing speaker: briefly explain the reporting subject '
             'or, for a conversational reply, identify the questioner, the person addressed, '
             'and how the answer responds to that person. Then choose the speaker consistent '
@@ -491,10 +492,25 @@ def assign_speakers(chapter: ChapterContent, records: Mapping[str, dict[str, Any
             f'BEGIN SOURCE CONTEXT\n{context}\nEND SOURCE CONTEXT'
         )
 
+        schema = {
+            'type': 'array', 'minItems': len(batch), 'maxItems': len(batch),
+            'items': {
+                'type': 'object',
+                'properties': {
+                    'index': {'type': 'string', 'enum': [turn.index for turn in batch]},
+                    'reasoning': {'type': 'string'},
+                    'speaker': {'type': 'string', 'enum': sorted(set(canonical_tags.values()) | {'Narrator', 'Unknown'})},
+                    'evidence': {'type': 'array', 'items': {'type': 'string'}},
+                },
+                'required': ['index', 'reasoning', 'speaker', 'evidence'],
+                'additionalProperties': False,
+            },
+        }
+
         def review(instruction: str, stage: str) -> dict[str, tuple[str, str]]:
             """Validate model identities and evidence at the request boundary."""
             report(10 + (number - 1) * 90 / len(batches), f'{stage} · batch {number}/{len(batches)}')
-            response = request(instruction, label=f'Assign Characters · {stage} · batch {number}/{len(batches)}')
+            response = request(instruction, response_schema=schema, label=f'Assign Characters · {stage} · batch {number}/{len(batches)}')
             if not isinstance(response, list):
                 raise ValueError('Phrase speaker attribution returned an invalid list.')
             accepted: dict[str, tuple[str, str]] = {}

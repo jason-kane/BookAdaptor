@@ -1,0 +1,11 @@
+<label data-source-image="{{ filename }}" style="display:grid;gap:.5rem;border:1px solid #888;padding:.75rem">
+<img {% if image_url %}src="{{ image_url }}"{% endif %} alt="{{ filename }}" loading="lazy" style="width:100%;height:220px;object-fit:contain">
+<span><input type="checkbox" name="source_images" value="{{ filename }}"> Include in training</span>
+<span><input type="radio" name="reference" value="{{ filename }}"> Identity reference</span>
+<small>{{ 'Generated for this character' if not filename or filename in generated else filename }}</small>
+<wa-button type="button" size="small" appearance="plain" data-delete-training-image
+    {% if filename %}data-delete-url="{{ url_for('library.book.chapter.characters.delete_character_lora_image', character_tag=character_tag, filename=filename, **chapter.kwargs) }}"{% endif %}
+    aria-label="Delete {{ filename or 'training image' }}" title="Delete image">
+    <wa-icon name="trash" aria-hidden="true"></wa-icon>
+</wa-button>
+</label>

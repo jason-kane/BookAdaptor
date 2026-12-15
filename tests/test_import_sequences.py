@@ -447,3 +447,56 @@ def test_default_planner_passes_batch_schema_to_model(chapter, monkeypatch):
     schema = model.call_args.kwargs['response_schema']
     assert schema == sequences._response_schema(chapter.get_xml().find_all('phrase'))
     assert 'the first beat must use same_scene=false' in model.call_args.args[0]
+
+
+def test_long_phrase_boundaries_survive_visual_pacing_and_repeated_placement(chapter, monkeypatch):
+    monkeypatch.setitem(sys.modules, 'artifact_editor.images.import_sequences', sequences)
+    plan(chapter, starts=(0, 6))
+    soup = chapter.get_xml()
+    soup.find('phrase', index='0')['duration'] = '2'
+    soup.find('phrase', index='1')['duration'] = '8.64'
+    for _ in range(2):
+        timeline.place_image_slots(chapter)
+        for index in ('1', '2'):
+            phrase = soup.find('phrase', index=index)
+            assert phrase.find_previous_sibling().name == 'image'
+            assert phrase.find_previous_sibling()['duration_boundary'] == 'long_phrase'
+
+
+def test_duration_splits_preserve_manual_sequence_endpoints(chapter, monkeypatch):
+    monkeypatch.setitem(sys.modules, 'artifact_editor.images.import_sequences', sequences)
+    plan(chapter, starts=(0, 6))
+    soup = chapter.get_xml()
+    root = soup.find('image')
+    root['description'] = 'Manual composition'
+    root['animation_prompt'] = 'Old directions covering the entire segment'
+    soup.find('phrase', index='0')['duration'] = '2'
+    soup.find('phrase', index='1')['duration'] = '8.64'
+    consumer = soup.new_tag('image', index='15', sequence_parent=root['index'],
+        extension_source_image=root['index'], extension_source_frame='displayed_end', extension_prompt='My edit')
+    soup.find('phrase', index='5').insert_before(consumer)
+    timeline.place_image_slots(chapter, long_phrases_only=True)
+    first = soup.find('phrase', index='1').find_previous('image')
+    tail = soup.find('phrase', index='2').find_previous('image')
+    assert first['sequence_parent'] == root['index']
+    assert first['extension_source_image'] == root['index']
+    assert tail['sequence_parent'] == root['index']
+    assert tail['extension_source_image'] == first['index']
+    assert consumer['extension_source_image'] == tail['index']
+    assert consumer['extension_prompt'] == 'My edit'
+    assert 'animation_prompt' not in root.attrs
+
+
+def test_planner_labels_batches_and_corrections(chapter, monkeypatch):
+    monkeypatch.setattr(sequences, 'BATCH_PHRASES', 6)
+    model = Mock(side_effect=[{'beats': []}, {'beats': [beat(chapter, 0, False)]},
+                              {'beats': [beat(chapter, 6, False)]}])
+    monkeypatch.setitem(sys.modules, 'artifact_editor.llm', SimpleNamespace(json_prompt=model))
+    monkeypatch.setitem(sys.modules, 'artifact_editor.chapter.plot_outline',
+                        SimpleNamespace(ensure_plot_outline=lambda _: []))
+    sequences.plan_import_sequences(chapter, 'seed')
+    assert [call.kwargs['label'] for call in model.call_args_list] == [
+        'Planning visual scenes · batch 1 · phrases 0–5',
+        'Correcting visual scenes · batch 1 · phrases 0–5',
+        'Planning visual scenes · batch 2 · phrase 6',
+    ]
