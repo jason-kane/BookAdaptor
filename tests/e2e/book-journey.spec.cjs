@@ -12,6 +12,22 @@ const bookName = 'Test Book';
 let context, page, bookURL, chapterURL, finishObservation;
 let fixtureChanged = false;
 
+// A resumed Director review can leave requested sounds without recordings.
+async function completeSoundRequests() {
+  await expect(page.locator('[data-timeline-type="phrase"]').first()).toBeVisible();
+  const missing = page.locator('[data-timeline-type="sound"][data-sound-ready="false"]');
+  for (let remaining = await missing.count(); remaining > 0; remaining--) {
+    const row = missing.first();
+    const generate = row.locator('[data-generate-sound]');
+    if (!(await generate.isVisible())) await row.getByRole('link', { name: 'Edit sound' }).click();
+    await generate.click();
+    await expect(row.locator('[data-generation-status]')).not.toContainText('Generating', { timeout: jobTimeout });
+    await expect(row.locator('[data-generated-preview] audio')).toBeVisible();
+    await button(row, 'Save sound effect').click();
+    await expect(missing).toHaveCount(remaining - 1);
+  }
+}
+
 test.describe('Test Author / Test Book / Test Chapter — real UI journey', () => {
   test.describe.configure({ mode: 'serial' });
   test.beforeAll(async ({ browser, baseURL, viewport, ignoreHTTPSErrors }) => {
@@ -90,6 +106,29 @@ test.describe('Test Author / Test Book / Test Chapter — real UI journey', () =
     const saved = await tab(page.locator('#book-tabs'), 'meta');
     await expect(saved.locator('wa-input[name="subtitle"] input')).toHaveValue(subtitleValue);
     await expect(saved.locator('wa-select[name="aspect_ratio"]')).toHaveAttribute('value', 'landscape');
+  });
+
+  test('book.genres — save multiple genres, reload, remove one and clear', async () => {
+    await tab(page.locator('#book-tabs'), 'meta');
+    const genres = page.locator('wa-select[label="Genres"]');
+    const pathname = new URL(bookURL).pathname;
+    if ((await genres.evaluate(el => el.value || [])).length)
+      await saveResponse(page, pathname, () => genres.getByRole('button', { name: 'Clear entry' }).click(), 'genres');
+    await saveResponse(page, pathname, () => choose(genres, 'Fantasy'), 'genres');
+    await expect(genres).toHaveJSProperty('value', ['fantasy']);
+    await saveResponse(page, pathname, () => choose(genres, 'Mystery'), 'genres');
+    await expect(genres).toHaveJSProperty('value', ['fantasy', 'mystery']);
+    await page.reload();
+    await tab(page.locator('#book-tabs'), 'meta');
+    await expect(genres).toHaveJSProperty('value', ['fantasy', 'mystery']);
+    await expect(genres.locator('wa-tag')).toHaveCount(2);
+    await saveResponse(page, pathname, () => genres.getByRole('button', { name: 'Remove', exact: true }).first().click(), 'genres');
+    await expect(genres).toHaveJSProperty('value', ['mystery']);
+    await saveResponse(page, pathname, () => genres.getByRole('button', { name: 'Clear entry' }).click(), 'genres');
+    await page.reload();
+    await tab(page.locator('#book-tabs'), 'meta');
+    await expect.poll(() => genres.evaluate(el => el.value || [])).toEqual([]);
+    await expect(genres.locator('wa-tag')).toHaveCount(0);
   });
 
   for (const [panel, label, text] of [
@@ -325,6 +364,28 @@ test.describe('Test Author / Test Book / Test Chapter — real UI journey', () =
         }
       } else await closeDrawer(page, 'Text');
     }
+    if (action === 'textoviva_time_align') {
+      // Rowan has no physical description in the story. Supply a fixture design
+      // before the first operation that can render character references.
+      await page.goto(bookURL);
+      const panel = await tab(page.locator('#book-tabs'), 'characters');
+      await panel.locator('wa-tab').filter({ hasText: /Rowan Finch/ }).click();
+      const character = panel.locator('[data-character-panel]:visible');
+      const design = character.locator('wa-textarea[name="visual_design"]');
+      const value = 'An adult man with short brown hair and a dark wool coat.';
+      if (await design.locator('textarea').inputValue() !== value) {
+        await saveResponse(page, '/actions/update_visual_design', () => fill(design, value));
+        await expect(design).toHaveAttribute('value', value);
+        await expect(character.locator('[id$="_visual_design_panel"]')).not.toHaveClass(/htmx-settling|htmx-added/);
+      }
+      const enabled = character.locator('wa-checkbox[name="visual_design_enabled"]');
+      if (await enabled.getAttribute('checked') === null)
+        await saveResponse(page, '/actions/update_visual_design', () => enabled.click());
+      await expect(enabled).toHaveAttribute('checked', '');
+      await page.goto(chapterURL);
+      await minimizeQueues(page);
+      await completeSoundRequests();
+    }
     await job(page, action, { drawerName });
     if (action === 'chapter_import') await expect(page.locator('[data-timeline-type="phrase"]').first()).toBeVisible();
     if (action === 'chapter_assign_characters') {
@@ -340,7 +401,30 @@ test.describe('Test Author / Test Book / Test Chapter — real UI journey', () =
 
   test('generation.chapter_add_all — the combined asset action completes', async () => {
     test.skip(editing, 'Editing profile excludes model jobs.');
-    await job(page, 'chapter_add_all');
+    try {
+      await job(page, 'chapter_add_all');
+    } catch (error) {
+      if (!error.message.includes('Director changes await approval')) throw error;
+      // Keep the fixture's existing plan when Director asks for a manual decision.
+      const review = await page.locator('[href$="/director-review"]').first().getAttribute('href');
+      await page.goto(review);
+      await tab(page.locator('#director-tabs'), 'process');
+      await button(page, 'Loop Once').click();
+      const deny = page.locator('wa-button[name="decision"][value="deny"]');
+      await expect(deny).toBeVisible();
+      const pending = page.locator('#director-change-links a').filter({ hasText: /Pending/ });
+      const count = await pending.count();
+      expect(count).toBeGreaterThan(0);
+      for (let remaining = count; remaining > 0; remaining--) {
+        await deny.click();
+        await expect(pending).toHaveCount(remaining - 1);
+      }
+      await expect(page.getByText('All comparisons processed', { exact: true })).toBeVisible();
+      await page.goto(chapterURL);
+      await minimizeQueues(page);
+      await completeSoundRequests();
+      await job(page, 'chapter_add_all');
+    }
   });
 
   test('video.generate — verify attributions, render and decode chapter video', async () => {

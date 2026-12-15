@@ -39,6 +39,26 @@ for (const template of document.querySelectorAll('.book-page-template')) {
     });
 }
 
+function showVideoAvailability({enabled, missing = []}) {
+    const notice = document.getElementById('book-video-availability');
+    const limit = Number(notice.dataset.limit);
+    const short = notice.querySelector('[data-short]');
+    const details = notice.querySelector('details');
+    const extra = missing.length - limit;
+    const message = 'Textoviva requires a video for every chapter.' +
+        (missing.length ? ' Missing: ' + missing.slice(0, limit).join(', ') : '');
+    notice.hidden = enabled;
+    short.hidden = extra > 0;
+    details.hidden = extra <= 0;
+    if (extra > 0) {
+        details.querySelector('summary').textContent = `${message}… (${extra} more)`;
+        details.querySelector('[data-remaining]').textContent = missing.slice(limit).join(', ');
+    } else {
+        details.open = false;
+        short.textContent = message + (missing.length ? '.' : '');
+    }
+}
+
 const panel = document.getElementById('book-textoviva');
 if (panel) {
     const button = document.getElementById('create-book-video');
@@ -69,8 +89,7 @@ if (panel) {
             else if (added.length || removed.length) updateStatus.textContent = `${added.length ? `New chapters: ${added.join(', ')}. ` : ''}${removed.length ? `Removed chapters: ${removed.join(', ')}. ` : ''}Create Book Video will update the chapter list.`;
             else updateStatus.textContent = data.ready ? 'Book video is up to date.' : '';
             document.getElementById('book-textoviva-tab').disabled = !data.enabled;
-            document.getElementById('book-video-availability').textContent = data.enabled ? '' :
-                `Textoviva requires a video for every chapter.${data.missing.length ? ' Missing: ' + data.missing.join(', ') + '.' : ''}`;
+            showVideoAvailability(data);
             button.disabled = submitting || busy || !data.enabled || (data.ready && !updates.length);
             button.loading = submitting || busy;
             button.textContent = data.ready && updates.length ? 'Update book video' : 'Create book video';

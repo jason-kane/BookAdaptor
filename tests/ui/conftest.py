@@ -84,6 +84,7 @@ def library_ui(tmp_path, monkeypatch):
     import cpu_queue
     client = Mock()
     client.scan_iter.return_value = []
+    client.hgetall.return_value = {}
     client.get.return_value = None
     monkeypatch.setattr(cpu_queue, 'connection', lambda: client)
     monkeypatch.setattr(storage, "location_roots", lambda: {
@@ -248,6 +249,7 @@ def book_ui(tmp_path, monkeypatch):
     monkeypatch.setattr(cpu_queue, 'connection', lambda: redis_client)
     constants = SimpleNamespace(LIBRARY_DIR=str(tmp_path), STORAGE_DIR=str(tmp_path / 'stored'),
         SHELF_DIR=str(tmp_path / 'shelf'), DEFAULT_IMAGE_TEMPLATE='t2i.zit-paragraph',
+        DEFAULT_I2V_TEMPLATE='i2v.h3turbo',
         COMFY_DIRS={'artifactserver': {'WORKFLOW_TEMPLATES_DIR': str(ROOT / 'templates')}})
     import sys
     monkeypatch.setitem(sys.modules, 'const', constants)

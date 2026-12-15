@@ -66,6 +66,7 @@ def test_book_tabs_load_chapters_metadata_and_character_panel(book_ui):
     assert soup.select_one('[name="default_style"]')
     assert soup.select_one('[name="aspect_ratio"]')
     assert soup.select_one('#book-characters-loader')['hx-get'] == '/library.book.characters_panel'
+    assert soup.select_one('#book-characters-loader')['hx-trigger'] == 'book-characters:load queue:none'
 
 
 def test_metadata_edit_saves_style_and_other_fields(book_ui):
@@ -85,7 +86,7 @@ def test_book_image_generation_defaults_save_together(book_ui):
     assert ui.book.config == {'default_image_template': 't2i.qwen', 'default_loras': ['a', 'b']}
     soup = BeautifulSoup(response.text, 'html.parser')
     assert soup.select_one('[name="default_image_template"]')
-    assert soup.select_one('wa-select[multiple]')['value'] == 'a b'
+    assert soup.select_one('wa-select[label="Z-Image Turbo LoRAs"]')['value'] == 'a b'
     ui.book.save_config.assert_called_once()
     assert ui.client.put(ui.url + '/', data={'default_image_template': 'unknown'}).status_code == 400
     ui.book.save_config.assert_called_once()
@@ -253,7 +254,11 @@ def test_automatic_caption_progress_refreshes_without_manual_input(book_ui, tmp_
     response = ui.client.get(ui.url + '/loras/new?draft=' + draft['id'] + '&step=3')
     soup = BeautifulSoup(response.text, 'html.parser')
     assert '0 of 1 captions saved' in response.text
-    assert 'step=3' in soup.select_one('#lora-wizard')['hx-get']
+    root = soup.select_one('#lora-wizard')
+    assert '/lora-wizard-ws?' in root['data-live-url']
+    assert draft['id'] in root['data-live-url']
+    assert not root.has_attr('hx-trigger')
+    assert not root.has_attr('hx-get')
     assert soup.select_one('wa-textarea').has_attr('disabled')
 
 
@@ -466,3 +471,50 @@ def test_book_character_tabs_sort_by_weighted_appearances(book_ui, monkeypatch):
     assert [tab['data-character-tag'] for tab in soup.select('wa-tab[data-character-tag]')] == [
         'long', 'many_short', 'zero_a', 'zero_z',
     ]
+
+
+@pytest.mark.parametrize('selected,expected', [
+    (['poetry', 'baseball', 'poetry'], ['baseball', 'poetry']),
+    (['fantasy', 'mystery'], ['fantasy', 'mystery']),
+    ([], []),
+])
+def test_book_genres_multiselect_round_trips_and_clears(book_ui, selected, expected):
+    ui = book_ui
+    ui.book.config.update(genres=['baseball'], subtitle='Keep this subtitle')
+    response = ui.client.put(ui.url + '/', data={'genres': json.dumps(selected)})
+    assert response.status_code == 200
+    assert ui.book.config['genres'] == expected
+    assert ui.book.config['subtitle'] == 'Keep this subtitle'
+    ui.book.save_config.assert_called_once()
+    select = BeautifulSoup(response.text, 'html.parser').select_one('wa-select[label="Genres"]')
+    assert select.has_attr('multiple') and select.has_attr('with-clear')
+    assert not select.has_attr('value')  # A joined value overrides WA's selected-option defaults.
+    assert [option['value'] for option in select.select('wa-option[selected]')] == expected
+    assert select['hx-target'] == '#book_metadata'
+    assert 'JSON.stringify(this.value)' in select['hx-vals']
+    reloaded = BeautifulSoup(ui.client.get(ui.url + '/').text, 'html.parser')
+    assert [option['value'] for option in reloaded.select('wa-select[label="Genres"] wa-option[selected]')] == expected
+
+
+@pytest.mark.parametrize('value', ['baseball', '"baseball"', '{}', 'null', '["unknown"]', '[true]', '42'])
+def test_invalid_genre_selection_does_not_save_other_changes(book_ui, value):
+    ui = book_ui
+    ui.book.config['genres'] = ['poetry']
+    response = ui.client.put(ui.url + '/', data={'genres': value, 'subtitle': 'Do not save'})
+    assert response.status_code == 400
+    assert ui.book.config == {'genres': ['poetry']}
+    ui.book.save_config.assert_not_called()
+
+
+def test_book_video_default_is_validated_saved_and_shown(book_ui):
+    from artifact_editor.textoviva.workflow import default_video_workflow
+    ui = book_ui
+    response = ui.client.put(ui.url + '/', data={'default_i2v_template': 'i2v.h3ref'})
+    assert response.status_code == 200
+    assert ui.book.config['default_i2v_template'] == 'i2v.h3ref'
+    ui.book.save_config.assert_called_once()
+    assert default_video_workflow(ui.book) == 'i2v.h3ref'
+    assert BeautifulSoup(response.text, 'html.parser').select_one('[name="default_i2v_template"]')
+    assert ui.client.put(ui.url + '/', data={'default_i2v_template': '../unknown'}).status_code == 400
+    assert ui.book.config['default_i2v_template'] == 'i2v.h3ref'
+    ui.book.save_config.assert_called_once()

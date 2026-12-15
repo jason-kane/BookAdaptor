@@ -42,10 +42,17 @@
         });
     }
 
+    function loadCharacters() {
+        if (group.active !== 'characters') return;
+        // This panel scans the entire book. Only request it when selected.
+        document.getElementById('book-characters-loader')?.dispatchEvent(new Event('book-characters:load'));
+    }
+
     function restoreTab() {
         const value = new URLSearchParams(window.location.hash.slice(1)).get('tab');
         const tab = findTab(value || 'chapters');
         if (tab) group.active = tab.panel;
+        loadCharacters();
     }
 
     restoreTab();
@@ -53,6 +60,7 @@
     group.addEventListener('wa-tab-show', event => {
         // Character tabs bubble through this group but do not change the book section.
         if (event.target.closest('wa-tab-group') !== group) return;
+        loadCharacters();
         const tab = findTab(group.active);
         if (!tab) return;
         recordSelection('tab', tab.textContent.trim());

@@ -81,6 +81,10 @@ async function job(page, action, { drawerName = 'Timeline' } = {}) {
   }).toBeNull();
   // Read the rendered job identity, then observe only its visible status panel.
   const payload = JSON.parse(await control.getAttribute('hx-vals'));
+  // chapter-import.js reloads these actions itself on completion.
+  const autoReload = await page.locator(
+    `[data-chapter-import="${payload.job_id}"], [data-chapter-metadata="${payload.job_id}"], [data-chapter-assets="${payload.job_id}"]`
+  ).count();
   const status = page.locator(`#video-progress-${payload.job_id}`);
   const states = progressByPage.get(page);
   const state = async () => states?.get(payload.job_id)?.state
@@ -119,8 +123,8 @@ async function job(page, action, { drawerName = 'Timeline' } = {}) {
       contentType: 'application/json',
     });
   }
-  await page.waitForLoadState('networkidle');
-  await page.reload();
+  if (autoReload) await status.waitFor({ state: 'detached' });
+  else await page.reload();
   await expect(page.locator('#chapter-sections .ql-editor').first()).toBeVisible();
 }
 

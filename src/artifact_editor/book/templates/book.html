@@ -6,17 +6,26 @@
 
 {% block scripts %}
 <script defer src="{{ url_for('static', filename='js/book-source-upload.js', v='1') }}"></script>
-<script defer src="{{ url_for('static', filename='js/book-tabs.js', v='2') }}"></script>
+<script defer src="{{ url_for('static', filename='js/book-tabs.js', v='3') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-character-references.js', v='1') }}"></script>
-<script src="{{ url_for('static', filename='js/characters.js', v='4') }}"></script>
+<script src="{{ url_for('static', filename='js/characters.js', v='8') }}"></script>
 <script defer src="{{ url_for('static', filename='js/library-storage.js', v='5') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-lora-training.js', v='websocket-1') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-source-timings.js', v='websocket-3') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/book-pages.js', v='6') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/book-pages.js', v='8') }}"></script>
 {% endblock %}
 
 {% block styles %}
 <style>
+    #book-video-availability summary {
+        cursor: pointer;
+        width: fit-content;
+    }
+    #book-video-availability [data-remaining] {
+        max-height: 10rem;
+        overflow-y: auto;
+        margin-top: var(--wa-space-xs);
+    }
     .chapter-card {
         border: 3px solid #410f80;
         cursor: pointer;
@@ -77,7 +86,7 @@
 
 {% block body %}
 
-<h2>Book {{ pretty_title }}</h2>
+<h2>{{ pretty_title }}</h2>
 <h3>By <i>{{author.pretty_name}}</i></h3>
 <section id="book-storage" aria-label="Book location" data-storage-available="{{ 'true' if storage_available else 'false' }}" data-shelf-available="{{ 'true' if shelf_available else 'false' }}" data-transfer-websocket="{{ websocket_url('/library-transfers-ws') }}" data-transfer-complete-url="{{ url_for('library.library') }}">
     <div class="library-book" data-author="{{ author.name }}" data-title="{{ title }}" data-location="{{ book_location }}" data-transfer-state="{{ storage_transfer.get('state', '') }}" data-location-url="{{ url_for('library.move_book', author=author.name, title=title) }}">
@@ -97,8 +106,7 @@
     </div>
 </section>
         
-<wa-tab-group id="book-tabs" active="chapters" aria-label="Book sections"
-    hx-on:wa-tab-show="if (event.target.closest('wa-tab-group') === this && this.active === 'characters') htmx.trigger(document.getElementById('book-characters-loader'), 'book-characters:load')">
+<wa-tab-group id="book-tabs" active="chapters" aria-label="Book sections">
     <wa-tab panel="meta">Meta</wa-tab>
     <wa-tab panel="chapters">Chapters</wa-tab>
     <wa-tab panel="title-page">Title Page</wa-tab>
@@ -116,7 +124,16 @@
         </div>
     </wa-tab-panel>
     <wa-tab-panel name="chapters">
-        <p id="book-video-availability" role="status">{% if not textoviva_status.enabled %}Textoviva becomes available when every chapter has a video.{% if textoviva_status.missing %} Missing: {{ textoviva_status.missing|join(', ') }}.{% endif %}{% endif %}</p>
+        {% set missing = textoviva_status.missing or [] %}
+        {% set limit = 5 %}
+        {% set message %}Textoviva requires a video for every chapter.{% if missing %} Missing: {{ missing[:limit]|join(', ') }}{% endif %}{% endset %}
+        <div id="book-video-availability" data-limit="{{ limit }}" {% if textoviva_status.enabled %}hidden{% endif %}>
+            <p role="status" data-short {% if missing|length > limit %}hidden{% endif %}>{{ message }}{% if missing %}.{% endif %}</p>
+            <details {% if missing|length <= limit %}hidden{% endif %}>
+                <summary>{% if missing|length > limit %}{{ message }}… ({{ missing|length - limit }} more){% endif %}</summary>
+                <div data-remaining tabindex="0">{{ missing[limit:]|join(', ') }}</div>
+            </details>
+        </div>
         {{ chapter_list|safe }}
     </wa-tab-panel>
     {% for kind, panel, label in [('book_page', 'title-page', 'Title Page'), ('chapter_page', 'chapter-page', 'Chapter Page')] %}
@@ -154,7 +171,9 @@
     <wa-tab-panel name="characters">
         <div id="book-characters-loader"
             hx-get="{{ url_for('library.book.characters_panel', author=author.name, title=title) }}"
-            hx-trigger="load, book-characters:load" hx-swap="outerHTML"></div>
+            hx-trigger="book-characters:load queue:none" hx-swap="outerHTML">
+            <p role="status">Loading characters…</p>
+        </div>
     </wa-tab-panel>
     <wa-tab-panel name="source">
         <div id="book-source-loader"
