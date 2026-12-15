@@ -98,7 +98,7 @@ def test_physical_active_copy_is_authoritative_over_stale_shelf_copy(disks):
     make_book(disks['shelf'])
     storage.assert_active('Author', 'Book')
     assert list(storage.placements('Author', 'Book')) == ['active']
-    assert all(control['target'] != 'shelf' for control in storage.move_controls('Author', 'Book', 'active'))
+    assert {control['target'] for control in storage.move_controls('Author', 'Book', 'active')} == {'shelf', 'storage'}
     storage.sync_shelf_catalog()
     assert not (disks['active'] / 'Author/Book').is_symlink()
 
@@ -226,3 +226,113 @@ def test_bad_destination_payload_is_rejected_without_queuing(disks, monkeypatch,
     app.add_url_rule('/library/<author>/<title>/location', view_func=views.move_book, methods=['POST'])
     assert app.test_client().post('/library/Author/Book/location', json=payload).status_code in (400,409)
     client.pipeline.assert_not_called()
+
+
+def split_book(disks):
+    active = make_book(disks['active'])
+    shelf = disks['shelf'] / 'Author/Book'
+    frames = shelf / 'chapter/0001/frames'
+    frames.mkdir(parents=True)
+    (frames / 'frame.png').write_bytes(b'frame')
+    video = shelf / 'chapter/0001/video.mp4'
+    video.write_bytes(b'video')
+    (shelf / 'shelf-only.bin').write_bytes(b'other asset')
+    (active / 'chapter/0001/frames').symlink_to(frames, target_is_directory=True)
+    (active / 'chapter/0001/video.mp4').symlink_to(video)
+    return active, shelf
+
+
+def test_split_book_consolidates_and_retains_all_media(disks):
+    active, shelf = split_book(disks)
+    assert {c['target'] for c in storage.move_controls('Author', 'Book', 'active')} == {'shelf', 'storage'}
+    storage.consolidate_shelf('Author', 'Book', 'split')
+    assert active.is_symlink() and active.resolve() == shelf
+    assert (shelf / 'config.json').is_file()
+    assert (shelf / 'empty').is_dir()
+    assert (shelf / 'chapter/0001/frames/frame.png').read_bytes() == b'frame'
+    assert (shelf / 'chapter/0001/video.mp4').read_bytes() == b'video'
+    assert (shelf / 'shelf-only.bin').read_bytes() == b'other asset'
+    storage.inventory(shelf)  # No media links remain in the consolidated book.
+
+
+def test_split_book_storage_move_collects_active_and_shelf(disks, monkeypatch):
+    active, shelf = split_book(disks)
+    client = Mock()
+    monkeypatch.setattr('cpu_queue.connection', lambda: client)
+    monkeypatch.setattr(storage, 'check_jobs', lambda *args, **kwargs: None)
+    storage.execute_transfer({'job_id': 'job', 'arguments': dict(
+        author='Author', title='Book', source='active', target='storage',
+        transfer_id='split-storage', mount_identity=storage.transfer_identity(disks, 'active', 'storage'))})
+    destination = disks['storage'] / 'Author/Book'
+    assert active.is_symlink() and active.resolve() == destination
+    assert not shelf.exists()
+    assert (destination / 'config.json').is_file()
+    assert (destination / 'chapter/0001/frames/frame.png').read_bytes() == b'frame'
+    assert (destination / 'chapter/0001/video.mp4').read_bytes() == b'video'
+    assert (destination / 'shelf-only.bin').is_file()
+
+
+def test_consolidation_conflict_and_foreign_link_keep_originals(disks):
+    active, shelf = split_book(disks)
+    (shelf / 'config.json').write_text('conflict')
+    with pytest.raises(storage.StorageError, match='Conflicting files'):
+        storage.consolidate_shelf('Author', 'Book', 'conflict')
+    assert not active.is_symlink()
+    assert (shelf / 'config.json').read_text() == 'conflict'
+    (shelf / 'config.json').unlink()
+    (active / 'foreign').symlink_to(disks['storage'])
+    with pytest.raises(storage.StorageError, match='Unsupported or missing media link'):
+        storage.consolidate_shelf('Author', 'Book', 'foreign')
+    assert not active.is_symlink()
+
+
+def test_consolidation_copy_failure_retries_without_losing_sources(disks, monkeypatch):
+    active, shelf = split_book(disks)
+    copy = storage.shutil.copy2
+    monkeypatch.setattr(storage.shutil, 'copy2', Mock(side_effect=OSError('disk full')))
+    with pytest.raises(OSError, match='disk full'):
+        storage.consolidate_shelf('Author', 'Book', 'retry')
+    assert not active.is_symlink()
+    assert (active / 'config.json').is_file()
+    monkeypatch.setattr(storage.shutil, 'copy2', copy)
+    storage.consolidate_shelf('Author', 'Book', 'retry')
+    assert active.is_symlink()
+    assert (shelf / 'config.json').is_file()
+
+
+@pytest.mark.parametrize('source', ['shelf', 'storage'])
+@pytest.mark.parametrize('target', ['shelf', 'storage'])
+def test_activation_retains_media_then_reconsolidates(disks, monkeypatch, source, target):
+    import cpu_queue
+    root = make_book(disks[source])
+    frames = root / 'chapter/0001/frames'
+    frames.mkdir()
+    (frames / 'frame.png').write_bytes(b'frame')
+    (root / 'chapter/0001/video.mp4').write_bytes(b'video')
+    storage.ensure_location_link('Author', 'Book', source)
+    client = Mock()
+    monkeypatch.setattr(cpu_queue, 'connection', lambda: client)
+    monkeypatch.setattr(storage, 'check_jobs', lambda *args, **kwargs: None)
+    def move(source, target, transfer_id):
+        storage.execute_transfer({'job_id': transfer_id, 'arguments': dict(
+            author='Author', title='Book', source=source, target=target,
+            transfer_id=transfer_id, mount_identity=storage.transfer_identity(disks, source, target))})
+    move(source, 'active', 'activate')
+    active = disks['active'] / 'Author/Book'
+    assert not active.is_symlink()
+    assert (active / 'config.json').is_file()
+    assert not (root / 'config.json').exists()
+    assert (active / 'chapter/0001/frames').is_symlink()
+    assert (active / 'chapter/0001/frames').resolve() == frames
+    assert (active / 'chapter/0001/video.mp4').is_symlink()
+    assert (root / 'chapter/0001/video.mp4').read_bytes() == b'video'
+    assert {c['target'] for c in storage.move_controls('Author', 'Book', 'active')} == {'shelf', 'storage'}
+    move('active', target, 'reconsolidate')
+    destination = disks[target] / 'Author/Book'
+    assert active.resolve() == destination
+    assert (destination / 'config.json').is_file()
+    assert (destination / 'chapter/0001/frames/frame.png').read_bytes() == b'frame'
+    assert (destination / 'chapter/0001/video.mp4').read_bytes() == b'video'
+    storage.inventory(destination)
+    if source != target:
+        assert not root.exists()

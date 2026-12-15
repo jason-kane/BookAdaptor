@@ -84,3 +84,35 @@ def test_sound_preview_serves_audio_and_reports_missing_file(library_ui):
     (sounds / 'voice.wav').write_bytes(b'RIFF')
     assert library_ui.client.get('/library/sounds/voice.wav').data == b'RIFF'
     assert library_ui.client.get('/library/sounds/missing.wav').status_code == 404
+
+
+def test_book_cover_uses_selected_first_frame_without_saving_cover(library_ui, monkeypatch):
+    monkeypatch.setenv('CHAPTER_STORAGE', 'xml')
+    chapter = library_ui.root / 'Writer/Book/chapter/0001'
+    paragraph = chapter / 'paragraphs/000002'
+    paragraph.mkdir(parents=True)
+    (chapter / 'book.xml').write_text(
+        '<chapter><paragraph index="2"><image index="9" src="selected.png"/></paragraph></chapter>')
+    (paragraph / 'selected.png').write_bytes(b'selected first frame')
+    (paragraph / 'img-1.png').write_bytes(b'older candidate')
+    response = library_ui.client.get('/library/Writer/Book/cover.png')
+    assert response.data == b'selected first frame'
+    assert not (chapter / 'cover.png').exists()
+
+
+def test_book_cover_finds_frame_in_later_chapter(library_ui, monkeypatch):
+    monkeypatch.setenv('CHAPTER_STORAGE', 'xml')
+    book = library_ui.root / 'Writer/Book'
+    (book / 'chapter/0001').mkdir(parents=True)
+    image = book / 'chapter/0002/paragraphs/000003/img-1.png'
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b'available frame')
+    assert library_ui.client.get('/library/Writer/Book/cover.png').data == b'available frame'
+
+
+def test_book_cover_without_images_keeps_placeholder(library_ui, monkeypatch):
+    monkeypatch.setenv('CHAPTER_STORAGE', 'xml')
+    (library_ui.root / 'Writer/Book/chapter/0001').mkdir(parents=True)
+    library_ui.scope['send_from_directory'] = lambda directory, filename: filename
+    response = library_ui.client.get('/library/Writer/Book/cover.png')
+    assert response.data == b'placeholder_cover.png'

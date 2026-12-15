@@ -109,6 +109,52 @@ bp = Blueprint(
     ),
 )
 
+@bp.after_app_request
+def record_library_access(response):
+    """Track successful page visits, excluding assets and background requests."""
+    from time import time
+    from cpu_queue import connection
+    import redis
+
+    author = (request.view_args or {}).get('author')
+    if (author and request.method == 'GET' and response.status_code == 200
+            and response.mimetype == 'text/html'
+            and request.headers.get('Sec-Fetch-Dest', 'document') == 'document'
+            and not request.headers.get('HX-Request')):
+        client = connection()
+        try:
+            client.hset('library:author_access', author, time())
+        except redis.RedisError:
+            log.warning('Unable to record library access', exc_info=True)
+        finally:
+            client.close()
+    return response
+
+
+def library_sections(authors, access):
+    """Group each author's books by location, with recent Active authors first."""
+    from copy import copy
+
+    sections = []
+    for location in ('active', 'shelf', 'storage'):
+        entries = []
+        for author in authors:
+            books = [book for group in author.book_groups for book in group['books']
+                     if book['location'] == location]
+            if not books and (location != 'active' or author.book_count):
+                continue
+            entry = copy(author)
+            entry.book_groups = bibliography_groups(books)
+            entry.book_count = len(books)
+            entry.processed_count = sum(book['processed'] for book in books)
+            entries.append(entry)
+        entries.sort(key=lambda author: (
+            -float(access.get(author.name, 0)) if location == 'active' else 0,
+            author.name.casefold(), author.name))
+        sections.append(dict(location=location, authors=entries))
+    return sections
+
+
 def library_authors():
     """Inventory the Active catalog and reconcile whole-book external links."""
     from pathlib import Path
@@ -148,8 +194,10 @@ def library_page(section):
     from cpu_queue import connection
     import redis
     statuses = {}
+    access = {}
     client = connection()
     try:
+        access = client.hgetall('library:author_access')
         keys = list(client.scan_iter('library_transfer:*'))
         if keys:
             with client.pipeline() as pipe:
@@ -201,7 +249,7 @@ def library_page(section):
         except OSError:
             capacity[name] = None
     speeds = _location_speeds(paths)
-    return render_template('library.html', authors=authors, section=section,
+    return render_template('library.html', authors=authors, library_sections=library_sections(authors, access), section=section,
                            storage_available=paths['storage'].is_dir(), shelf_available=paths['shelf'].is_dir(),
                            capacity=capacity, speeds=speeds)
 
@@ -219,11 +267,17 @@ def library():
 @bp.route('/<author>/<title>/cover.png')
 def book_cover(author, title):
     from .storage import placements
-    for directory in placements(author, title).values():
+    from .covers import first_frame
+    directories = list(placements(author, title).values())
+    for directory in directories:
         for relative in ('cover.png', 'chapter/0001/cover.png'):
             path = directory / relative
             if path.is_file():
                 return send_from_directory(directory, relative)
+    for directory in directories:
+        path = first_frame(directory, author, title)
+        if path is not None:
+            return send_from_directory(path.parent, path.name)
     return send_from_directory(os.path.join(os.path.dirname(__file__), 'static'), 'placeholder_cover.png')
 
 
@@ -235,7 +289,7 @@ def move_book(author, title):
     from cpu_queue import Batch, connection
     from .storage import (StorageError, location_roots, placements, book_path, book_lock, check_jobs,
                           pending_key, status_key, transfer_identity, can_resume,
-                          TRANSFER_SLOT, release_transfer_slot, managed_link_location)
+                          TRANSFER_SLOT, release_transfer_slot, managed_link_location, linked_media_locations)
     payload = request.get_json(silent=True) or {}
     if not isinstance(payload, dict):
         return jsonify(error='Choose Active, Shelf, or Storage.'), 400
@@ -264,9 +318,15 @@ def move_book(author, title):
             virtual_destination = (target == 'active'
                                    and managed_link_location(destination, author, title) == source)
             resumable = not virtual_destination and can_resume(destination, previous, target)
-            if not book_path(paths[source], author, title).is_dir() and not resumable:
+            consolidated = (source == 'active' and previous.get('source') == 'active'
+                            and previous.get('target') == target
+                            and previous.get('state') in ('failed', 'cancelled')
+                            and managed_link_location(paths['active'] / author / title, author, title) == 'shelf')
+            if not consolidated and not book_path(paths[source], author, title).is_dir() and not resumable:
                 raise StorageError('The source book was not found.')
-            if not virtual_destination and destination.exists() and not resumable:
+            if not virtual_destination and destination.exists() and not resumable and not (
+                source == 'active' and (target == 'shelf' or target in linked_media_locations(author, title))
+            ):
                 raise StorageError('A book already exists at the destination. Nothing was overwritten.')
             if destination.is_symlink() and not virtual_destination:
                 raise StorageError('Books must not be arbitrary symbolic links.')

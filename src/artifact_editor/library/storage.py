@@ -226,8 +226,13 @@ def sync_shelf_catalog(author=None):
 
 
 def transfer_identity(paths, source, target):
+    names = {'active', source, target}
+    if source == 'active' and paths['shelf'].is_dir():
+        names.add('shelf')
+    if source == 'active' and paths['storage'].is_dir():
+        names.add('storage')
     return {name: [paths[name].stat().st_dev, paths[name].stat().st_ino]
-            for name in sorted({'active', source, target})}
+            for name in sorted(names)}
 
 
 def move_controls(author, title, location, status=None):
@@ -242,12 +247,6 @@ def move_controls(author, title, location, status=None):
                      available=paths[resume_target].is_dir(), resume=True)]
     controls = []
     active_book = paths['active'] / component(author) / component(title)
-    split_media = active_book.is_dir() and any(
-        path.is_symlink() for path in active_book.glob('chapter/*/frames')
-    )
-    if location == 'active' and split_media:
-        # The whole-book mover does not merge existing mirrored assets yet.
-        return []
     active_link_target = managed_link_location(
         active_book, author, title
     )
@@ -261,7 +260,9 @@ def move_controls(author, title, location, status=None):
         if target == 'active':
             if active_link_target != location:
                 continue
-        elif target_path.exists() or target_path.is_symlink():
+        elif target_path.is_symlink() or (target_path.exists() and not (
+            location == 'active' and (target == 'shelf' or target in linked_media_locations(author, title))
+        )):
             continue
         controls.append(dict(target=target, source=location, available=True, resume=False))
     return controls
@@ -755,6 +756,207 @@ def transfer(source, destination, transfer_id, report=lambda **fields: None):
     report(state='complete', phase='complete', message='Book moved successfully.')
 
 
+
+def media_path(relative):
+    parts = relative.parts
+    return (len(parts) >= 3 and parts[0] == 'chapter'
+            and (parts[2] == 'frames' or (len(parts) == 3 and relative.suffix == '.mp4')))
+
+
+def linked_media_locations(author, title):
+    paths = location_roots()
+    active = paths['active'] / component(author) / component(title)
+    if active.is_symlink() or not active.is_dir():
+        return set()
+    locations = set()
+    for directory, dirs, names in os.walk(active):
+        for name in dirs + names:
+            path = Path(directory) / name
+            if path.is_symlink():
+                relative = path.relative_to(active)
+                for location in ('shelf', 'storage'):
+                    if media_path(relative) and os.readlink(path) == str((paths[location] / author / title / relative).absolute()):
+                        locations.add(location)
+    return locations
+
+
+def consolidate_book(author, title, target, transfer_id, report=lambda **fields: None):
+    """Combine the working tree and external media, verifying before removal."""
+    canonical = location_roots()
+    paths = dict(canonical)
+    paths['storage'] = Path(os.environ.get('BOOK_STORAGE_WRITE_DIR', str(paths['storage'])))
+    active = paths['active'] / component(author) / component(title)
+    destination = book_path(paths[target], author, title)
+    receipt = destination / '.library-transfer.json'
+    try:
+        recovery = json.loads(receipt.read_text())
+    except (OSError, ValueError):
+        recovery = {}
+    locations = {'active', 'shelf'} | linked_media_locations(author, title)
+    locations |= set(recovery.get('sources', [])) if recovery.get('id') == transfer_id else set()
+    sources = {name: book_path(paths[name], author, title) for name in locations
+               if name in paths and name != target and name != 'active'}
+    sources['active'] = active
+    retired = {name: path.parent / ('.retiring-' + transfer_id + '-' + name) for name, path in sources.items()}
+    if active.is_symlink() or not active.exists():
+        if recovery.get('id') != transfer_id:
+            raise StorageError('The Active book was not found.')
+    files, directories, snapshots = {}, set(), {}
+    # Include destination-only assets and validate its entire tree first.
+    if destination.exists():
+        inventory(destination)
+    for location, root in sources.items():
+        if root.is_symlink() or not root.exists():
+            continue
+        original_files, original_dirs = [], []
+        for directory, dirs, names in os.walk(root, onerror=lambda error: (_ for _ in ()).throw(error)):
+            for name in dirs[:] + names:
+                path = Path(directory) / name
+                relative = path.relative_to(root)
+                if path.is_symlink():
+                    valid = location == 'active' and media_path(relative) and any(
+                        os.readlink(path) == str((canonical[tier] / author / title / relative).absolute())
+                        and (paths[tier] / author / title / relative).exists()
+                        for tier in ('shelf', 'storage'))
+                    if not valid:
+                        raise StorageError(f'Unsupported or missing media link: {relative}')
+                    if name in dirs:
+                        dirs.remove(name)
+                elif path.is_dir():
+                    directories.add(relative)
+                    original_dirs.append(relative)
+                elif path.is_file():
+                    if relative.name == '.library-transfer.json':
+                        continue
+                    if relative in files and digest(files[relative]) != digest(path):
+                        raise StorageError(f'Conflicting files on Active and Shelf/Storage: {relative}. Both copies were kept.')
+                    files[relative] = path
+                    original_files.append(relative)
+                else:
+                    raise StorageError(f'Unsupported special file: {relative}')
+        snapshots[location] = (original_files, original_dirs,
+            {relative: ((root / relative).stat().st_size, (root / relative).stat().st_mtime_ns)
+             for relative in original_files})
+    needed = 0
+    for relative, original in files.items():
+        copied = destination / relative
+        if copied.exists():
+            if not copied.is_file() or digest(original) != digest(copied):
+                raise StorageError(f'Conflicting files on Active and Shelf/Storage: {relative}. Both copies were kept.')
+        else:
+            needed += original.stat().st_size
+    for relative in directories:
+        if (destination / relative).exists() and not (destination / relative).is_dir():
+            raise StorageError(f'File/directory conflict: {relative}')
+    if shutil.disk_usage(paths[target]).free < needed + 64 * 1024 * 1024:
+        raise StorageError('Not enough free space at the destination. Source files were kept.')
+    destination.mkdir(parents=True, exist_ok=True)
+    for relative in sorted(directories, key=lambda p: len(p.parts)):
+        (destination / relative).mkdir(parents=True, exist_ok=True)
+    total = sum(path.stat().st_size for path in files.values())
+    completed = 0
+    for relative, original in files.items():
+        copied = destination / relative
+        report(phase='copying', bytes_done=completed, bytes_total=total,
+               message='Consolidating working files and chapter media…')
+        if not copied.exists():
+            temporary = copied.with_name('.copy-' + transfer_id)
+            try:
+                shutil.copy2(original, temporary)
+                with temporary.open('rb') as handle:
+                    os.fsync(handle.fileno())
+                if digest(original) != digest(temporary):
+                    raise StorageError(f'Copy verification failed for {relative}. Source files were kept.')
+                os.link(temporary, copied)
+            finally:
+                temporary.unlink(missing_ok=True)
+        if digest(original) != digest(copied):
+            raise StorageError(f'Copy verification failed for {relative}. Source files were kept.')
+        completed += original.stat().st_size
+    for location, (names, dirs, snapshot) in snapshots.items():
+        root = sources[location]
+        current_names, current_dirs = [], []
+        for directory, subdirs, filenames in os.walk(root):
+            current_dirs.extend((Path(directory) / name).relative_to(root) for name in subdirs if not (Path(directory) / name).is_symlink())
+            current_names.extend((Path(directory) / name).relative_to(root) for name in filenames
+                                 if not (Path(directory) / name).is_symlink() and name != '.library-transfer.json')
+        if set(names) != set(current_names) or set(dirs) != set(current_dirs) or any(
+            ((root / name).stat().st_size, (root / name).stat().st_mtime_ns) != snapshot[name] for name in names):
+            raise StorageError('Source files changed during consolidation. Both copies were kept.')
+    with receipt.open('w') as handle:
+        json.dump({'id': transfer_id, 'sources': sorted(sources)}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    for directory, _, _ in os.walk(destination, topdown=False):
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    report(phase='removing_source', bytes_done=total, bytes_total=total,
+           message='Verified consolidation; freeing source space…')
+    for location, root in sources.items():
+        if root.exists() and not root.is_symlink():
+            rename_book(root, retired[location])
+    remove_managed_link(author, title)
+    ensure_location_link(author, title, target)
+    for path in retired.values():
+        if path.exists():
+            shutil.rmtree(path)
+
+
+def consolidate_shelf(author, title, transfer_id, report=lambda **fields: None):
+    return consolidate_book(author, title, 'shelf', transfer_id, report)
+
+
+def activate_book(author, title, source, transfer_id, report=lambda **fields: None):
+    """Move working files to Active, retaining chapter media on its disk."""
+    paths = location_roots()
+    canonical = book_path(paths[source], author, title)
+    root = (Path(os.environ.get('BOOK_STORAGE_WRITE_DIR', str(paths['storage']))) / author / title
+            if source == 'storage' else canonical)
+    active = paths['active'] / component(author) / component(title)
+    bundle = root.parent / ('.working-' + transfer_id)
+    files, directories = inventory(root)
+    working = [name for name in files if not media_path(name) and name.name != '.library-transfer.json']
+    media = {Path(*name.parts[:3]) for name in files + directories if media_path(name)}
+    bundle.mkdir(exist_ok=True)
+    for relative in directories:
+        if not media_path(relative):
+            (bundle / relative).mkdir(parents=True, exist_ok=True)
+    for relative in working:
+        copied = bundle / relative
+        copied.parent.mkdir(parents=True, exist_ok=True)
+        if not copied.exists():
+            os.link(root / relative, copied)
+    remove_managed_link(author, title)
+    try:
+        transfer(bundle, active, transfer_id, lambda **fields: report(**fields) if fields.get('state') != 'complete' else None)
+    except Exception:
+        if not active.exists():
+            ensure_location_link(author, title, source)
+        raise
+    for relative in media:
+        link = active / relative
+        if not link.is_symlink():
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(canonical / relative, target_is_directory=(root / relative).is_dir())
+    for relative in working:
+        if digest(root / relative) != digest(active / relative):
+            raise StorageError(f'Working file changed during activation: {relative}. Both copies were kept.')
+    for relative in working:
+        (root / relative).unlink()
+    (root / '.library-transfer.json').unlink(missing_ok=True)
+    for relative in sorted(directories, key=lambda p: len(p.parts), reverse=True):
+        if not media_path(relative):
+            try:
+                (root / relative).rmdir()
+            except OSError:
+                pass
+    if not media:
+        root.rmdir()
+
+
 def execute_transfer(task):
     from cpu_queue import connection
     arguments = task['arguments']
@@ -785,14 +987,17 @@ def execute_transfer(task):
                 raise StorageError('The library and worker storage mounts differ. Restart the library and worker services, then retry.')
             # An Active catalog link is not an existing physical destination.
             # Remove it only under the book's exclusive transfer lock.
-            if target == 'active':
-                remove_managed_link(author, title)
             report(state='running', message='Checking book files…')
             def progress(**fields):
                 # Publish completion after restoring the working catalog link.
                 if fields.get('state') != 'complete':
                     report(**fields)
-            transfer(book_path(paths[source], author, title), book_path(paths[target], author, title), transfer_id, progress)
+            if target == 'active':
+                activate_book(author, title, source, transfer_id, progress)
+            elif source == 'active':
+                consolidate_book(author, title, target, transfer_id, progress)
+            else:
+                transfer(book_path(paths[source], author, title), book_path(paths[target], author, title), transfer_id, progress)
             if target in ('shelf', 'storage'):
                 remove_managed_link(author, title)
                 ensure_location_link(author, title, target)

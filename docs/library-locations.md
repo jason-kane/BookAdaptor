@@ -8,12 +8,20 @@
   Shelf before editing or processing it.
 
 The Library inventories `/active` only. A physical book directory there is the
-catalog entry even when selected asset paths point into Shelf. A whole-book
+catalog entry even when selected asset paths point into Shelf or Storage. A whole-book
 move to Shelf or Storage leaves a managed book link under `/active`, so the
 catalog remains authoritative and each book appears once. Storage books remain
 read-only. Transfers use the CPU Queue, check available space, copy and
 hash-verify files, then remove the source. Queued or running work prevents a
 move.
+
+**Move to Active** transfers working files while leaving chapter `frames`
+directories and chapter MP4 videos on their current Shelf or Storage disk.
+The Active chapter contains exact links to those media paths. **Move to Shelf**
+or **Move to Storage** consolidates the Active files and external media at the
+chosen destination, including Shelf-only assets. Existing files must match;
+conflicting copies are retained and reported instead of overwritten. Moves
+directly between Shelf and Storage transfer the entire book.
 
 Shelf has the same absolute mount path in the web app, workers, trainer, and
 Home. The app maintains validated whole-book links in Active's catalog pointing

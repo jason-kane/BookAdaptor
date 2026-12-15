@@ -19,6 +19,9 @@
       const books = Array.from(author.querySelectorAll('.library-book'));
       author.hidden = books.length ? !books.some(book => !book.hidden) : !showEmptyAuthors;
     }
+    for (const section of root.querySelectorAll('.library-location-section')) {
+      section.hidden = !Array.from(section.querySelectorAll('.library-author')).some(author => !author.hidden);
+    }
     const empty = document.getElementById('library-filter-empty');
     if (empty) empty.hidden = authors.some(author => !author.hidden);
   };
