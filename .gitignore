@@ -46,3 +46,4 @@ src/todo/polish-worker.lock
 /work/
 /src/postgres/pgpass
 /src/artifact_editor/characters/*.bak
+/assets/models/stable-audio-3-medium/

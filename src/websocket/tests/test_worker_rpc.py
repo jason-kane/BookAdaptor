@@ -208,22 +208,33 @@ def test_real_websocket_round_trip(monkeypatch):
 
 def test_character_image_websocket_captures_current_description(monkeypatch):
     client, ws = MagicMock(), MagicMock()
+    client.scan.return_value = (0, [])
     task = dict(job_id='c' * 32, action='character_image', author='Robert Frost',
                 title='Selected Poems', chapter_number='1', language='en',
-                character_tag='Traveler', description='A traveler in a blue coat.', unwanted=True)
+                character_tag='Traveler', character_name='The Traveler', lora_enabled=False, description='A traveler in a blue coat.', unwanted=True)
     ws.receive.side_effect = [json.dumps(task), RuntimeError('end test connection')]
     monkeypatch.setattr(server, 'redis_connection', lambda: client)
     monkeypatch.setattr(server, 'pending_video_progress', lambda *args: [])
-    with pytest.raises(RuntimeError, match='end test'):
+    from flask import Flask
+    enqueue = MagicMock(return_value=True)
+    monkeypatch.setattr(server, 'enqueue_task', enqueue)
+    monkeypatch.setattr('artifact_editor.library.storage.guard_task', lambda task: None)
+    with Flask(__name__).test_request_context('/'), pytest.raises(RuntimeError, match='end test'):
         server.handle_websocket(ws)
-    queued = json.loads(client.lpush.call_args.args[1])
+    queued = enqueue.call_args.args[2]
     assert queued['description'] == task['description']
     assert queued['character_tag'] == 'Traveler'
+    assert queued['lora_enabled'] is False
+    assert server.styler_queue_entry(queued)['label'] == 'Character image · The Traveler'
+    queued.pop('character_name')
+    queued['character_tag'] = 'Mr_White'
+    assert server.styler_queue_entry(queued)['label'] == 'Character image · Mr White'
     assert 'unwanted' not in queued
 
 
 @pytest.mark.parametrize('fails', [False, True])
-def test_character_image_worker_reports_result(monkeypatch, fails):
+@pytest.mark.parametrize('enabled', [True, False])
+def test_character_image_worker_reports_result(monkeypatch, fails, enabled):
     from artifact_editor.characters import characters
     from artifact_editor.chapter.chapter import Chapter
     draw = MagicMock(side_effect=ValueError('generation failed') if fails else None)
@@ -233,9 +244,9 @@ def test_character_image_worker_reports_result(monkeypatch, fails):
     monkeypatch.setattr(server, 'publish_progress', publish)
     server.run_video_job(MagicMock(), dict(job_id='d' * 32, action='character_image',
         author='Robert Frost', title='Selected Poems', chapter_number=1, language='en',
-        character_tag='Traveler', description='Blue coat'))
-    assert draw.call_args.kwargs == dict(force=True, description='Blue coat')
-    assert publish.call_args.args[-1] == ('failed' if fails else 'complete')
+        character_tag='Traveler', description='Blue coat', **({} if enabled else {'lora_enabled': False})))
+    assert draw.call_args.kwargs == dict(force=True, description='Blue coat', lora_enabled=enabled)
+    assert publish.call_args.args[4] == ('failed' if fails else 'complete')
 
 
 @pytest.mark.parametrize('failures', [[], ['Tip: model unavailable']])

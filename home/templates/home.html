@@ -695,6 +695,11 @@
              target="_blank" rel="noopener noreferrer">ComfyUI Mile High Styler</a>.</p>
       {% endcall %}
 
+      {% call service_panel('sound_factory', 'Sound Factory', 'sound-factory.svg', status='Beta', version_service='artifactserver') %}
+        <a href="{{ url_for('home.program_page', service_name='sound_factory') }}"><p>Open Sound Factory</p></a>
+        <p>Listen to and edit the shared sound collection, descriptions, and source credits.</p>
+      {% endcall %}
+
       {% call service_panel('glances', 'Glances', 'glances.png') %}
         <div class="wa-stack">
           <a href="{{ url_for('home.program_page', service_name='glances') }}" target="_blank" rel="noopener">

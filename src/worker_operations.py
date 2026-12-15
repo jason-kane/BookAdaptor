@@ -2,7 +2,7 @@
 import base64
 from functools import lru_cache
 
-OPERATIONS = frozenset({"sentences", "whisper_ipa"})
+OPERATIONS = frozenset({"sentences", "whisper_ipa", "stable_audio_3"})
 
 
 @lru_cache(maxsize=1)
@@ -27,6 +27,9 @@ def whisper_model():
 
 
 def execute(operation, arguments):
+    if operation == "stable_audio_3":
+        from sound_factory.stable_audio import generate
+        return generate(**arguments)
     if operation == "sentences":
         return [{"text": sent.text, "text_with_ws": sent.text_with_ws}
                 for sent in sentence_model()(arguments["text"]).sents]

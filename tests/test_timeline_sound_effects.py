@@ -200,3 +200,9 @@ def test_insert_route_returns_panel_at_selected_phrase(monkeypatch, kind, positi
     effect = ch.get_xml().find(kind)
     neighbor = effect.find_next_sibling() if position == 'above' else effect.find_previous_sibling()
     assert neighbor.name == 'phrase' and neighbor['index'] == '4'
+
+
+@pytest.fixture(autouse=True)
+def stub_scene_insertion_description(monkeypatch):
+    monkeypatch.setattr(scenes, 'generate_description',
+                        lambda chapter, scene, persist=True: scene.__setitem__('description', 'Generated setting'))

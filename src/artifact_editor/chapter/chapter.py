@@ -677,8 +677,8 @@ class Chapter:
                     from .scenes import LIGHTING_CHOICES
                     yield {"type": "scene", "scene": tag, "lighting_choices": LIGHTING_CHOICES}
                 elif tag.name == "sound":
-                    from artifact_editor.phrases.sound.sound import list_sounds
-                    yield {"type": "sound", "sound": tag, "sound_choices": sorted(list_sounds()),
+                    from sound_factory.catalog import choices as sound_choices
+                    yield {"type": "sound", "sound": tag, "sound_choices": sound_choices(const.SOUND_DIR),
                            "timing": phrase_timings(self.soup, item_type="sound").get(str(tag["index"]))}
                 elif tag.name == "silence":
                     yield {"type": "silence", "silence": tag,

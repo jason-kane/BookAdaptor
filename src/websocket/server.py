@@ -1896,6 +1896,9 @@ def run_worker_rpc(client, task):
     response = {"job_id": task["job_id"]}
     try:
         from gpu_service import use_gpu_service
+        if task["operation"] == "stable_audio_3":
+            from sound_factory.stable_audio import check_model
+            check_model()
         with use_gpu_service(client, "python"):
             response["result"] = execute(task["operation"], task["arguments"])
     except Exception as exc:
@@ -1953,6 +1956,8 @@ def handle_worker_rpc(ws):
         }
         if task['operation'] == 'sentences':
             task['job_type'] = sentence_task_label(**context)
+        if task['operation'] == 'stable_audio_3':
+            task['job_type'] = 'Generate sound · Stable Audio 3 Medium'
         result_key = f"worker_result:{job_id}"
         enqueue_task(client, VIDEO_QUEUE, task)
         deadline = task["deadline"]

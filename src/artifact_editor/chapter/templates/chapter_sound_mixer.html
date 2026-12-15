@@ -1,0 +1,93 @@
+{% set level = (sound.get('volume', 1)|float * 100)|round(2) %}
+{% set tail = (sound.get('end_volume', sound.get('volume', 1))|float * 100)|round(2) %}
+{% set cue = sound.get('cue', 'end' if sound.get('blocking') == '1' else 'together') %}
+<sound-mixer data-narration="{{ url_for('library.book.chapter.sound_narration', sound_index=sound['index'], **chapter.kwargs) }}">
+    <audio hidden preload="none" data-start="{{ sound.get('start', 0) }}" data-stop="{{ sound.get('stop', 0) }}"
+           src="{{ url_for('library.sounds_src', src=sound['src']) }}"></audio>
+    <div class="sm-head">
+        <strong>Sound mix</strong>
+        <span class="sm-recording">{{ sound.get('title') or sound['src'] }}</span>
+        <button type="button" data-action="preset" title="Hold for 3 seconds, then fade to 20% over 10 seconds">Fade under voice</button>
+        <button type="button" data-action="expand" aria-label="Expand mixer" title="Expand mixer" hidden>
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8V3H8M12 3H17V8M17 12V17H12M8 17H3V12"/></svg>
+            <span>Back to panel</span>
+        </button>
+    </div>
+    <div class="sm-display">
+        <div class="sm-graph" title="Drag the dots to shape the fade. Drag the amber marker to move narration. Click to seek.">
+            <canvas aria-label="Volume over time. Drag either dot to shape the fade. Tap the graph to seek."></canvas>
+            <div class="sm-ruler" aria-hidden="true"></div>
+        </div>
+        <div class="sm-transport">
+            <button type="button" data-action="play" aria-label="Play preview" title="Play preview">
+                <svg viewBox="0 0 20 20"><path d="M6 3L17 10 6 17Z"/></svg>
+            </button>
+            <button type="button" data-action="rewind" aria-label="Back to start" title="Back to start">
+                <svg viewBox="0 0 20 20"><path d="M4 4H6V16H4ZM16 4L7 10 16 16Z"/></svg>
+            </button>
+            <span data-clock>0.0s</span>
+            <span data-live-level></span>
+            <button type="button" data-action="loop" aria-pressed="false" title="Repeat a section">Loop</button>
+            <button type="button" data-action="voice" aria-pressed="false" title="Preview with the upcoming narration">+ Voice</button>
+        </div>
+        <div class="sm-loop sm-pair" hidden>
+            <label>Loop from (s)<input type="number" data-in min="0" step="any" value="0"></label>
+            <label>Loop to (s)<input type="number" data-out min="0" step="any"></label>
+        </div>
+        <div class="sm-legend"><span>Effect level</span><span>Narration</span>
+            <button type="button" data-action="zoom" hidden>Full clip</button>
+        </div>
+        <p role="status" data-message hidden></p>
+        <div class="sm-hint">Drag the dots to shape the fade and the amber marker to move narration. Click the graph to seek.</div>
+    </div>
+    <div class="sm-controls">
+        <div class="sm-knobs">
+            {% for name, label, value in [('volume', 'Start', level), ('end_volume', 'End', tail)] %}
+            <div class="sm-level">
+                <span>{{ label }}</span>
+                <div class="sm-knob" role="slider" tabindex="0" aria-label="{{ label }} volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ value }}" title="Drag up or down. Use arrows for fine tuning."><i></i></div>
+                <output>{{ value|round|int }}%</output>
+                <input type="hidden" name="{{ name }}" value="{{ value }}">
+            </div>
+            {% endfor %}
+        </div>
+        {% for name, label in [('hold', 'Hold for'), ('fade', 'Fade over')] %}
+        <label class="sm-time">{{ label }}
+            <input type="range" data-time="{{ name }}" aria-label="{{ 'Hold' if name == 'hold' else 'Fade duration' }} in seconds" min="0" step="0.1">
+            <span><input type="number" name="{{ name }}" required aria-label="{{ label }} exact seconds" min="0" step="any" value="{{ sound.get(name, 0) }}">s</span>
+        </label>
+        {% endfor %}
+        <div class="sm-cue">
+            <div class="sm-title">Narration starts <output data-delay></output></div>
+            <input type="hidden" name="cue" value="{{ cue }}">
+            <input hidden type="checkbox" name="blocking" value="1" {% if cue == 'end' %}checked{% endif %}>
+            <div class="sm-switch" role="group" aria-label="Narration starts">
+                {% for key, label in [('together','Now'),('fade','At fade'),('custom','Custom'),('end','At end')] %}
+                <button type="button" data-cue="{{ key }}" aria-pressed="{{ 'true' if key == cue else 'false' }}">{{ label }}</button>
+                {% endfor %}
+            </div>
+            <label class="sm-time" data-custom {% if cue != 'custom' %}hidden{% endif %}>Delay
+                <input type="range" data-time="delay" min="0" step="0.1" aria-label="Delay in seconds">
+                <span><input type="number" name="delay" min="0" step="any" aria-label="Exact delay in seconds" value="{{ sound.get('delay', sound.get('duration', 0)) }}">s</span>
+            </label>
+        </div>
+        <details class="sm-trim">
+            <summary>Trim recording <output data-length></output></summary>
+            <div class="sm-pair">
+                {% for name, label in [('start','Start'), ('stop','Stop')] %}
+                <label>{{ label }} (s)<input type="number" name="{{ name }}" min="0" max="{{ sound.get('source_duration','') }}" step="0.001" value="{{ sound.get(name, 0) }}" required></label>
+                {% endfor %}
+            </div>
+        </details>
+    </div>
+    <div class="sm-footer">
+        <p data-sound-error role="alert" hidden></p>
+        <span role="status" data-unsaved hidden>Unsaved changes</span>
+        {% if sound_expanded %}<span data-saved role="status">Sound effect saved</span>{% endif %}
+        {% if sound.get('frames', 0)|int > 0 %}
+        <a data-review-timing href="{{ url_for('library.book.chapter.director_review', **chapter.kwargs) }}#sound-timing" target="_blank" rel="noopener">Review timing in Director ↗</a>
+        {% endif %}
+        <button type="button" data-action="reset">Reset mix</button>
+        <button type="submit" data-save hx-disabled-elt="this">Save sound effect</button>
+    </div>
+</sound-mixer>

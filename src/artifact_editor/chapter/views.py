@@ -624,10 +624,12 @@ def timeline_image_editor(image_index):
     from artifact_editor.images.extensions import sequence_outline, is_stale, source_choices, branch_segments
     from artifact_editor.images.recent_frames import recent_frame_choices
 
+    from .sound_effects import missing_sounds
     return render_template(
         "chapter_timeline_image_editor.html",
         chapter=g.chapter,
         image=image,
+        missing_sound_effects=missing_sounds(g.chapter, image),
         sequence_segments=sequence_outline(g.chapter, image),
         injection_source_choices=(source_choices(g.chapter, image) if image.has_attr('sequence_parent') else []),
         extension_stale=is_stale(g.chapter, image),
@@ -684,10 +686,10 @@ def insert_timeline_item(phrase_index):
                                        scene=scene, lighting_choices=LIGHTING_CHOICES)
         elif item_type == "sound":
             from .sound_effects import add_sound
-            from artifact_editor.phrases.sound.sound import list_sounds
+            from sound_factory.catalog import choices as sound_choices
             sound = add_sound(g.chapter, phrase_index, position=location)
             fragment = render_template("chapter_timeline_sound.html", chapter=g.chapter,
-                                       sound=sound, sound_choices=sorted(list_sounds()),
+                                       sound=sound, sound_choices=sound_choices(),
                                        timing=phrase_timings(g.chapter.get_xml(), item_type="sound").get(str(sound["index"])))
         else:
             silence = add_silence(
@@ -915,11 +917,31 @@ def timeline_injection_source(image_index):
 
 
 
+@bp.get("/timeline/sound/<int:sound_index>/narration")
+def sound_narration(sound_index):
+    """Preview the upcoming voice clips, preserving intervening timeline gaps."""
+    sound = g.chapter.get_xml().find('sound', index=str(sound_index))
+    if sound is None:
+        flask.abort(404)
+    clips = []
+    offset = 0.0
+    for tag in sound.find_all_next(['phrase', 'silence', 'sound']):
+        duration = float(tag.get('duration', 0))
+        if tag.name == 'phrase' and duration > 0:
+            src = tag.get('src')
+            url = url_for('static.get_binary_file', **g.chapter.kwargs,
+                          paragraph=f"{int(tag.find_parent('paragraph')['index']):06}",
+                          filename=Path(src).name, v=tag.get('audio_generation_id', '')) if src else None
+            clips.append(dict(offset=offset, duration=duration, url=url))
+        offset += duration
+    return jsonify(clips=clips, remaining=offset, fps=const.FPS)
+
+
 @bp.post("/timeline/sound/<int:sound_index>")
 def update_timeline_sound(sound_index):
     from .sound_effects import configure_sound, import_freesound
     from .timeline import phrase_timings
-    from artifact_editor.phrases.sound.sound import list_sounds
+    from sound_factory.catalog import choices as sound_choices
     from artifact_editor.phrases.htmx import chapter_timing_updates
     sound = g.chapter.get_xml().find('sound', index=str(sound_index))
     if sound is None:
@@ -932,12 +954,28 @@ def update_timeline_sound(sound_index):
         configure_sound(g.chapter, sound, const.SOUND_DIR, filename,
                         0 if changed else request.form.get('start', 0),
                         '' if changed else request.form.get('stop', ''),
-                        request.form.get('blocking') == '1', const.FPS)
+                        request.form.get('blocking') == '1', const.FPS, volume=request.form.get('volume', 100),
+                        end_volume=request.form.get('end_volume'), hold=request.form.get('hold', 0),
+                        fade=request.form.get('fade', 0), delay=request.form.get('delay'),
+                        cue=request.form.get('cue'))
     except (ValueError, OSError, subprocess.SubprocessError, requests.RequestException) as error:
         return str(error), 400
     return render_template('chapter_timeline_sound.html', chapter=g.chapter, sound=sound, sound_expanded=True,
-                           sound_choices=sorted(list_sounds()),
+                           sound_choices=sound_choices(),
                            timing=phrase_timings(g.chapter.get_xml(), item_type='sound').get(str(sound_index))) + chapter_timing_updates(g.chapter)
+
+
+@bp.post("/timeline/sound/<int:sound_index>/request")
+def update_sound_request(sound_index):
+    sound = g.chapter.get_xml().find('sound', index=str(sound_index))
+    if sound is None:
+        return 'Sound effect no longer exists', 404
+    description = request.form.get('requested_description', '').strip()
+    if not description or len(description) > 2000:
+        return 'Enter a sound description of up to 2000 characters', 400
+    sound['requested_description'] = description
+    g.chapter.save_timeline()
+    return '', 204
 
 
 @bp.get("/timeline/sound-credits")

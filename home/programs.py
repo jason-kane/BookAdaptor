@@ -47,6 +47,9 @@ PROGRAMS = {
                "path": "/styles/", "timeout": 300, "image": "styler.png",
                "services": ("artifactserver", "websocket"),
                "ready_service": "artifactserver"},
+    "sound_factory": {"name": "Sound Factory", "port": 8082, "internal_port": 8080,
+                      "path": "/sound-factory/", "timeout": 300, "image": "sound-factory.svg",
+                      "services": ("artifactserver", "websocket"), "ready_service": "artifactserver"},
     "glances": {"name": "Glances", "port": 61208, "image": "glances.png"},
     "redisinsight": {"name": "Redis Insight", "port": 5540, "image": "redis_insight.png"},
     "pgadmin": {"name": "pgAdmin 4", "port": 5050, "internal_port": 80,
@@ -64,7 +67,7 @@ def start_glances():
 
 
 def start_program(service_name):
-    if service_name in ("artifactserver", "styler"):
+    if service_name in ("artifactserver", "styler", "sound_factory"):
         start_services(PROGRAMS[service_name]["services"], ("artifactserver", "websocket"))
         return
     start_service(service_name, PROGRAMS)

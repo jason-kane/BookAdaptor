@@ -12,6 +12,8 @@ from bs4 import BeautifulSoup
 from filelock import FileLock
 import requests
 
+INTRO_SECONDS = 1.0
+BACKGROUND_SECONDS = 5.0
 MAX_DOWNLOAD = 100 * 1024 * 1024
 
 
@@ -52,15 +54,18 @@ def parse_freesound(html, url):
     if parsed.scheme != 'https' or parsed.netloc != 'cdn.freesound.org' or not re.fullmatch(
             r'/previews/\d+/\d+_\d+-(?:hq|lq)\.mp3', parsed.path):
         raise ValueError('Freesound did not provide a downloadable MP3 preview')
-    license_link = soup.find('a', href=re.compile(r'^https://creativecommons.org/(?:licenses|publicdomain)/'))
+    license_link = soup.find('a', href=re.compile(r'^https?://creativecommons.org/(?:licenses|publicdomain)/'))
     creator = meta('og:audio:artist')
     title = meta('og:audio:title')
     description = soup.select_one('#soundDescriptionSection')
     if not license_link or not creator or not title:
         raise ValueError('Could not read Freesound creator, title, and license; nothing was imported')
-    return {'title': title, 'creator': creator, 'source_url': url,
+    date = (soup.find('meta', attrs={'itemprop': 'datePublished'}) or soup.find('time')
+            or soup.select_one('.bw-sound-page__user p.text-grey'))
+    source_date = (date.get('content') or date.get('datetime') or date.get_text(' ', strip=True)) if date else ''
+    return {'source_date': source_date, 'title': title, 'creator': creator, 'source_url': url,
             'description': description.get_text('\n', strip=True) if description else meta('twitter:description'),
-            'license': license_link.get_text(' ', strip=True), 'license_url': license_link['href'],
+            'license': license_link.get_text(' ', strip=True), 'license_url': license_link['href'].replace('http://', 'https://', 1),
             'download_url': preview, 'download_kind': 'Freesound MP3 preview'}
 
 
@@ -79,6 +84,8 @@ def _fetch(url, limit):
 
 
 def import_freesound(directory, url):
+    if not isinstance(url, str):
+        raise ValueError('Enter a Freesound sound URL')
     parsed = urlparse(url.strip())
     match = re.fullmatch(r'/people/([A-Za-z0-9_.-]+)/sounds/(\d+)/?', parsed.path)
     if parsed.scheme != 'https' or parsed.netloc != 'freesound.org' or not match or parsed.query or parsed.fragment:
@@ -117,10 +124,17 @@ def add_sound(chapter, phrase_index, position='below'):
     return sound
 
 
-def configure_sound(chapter, sound, directory, filename, start, stop, blocking, fps):
+def configure_sound(chapter, sound, directory, filename, start, stop, blocking, fps, volume=100, *,
+                    end_volume=None, hold=0, fade=0, delay=None, cue=None):
     path = sound_path(directory, filename)
     info = metadata(directory, filename)
     source_duration = audio_duration(path)
+    # Initialize only a new Stable Audio assignment. Subsequent mixer edits win.
+    if filename != sound.get('src') and info.get('model') == 'stabilityai/stable-audio-3-medium':
+        start = 0
+        stop = min(INTRO_SECONDS + BACKGROUND_SECONDS, source_duration)
+        hold, fade, cue = min(INTRO_SECONDS, stop), 0, 'fade'
+        volume, end_volume, delay = 100, 50, None
     try:
         start = float(start or 0)
         stop = float(stop) if str(stop).strip() else math.floor(source_duration * 1000) / 1000
@@ -131,16 +145,40 @@ def configure_sound(chapter, sound, directory, filename, start, stop, blocking, 
     frames = round((stop - start) * fps)
     if frames < 1:
         raise ValueError('Choose at least one video frame of audio')
+    try:
+        gain = float(volume) / 100
+        end_gain = gain if end_volume is None else float(end_volume) / 100
+    except (TypeError, ValueError):
+        raise ValueError('Volume must be a percentage between 0 and 100')
+    if not all(0 <= value <= 1 for value in (gain, end_gain)):
+        raise ValueError('Volume must be a percentage between 0 and 100')
+    try:
+        hold, fade = float(hold), float(fade)
+        delay = float(delay) if delay is not None else 0
+    except (TypeError, ValueError):
+        raise ValueError('Enter hold, fade and narration delay in seconds')
+    length = stop - start
+    if not (0 <= hold <= length + 1e-6 and 0 <= fade <= length - hold + 1e-6):
+        raise ValueError('Hold and fade must fit inside the trimmed clip')
+    cue = cue or ('end' if blocking else 'custom' if delay else 'together')
+    if cue not in ('end', 'custom', 'together', 'fade'):
+        raise ValueError('Choose when narration starts')
+    delay = {'end': length, 'together': 0, 'fade': hold, 'custom': delay}[cue]
+    if not 0 <= delay <= length + 1e-6:
+        raise ValueError('Narration delay must fit inside the trimmed clip')
+    wait_frames = min(frames, round(delay * fps))
     # Only mutate the record after every field has been validated.
-    for key in ('title', 'description', 'creator', 'source_url', 'license', 'license_url', 'download_kind'):
+    for key in ('title', 'description', 'creator', 'source_url', 'license', 'license_url', 'download_kind', 'source_date'):
         sound.attrs.pop(key, None)
         if info.get(key):
             sound[key] = info[key]
-    sound.attrs.update({'src': filename, 'source_duration': str(source_duration),
-                        'start': str(start), 'stop': str(stop), 'blocking': '1' if blocking else '0',
+    sound.attrs.update({'src': filename, 'volume': str(gain), 'source_duration': str(source_duration),
+                        'start': str(start), 'stop': str(stop), 'blocking': '1' if cue == 'end' else '0',
+                        'end_volume': str(end_gain), 'hold': str(hold), 'fade': str(fade),
+                        'cue': cue, 'delay': str(delay),
                         'clip_duration': str(frames / fps),
-                        'duration': str(frames / fps if blocking else 0),
-                        'frames': str(frames if blocking else 0)})
+                        'duration': str(wait_frames / fps if wait_frames else 0),
+                        'frames': str(wait_frames)})
     from .timeline import update_image_frames
     update_image_frames(chapter.get_xml())
     chapter.save_timing()
@@ -153,6 +191,21 @@ def invalidate_sound_outputs(chapter):
     for filename in ('audio.wav', 'audio_cache.json'):
         (Path(const.LIBRARY_DIR) / chapter.chapterdir / filename).unlink(missing_ok=True)
     invalidate_chapter_video(chapter)
+
+
+def volume_filter(sound):
+    """Apply a sample-accurate, linear amplitude ramp in trimmed clip time."""
+    gain = float(sound.get('volume', 1))
+    end = float(sound.get('end_volume', gain))
+    hold, fade = float(sound.get('hold', 0)), float(sound.get('fade', 0))
+    if not (0 <= gain <= 1 and 0 <= end <= 1):
+        raise ValueError('Sound volume must be between 0 and 1')
+    if not all(math.isfinite(t) and t >= 0 for t in (hold, fade)):
+        raise ValueError('Invalid sound fade timing')
+    if gain == end:
+        return f'volume={gain}'
+    progress = f'clip((t-{hold})/{fade},0,1)' if fade else f'gte(t,{hold})'
+    return f"aeval=exprs='val(ch)*({gain}+({end-gain})*{progress})':channel_layout=same"
 
 
 def mix_sound_tracks(chapter, tracks, library_dir, sound_dir):
@@ -179,7 +232,7 @@ def mix_sound_tracks(chapter, tracks, library_dir, sound_dir):
             args += ['-i', str(sound_path(sound_dir, sound['src']))]
             duration = float(sound.get('clip_duration', float(sound['stop']) - float(sound['start'])))
             filters.append(f'[{i}:a]atrim=start={float(sound["start"])}:end={float(sound["stop"])},'
-                           f'asetpts=PTS-STARTPTS,apad,atrim=duration={duration},'
+                           f'asetpts=PTS-STARTPTS,{volume_filter(sound)},apad,atrim=duration={duration},'
                            f'adelay={round(offset * 1000)}:all=1[s{i}]')
             labels.append(f'[s{i}]')
         filters.append(''.join(labels) + f'amix=inputs={len(labels)}:duration=first:normalize=0[out]')
@@ -192,17 +245,34 @@ def mix_sound_tracks(chapter, tracks, library_dir, sound_dir):
 
 
 def sound_credits(chapter):
-    """Plain text credits for publication, including the trim modification."""
-    credits = []
+    """Credit each assigned recording once, in its first appearance order."""
+    import const
+
+    lines = {}
     for sound in chapter.get_xml().find_all('sound', src=True):
-        if not sound.get('source_url'):
+        filename = sound['src']
+        if not filename or filename in lines:
             continue
-        credit = (f'{sound.get("title", sound["src"])} by {sound.get("creator", "")}: '
-                  f'{sound["source_url"]} — {sound.get("license", "")} {sound.get("license_url", "")}. '
-                  f'Excerpt {sound.get("start", "0")}–{sound.get("stop", "")} seconds; mixed with narration.')
-        if credit not in credits:
-            credits.append(credit)
-    return '\n'.join(credits)
+        # Sound Factory may have been corrected since the recording was selected.
+        # Keep the chapter's saved attribution if the catalog entry is unavailable.
+        try:
+            info = metadata(const.SOUND_DIR, filename)
+        except (OSError, ValueError):
+            info = {}
+
+        def field(key):
+            return ' '.join((info.get(key) or sound.get(key) or '').split())
+
+        name = field('title') or filename
+        if name == filename and sound.get('title'):
+            name = sound['title']
+        if field('creator'):
+            name += ' by ' + field('creator')
+        if field('source_date'):
+            name += ' (' + field('source_date') + ')'
+        license_info = ' '.join(filter(None, (field('license'), field('license_url'))))
+        lines[filename] = ' — '.join(filter(None, (name, field('source_url'), license_info)))
+    return '\n'.join(lines.values())
 
 
 def move_sound(chapter, index, target_type, target_index, position):
@@ -221,3 +291,49 @@ def move_sound(chapter, index, target_type, target_index, position):
     update_image_frames(soup)
     chapter.save_timeline()
     invalidate_sound_outputs(chapter)
+
+
+def missing_sounds(chapter, image=None):
+    """Unresolved assets, optionally limited to the shot containing their timeline marker."""
+    import const
+    result = []
+    current_image = None
+    for tag in chapter.get_xml().find_all(['image', 'sound']):
+        if tag.name == 'image':
+            current_image = str(tag['index'])
+            continue
+        if image is not None and current_image != str(image['index']):
+            # Leading sounds belong to the first image.
+            first = chapter.get_xml().find('image')
+            if current_image is not None or first is None or str(first['index']) != str(image['index']):
+                continue
+        try:
+            sound_path(const.SOUND_DIR, tag.get('src', ''))
+        except ValueError:
+            result.append(tag)
+    return result
+
+
+def generate_missing_sounds(chapter, progress):
+    """Resolve Six Shooter requests before computing animation lengths."""
+    import const
+    from sound_factory.stable_audio import parameters
+    from worker_client import call_worker
+
+    chapter.load_xml(force=True)
+    for pending in missing_sounds(chapter):
+        index = pending['index']
+        prompt = pending.get('requested_description', '').strip()
+        if not prompt:
+            raise ValueError(f'Sound {index} needs a Requested sound description or a recording.')
+        progress(f'Sound {index} · Generating with Stable Audio 3 Medium')
+        args = parameters(prompt, INTRO_SECONDS + BACKGROUND_SECONDS)
+        filename = call_worker('stable_audio_3', **args)
+        # Generation can take minutes. Never apply a stale request to an edited row.
+        chapter.load_xml(force=True)
+        current = chapter.get_xml().find('sound', index=str(index))
+        if current is None or str(current) != str(pending):
+            raise ValueError(f'Sound {index} changed during generation. Your edits were kept. '
+                             f'The generated recording is available in Sound Factory as {filename}.')
+        if current in missing_sounds(chapter):
+            configure_sound(chapter, current, const.SOUND_DIR, filename, 0, '', False, const.FPS)

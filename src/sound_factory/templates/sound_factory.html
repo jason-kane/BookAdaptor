@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{% block title %}<title>Sound Factory</title>{% endblock %}
+{% block body %}
+<main class="wa-stack wa-gap-l" style="max-width:70rem;margin:2rem auto;padding:1rem">
+  <div><h1>Sound Factory</h1><p>Reusable sounds for your stories. Listen, describe, and keep source credits with every sound.</p></div>
+  {% if error %}<wa-callout variant="danger" role="alert">{{ error }}</wa-callout>{% endif %}
+  <form method="post" action="{{ url_for('sound_factory.generate_sound') }}" class="wa-stack wa-gap-m">
+    <wa-textarea name="prompt" label="Describe a sound for Stable Audio 3 Medium" placeholder="Soft rain tapping on a tin roof, distant thunder" value="{{ request.form.get('prompt', '') }}" maxlength="2000" required></wa-textarea>
+    <div class="wa-cluster">
+      <wa-input type="number" name="duration" label="Seconds" min="1" max="30" step="any" value="{{ request.form.get('duration', '5') }}" required></wa-input>
+      <wa-button type="submit" variant="brand">Generate sound</wa-button>
+    </div>
+  </form>
+  <form method="post" action="{{ url_for('sound_factory.import_sound') }}" class="wa-cluster">
+    <wa-input type="url" name="source_url" label="Freesound URL" value="{{ source_url|default('') }}" placeholder="https://freesound.org/people/creator/sounds/123/" required style="flex:1"></wa-input>
+    <wa-button type="submit" variant="brand">Import sound</wa-button>
+  </form>
+  <p>{{ sounds|length }} sounds available</p>
+  {% for sound in sounds %}
+  <wa-card id="{{ sound.filename }}">
+    <h2>{{ sound.get('title') or sound.filename }}</h2>
+    <audio controls preload="none" src="{{ url_for('sound_factory.audio', filename=sound.filename) }}" style="width:100%"></audio>
+    <form method="post" action="{{ url_for('sound_factory.edit', filename=sound.filename) }}" class="wa-stack wa-gap-m">
+      {% for field in fields %}
+      {% if field == 'description' %}
+      <wa-textarea name="description" label="Description" value="{{ sound.get(field, '') }}" resize="auto"></wa-textarea>
+      {% else %}
+      <wa-input name="{{ field }}" label="{{ {'creator':'Author / creator', 'source_date':'Source date', 'source_url':'Source URL', 'license_url':'License URL'}.get(field, field|capitalize) }}" value="{{ sound.get(field, '') }}"></wa-input>
+      {% endif %}
+      {% endfor %}
+      <wa-button type="submit" variant="brand">Save metadata</wa-button>
+    </form>
+  </wa-card>
+  {% else %}<p>Generate a sound or import a Freesound URL to start your sound collection.</p>{% endfor %}
+</main>
+{% endblock %}
