@@ -48,6 +48,12 @@ service recognizes the action and whether a persisted job/queue entry exists.
 Do not assume this means the model is processing slowly. This previously
 happened when Assign Characters was added without restarting `websocket`.
 
+## Live progress updates
+
+Use WebSocket events and snapshots for job progress and live page state. Do not
+add recurring HTTP status requests or timed page/fragment reloads. Reconnection
+backoff and save debouncing are fine; reconnect with a fresh socket snapshot.
+
 ## Running the test suites
 
 Run the full Python and JavaScript unit suites from the **Tests** page in Home
@@ -69,3 +75,21 @@ choose **Full journey** or **Editing checks** there. Start runs through Home so
 it can assign a run ID, create the results record, and publish the container's
 status and reports. The runner entrypoint expects those run arguments and is
 not intended to be invoked with a bare `docker compose run test_unit`.
+
+## Krea 2 prompt guidance
+
+When writing, expanding, reviewing, or implementing Krea 2 prompts, consult
+[Krea's official expansion guidance](https://github.com/krea-ai/krea-2/blob/main/docs/expansion.txt).
+Apply it to application prompt builders as well as prompts written in chat:
+
+- Keep the requested subjects, actions, colors, relationships, and medium intact.
+- Describe each subject together with its traits and action; make framing,
+  physical interaction, and placement clear.
+- Choose suitable style, lighting, and composition without exposing planning.
+  Return the image prompt as one connected paragraph without formatting wrappers.
+- Spell out any requested lettering exactly, enclosed in quotation marks.
+- Add detail only when supported by the request. Lightly edit rich prompts;
+  avoid inventing wardrobe, props, materials, or extra figures.
+- Depict people respectfully and use covered intimate anatomy by default.
+- For training datasets, explicitly requested variation is supported detail;
+  vary those dimensions while retaining the approved identity and permanent traits.

@@ -1,3 +1,8 @@
+Code viewer
+===========
+
+- After the Home visit visualization, explore debugging on the canvas. Consider a live stack, current statement, breakpoints, Step Into, Step Over and Step Out, with explicit boundaries between browser events and independent server requests. Keep zoom usable independently of execution.
+
 Docker Build Performance
 ========================
 
@@ -22,6 +27,7 @@ Chapter Page
 ============
 /library/authorname/bookname/chapternumber/language
 
+- Figure out what to do with the whole Process Changes interface now that Director has Loop Once and Loop it.
 - Revisit character description extraction for long novel chapters: sending the entire chapter can exceed the LLM context window. Add token budgeting and context-aware chunking that preserves character attribution, then combine only supported evidence.
 - Add a "Sketch" mode for props with a simple, low-resolution painting UI for drawing a prop. Include an "Enhance" button that uses image-to-image generation to turn the sketch into a usable white-background prop reference image.
 
