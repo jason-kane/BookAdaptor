@@ -166,3 +166,68 @@ def test_failed_handoff_invalidates_stopped_provider_and_allows_retry():
         gpu_service._switch_with_task(client, None, 'llama')
         assert post.call_args.kwargs['json']['stop_sibling']
         assert state['gpu:active-service'] == 'llama'
+
+
+class _FakeComfy:
+    """A ComfyUI whose first /free lands before its worker waits (lost wake-up)."""
+
+    def __init__(self, honoured_request: int):
+        self.honoured_request = honoured_request
+        self.requests = 0
+
+    def post(self, url, json):
+        assert url.endswith('/free')
+        assert json == {'unload_models': True, 'free_memory': True}
+        self.requests += 1
+        return Mock(raise_for_status=Mock())
+
+    def free_gib(self):
+        return 10.2 if self.requests >= self.honoured_request else 1.4
+
+
+def _release_with(comfy, clock_step=1.0, timeout=120):
+    clock = {'now': 0.0}
+
+    def monotonic():
+        return clock['now']
+
+    def sleep(seconds):
+        clock['now'] += clock_step
+
+    client = Mock()
+    client.post.side_effect = comfy.post
+    client.__enter__ = Mock(return_value=client)
+    client.__exit__ = Mock(return_value=False)
+    with patch('gpu_service.httpx.Client', return_value=client), \
+            patch('gpu_service._sibling_is_stopped', return_value=False), \
+            patch('gpu_service._gpu_free_vram_gib', side_effect=comfy.free_gib), \
+            patch('gpu_service.time.monotonic', side_effect=monotonic), \
+            patch('gpu_service.time.sleep', side_effect=sleep), \
+            patch.object(gpu_service, 'SIBLING_UNLOAD_TIMEOUT_SECONDS', timeout):
+        gpu_service._release_sibling_vram('comfy')
+    return clock['now']
+
+
+def test_comfy_unload_resends_free_after_a_missed_wakeup():
+    comfy = _FakeComfy(honoured_request=2)
+    elapsed = _release_with(comfy)
+    assert comfy.requests == 2
+    assert elapsed <= gpu_service.COMFY_FREE_RESEND_SECONDS + 1
+
+
+def test_comfy_unload_sends_free_once_when_it_is_honoured():
+    comfy = _FakeComfy(honoured_request=1)
+    assert _release_with(comfy) == 0.0
+    assert comfy.requests == 1
+
+
+def test_comfy_unload_timeout_reports_the_last_measured_free_memory():
+    comfy = _FakeComfy(honoured_request=10_000)
+    try:
+        _release_with(comfy, timeout=10)
+    except TimeoutError as exc:
+        assert 'last measured free 1.40 GiB' in str(exc)
+        assert 'need 8.0 GiB' in str(exc)
+    else:
+        raise AssertionError('expected a timeout')
+    assert comfy.requests > 1

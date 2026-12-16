@@ -28,6 +28,12 @@ CONTEXT_START_TIMEOUT_SECONDS = 480
 SERVICE_POLL_SECONDS = 1
 SIBLING_FREE_VRAM_GIB = 8.0
 SIBLING_UNLOAD_TIMEOUT_SECONDS = 120
+# ComfyUI's /free only sets queue flags and notifies the prompt worker's
+# condition variable. A request that lands while the worker is still finishing
+# a prompt (its post-run gc) has no waiter to wake, so the flags sit unread
+# until the worker's next idle timeout (up to 1000s). Re-sending /free while we
+# wait wakes the worker once it is actually waiting.
+COMFY_FREE_RESEND_SECONDS = 3
 LAST_SWITCH_KEY = "gpu:last-switch-at"
 TRANSITION_KEY = "gpu:service-transition"
 STYLER_EVENTS = "styler_sample_events"
@@ -353,24 +359,30 @@ def _release_sibling_vram(previous: str, progress: Callable[[str], None] | None 
     deadline = time.monotonic() + SIBLING_UNLOAD_TIMEOUT_SECONDS
     with httpx.Client(timeout=httpx.Timeout(connect=5, read=10, write=10, pool=5)) as probe:
         if previous == "comfy":
-            response = probe.post(
-                f"{_api_url('comfy')}/free",
-                json={"unload_models": True, "free_memory": True},
-            )
-            response.raise_for_status()
+            _request_comfy_free(probe)
             unloaded = True
+            next_free = time.monotonic() + COMFY_FREE_RESEND_SECONDS
         else:
             unloaded = False
+        free_gib = None
+        requests = 1 if previous == "comfy" else 0
 
         while time.monotonic() < deadline:
             try:
+                if previous == "comfy" and time.monotonic() >= next_free:
+                    _request_comfy_free(probe)
+                    requests += 1
+                    next_free = time.monotonic() + COMFY_FREE_RESEND_SECONDS
                 if previous in ("llama", "llama_context") and not unloaded:
                     response = probe.get(f"{_api_url(previous)}/props")
                     response.raise_for_status()
                     unloaded = response.json().get("is_sleeping") is True
                 free_gib = _gpu_free_vram_gib()
                 if unloaded and free_gib >= SIBLING_FREE_VRAM_GIB:
-                    log.info("%s released GPU models (%.2f GiB free)", name, free_gib)
+                    log.info(
+                        "%s released GPU models (%.2f GiB free, %d unload request(s))",
+                        name, free_gib, requests,
+                    )
                     return
             except (httpx.HTTPError, OSError, ValueError, TypeError) as exc:
                 # DNS failure alone is not proof of shutdown. Home can confirm
@@ -382,9 +394,19 @@ def _release_sibling_vram(previous: str, progress: Callable[[str], None] | None 
             if progress:
                 progress(f"Unloading {name} models ({_remaining(deadline)}s)")
             time.sleep(SERVICE_POLL_SECONDS)
+    measured = "unknown" if free_gib is None else f"{free_gib:.2f} GiB"
     raise TimeoutError(
-        f"{name} did not release enough GPU memory within {SIBLING_UNLOAD_TIMEOUT_SECONDS}s"
+        f"{name} did not release enough GPU memory within {SIBLING_UNLOAD_TIMEOUT_SECONDS}s "
+        f"(last measured free {measured}, need {SIBLING_FREE_VRAM_GIB:.1f} GiB)"
     )
+
+
+def _request_comfy_free(probe: httpx.Client) -> None:
+    response = probe.post(
+        f"{_api_url('comfy')}/free",
+        json={"unload_models": True, "free_memory": True},
+    )
+    response.raise_for_status()
 
 
 def _remaining(deadline: float) -> int:
