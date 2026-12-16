@@ -378,3 +378,97 @@ def test_draft_reserves_picture_numbers_without_files_but_export_requires_them(s
     assert h3.manifest(h3.reference_plan(chapter, image, draft=True)) == h3.manifest(expected)
     with pytest.raises(ValueError, match='existing current scene'):
         h3.reference_plan(chapter, image)
+
+
+def _video(path, rate=24, frames=10):
+    import subprocess
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i',
+                    f'testsrc=size=64x32:rate={rate}', '-frames:v', str(frames),
+                    '-pix_fmt', 'yuv420p', str(path)], check=True)
+    return path
+
+
+def video_prompt(plan):
+    pictures = '\n'.join(f"{r['label']} is {r['connection']}." for r in plan['images'])
+    audio = '<Audio 1> is the supplied spoken timeline.' if plan['audio_duration'] else ''
+    sections = {'subject_definitions': pictures + '\n' + audio + '\n<Video 1> is the source video for the edit.',
+                'summary': '[video editing + reference generation] The target video is an edited '
+                           'version of <Video 1>. It keeps the motion.'}
+    return '\n'.join(f'{section}:\n' + sections.get(section, 'N/A') for section in h3.SECTIONS)
+
+
+def test_reference_video_is_optional_and_default_graph_is_unchanged(shot, tmp_path):
+    chapter, image = shot
+    plan = h3.reference_plan(chapter, image)
+    assert plan['videos'] == []
+    assert 'videos' not in h3.manifest(plan)
+    assert h3.video_edit_instruction(plan) == ''
+    workflow = json.loads((ROOT / 'templates/ui.i2v.h3ref_MiniMax H3 Reference.json').read_text())
+    h3.prepare_workflow(workflow, chapter, image, tmp_path / 'input', valid_prompt(plan))
+    types = {n['type'] for n in workflow['nodes']}
+    assert not types & {'LoadVideo', 'GetVideoComponents'}
+    node = next(n for n in workflow['nodes'] if n['type'] == 'MiniMaxH3ReferenceToVideo')
+    assert not any(s['name'].startswith('ref_videos') for s in node['inputs'])
+    kept = {n['id'] for n in workflow['nodes']}
+    assert all(link[1] in kept and link[3] in kept for link in workflow['links'])
+
+
+def test_reference_video_is_staged_wired_and_labelled(shot, tmp_path):
+    chapter, image = shot
+    _video(tmp_path / 'chapter' / 'blocking.mp4')
+    image['h3_reference_video'] = 'blocking.mp4'
+    plan = h3.reference_plan(chapter, image)
+    assert [v['label'] for v in plan['videos']] == ['<Video 1>']
+    assert h3.manifest(plan)['videos'][0]['label'] == '<Video 1>'
+    assert h3.VIDEO_EDIT_SENTENCE in h3.video_edit_instruction(plan)
+    prompt = video_prompt(plan)
+    assert h3.validate_prompt(prompt, plan) == prompt
+    workflow = json.loads((ROOT / 'templates/ui.i2v.h3ref_MiniMax H3 Reference.json').read_text())
+    h3.prepare_workflow(workflow, chapter, image, tmp_path / 'input', prompt)
+    nodes = {n.get('title'): n for n in workflow['nodes']}
+    staged = nodes['VIDEO_1']['widgets_values'][0]
+    assert staged.startswith('h3ref_video_') and staged.endswith('.mp4')
+    # A 24 fps source is copied byte for byte, so the reference frames are not re-encoded.
+    assert (tmp_path / 'input' / staged).read_bytes() == (tmp_path / 'chapter' / 'blocking.mp4').read_bytes()
+    frames, reference = nodes['VIDEO_1_FRAMES'], nodes['MiniMax H3 Reference']
+    socket = next(s for s in reference['inputs'] if s['name'] == 'ref_videos.ref_video_1')
+    link = next(link for link in workflow['links'] if link[0] == socket['link'])
+    assert link[1] == frames['id'] and link[3] == reference['id']
+    assert any(edge[1] == nodes['VIDEO_1']['id'] and edge[3] == frames['id'] for edge in workflow['links'])
+
+
+def test_reference_video_at_another_rate_is_retimed_to_24_fps(tmp_path):
+    import subprocess
+    source = _video(tmp_path / 'source.mkv', rate=30, frames=30)
+    (tmp_path / 'input').mkdir()
+    name = h3.stage_reference_video(source, tmp_path / 'input', 124)
+    rate = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                           'stream=r_frame_rate', '-of', 'csv=p=0', str(tmp_path / 'input' / name)],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    assert rate == '24/1'
+
+
+def test_video_labels_require_a_connected_video_and_the_editing_task(shot, tmp_path):
+    chapter, image = shot
+    plain = h3.reference_plan(chapter, image)
+    with pytest.raises(ValueError, match='no reference video'):
+        h3.validate_prompt(video_prompt(plain), plain)
+    _video(tmp_path / 'chapter' / 'blocking.mp4')
+    image['h3_reference_video'] = 'blocking.mp4'
+    plan = h3.reference_plan(chapter, image)
+    prompt = video_prompt(plan)
+    for bad, message in ((valid_prompt(plan), 'Video labels'),
+                         (prompt.replace('edited version of <Video 1>', 'remake'), 'edited version'),
+                         (prompt + '\n<Video 2>', 'Unexpected: <Video 2>'),
+                         (prompt.replace('<Video 1> is the source video for the edit.', ''), 'subject_definitions'),
+                         (prompt.replace('<Video 1> is the source', '@Video1 is the source'), 'API @ labels')):
+        with pytest.raises(ValueError, match=message):
+            h3.validate_prompt(bad, plan)
+    assert h3._plain_reference_prompt('summary:\n`<Video 1>`') == 'summary:\n<Video 1>'
+
+
+def test_missing_reference_video_is_explicit(shot):
+    chapter, image = shot
+    image['h3_reference_video'] = 'absent.mp4'
+    with pytest.raises(ValueError, match='video is missing'):
+        h3.reference_plan(chapter, image)

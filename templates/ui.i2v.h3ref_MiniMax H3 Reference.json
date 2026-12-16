@@ -1,6 +1,6 @@
 {
-  "last_node_id": 32,
-  "last_link_id": 31,
+  "last_node_id": 34,
+  "last_link_id": 33,
   "nodes": [
     {
       "id": 1,
@@ -160,6 +160,11 @@
           "name": "audio_vae",
           "type": "VAE",
           "link": 14
+        },
+        {
+          "name": "ref_videos.ref_video_1",
+          "type": "IMAGE",
+          "link": 33
         }
       ],
       "outputs": [
@@ -1212,6 +1217,89 @@
         "shift_video": 12,
         "shift_audio": 3
       }
+    },
+    {
+      "id": 33,
+      "type": "LoadVideo",
+      "title": "VIDEO_1",
+      "pos": [
+        -1100,
+        2220
+      ],
+      "size": [
+        380,
+        190
+      ],
+      "flags": {},
+      "order": 33,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            32
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadVideo"
+      },
+      "widgets_values": [
+        "",
+        "image"
+      ],
+      "widgets_values_named": {
+        "file": "",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 34,
+      "type": "GetVideoComponents",
+      "title": "VIDEO_1_FRAMES",
+      "pos": [
+        -700,
+        2220
+      ],
+      "size": [
+        300,
+        120
+      ],
+      "flags": {},
+      "order": 34,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 32
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [
+            33
+          ]
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": []
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "GetVideoComponents"
+      },
+      "widgets_values": []
     }
   ],
   "links": [
@@ -1462,6 +1550,22 @@
       14,
       1,
       "STRING"
+    ],
+    [
+      32,
+      33,
+      0,
+      34,
+      0,
+      "VIDEO"
+    ],
+    [
+      33,
+      34,
+      0,
+      3,
+      14,
+      "IMAGE"
     ]
   ],
   "groups": [
