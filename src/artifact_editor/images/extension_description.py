@@ -30,6 +30,8 @@ def description_context(chapter, image):
         if tag.name == 'image':
             break
         passage.append({'speaker': tag.get('speaker', 'Narrator'), 'text': tag.get_text(' ', strip=True)})
+    manifest = [{key: value for key, value in ref.items() if key != 'path'} for ref in references]
+    selected = list(dict.fromkeys(ref['tag'] for ref in manifest if ref['kind'] == 'characters'))
     return {
         'current_passage': passage,
         'current_description': image.get('extension_prompt', ''),
@@ -39,7 +41,9 @@ def description_context(chapter, image):
         'source_image_index': str(source['index']),
         'source_frame': image.get('extension_source_frame', 'displayed_end'),
         'source_visual_description_may_be_inaccurate': source.get('source_visual_description', ''),
-        'references': [{key: value for key, value in ref.items() if key != 'path'} for ref in references],
+        'references': manifest,
+        'selected_character_tags': selected,
+        'selected_character_count': len(selected),
     }
 
 
@@ -59,7 +63,15 @@ def description_request(context):
         'Give each numbered reference its job. The source frame supplies action continuity; the original scene '
         'supplies setting/style; portraits replace the corresponding existing character, not add extra people. '
         'Use the exact <imageN> tokens from the manifest when describing referenced characters. '
-        'State the intended visible cast count and one instance of each visible character. Keep identities distinct. '
+        'Determine the intended visible cast from the passage and edit. Count each visible identity once, '
+        'including explicitly visible supporting people or animals. Exclude offscreen characters and do not '
+        'count the same identity again for its portrait or source frame. The selected character count is '
+        'a cross-check for the catalogued cast, not proof that every selected character is in frame. '
+        'Include a cast checksum at the end of the paragraph in the form '
+        '"Cast checksum: exactly N visible characters, one instance of each of [names]." '
+        'Replace N with the numeric total of the named visible individuals and verify that it equals '
+        'the sum of their quantities. For a group, state its quantity and count each individual. '
+        'Use zero when no characters are visible. Keep identities distinct. '
         'A portrait and the same person in a scene are one character. Do not copy portrait backgrounds or poses. '
         'State what changes and what stays, including which visible source content remains the basis of the shot. '
         'Preserve requested framing and supported details; do not invent '

@@ -40,6 +40,14 @@ def test_wand_updates_description_only(case):
     assert 'current_passage' in request and 'not add extra people' in request
 
 
+def test_description_request_requires_visible_cast_checksum():
+    request = module.description_request({'selected_character_count': 4})
+    assert 'Cast checksum: exactly N visible characters' in request
+    assert 'sum of their quantities' in request
+    assert 'Exclude offscreen characters' in request
+    assert 'selected_character_count' in request
+
+
 def test_settings_changed_during_generation_are_not_overwritten(case):
     image, chapter, completion = case
     expected = module.settings(image)

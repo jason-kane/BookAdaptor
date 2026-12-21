@@ -587,7 +587,11 @@ Correct narrative errors and continuity breaks between shots intended to look su
 similar. Keep valid metadata intact. Within a short conversation sequence, use Inject
 Image Change for near-identical shots. ''' + SEQUENCE_GUIDANCE + ''' This applies
 to dialogue, reactions, and continuous narrated action. Preserve cast identity, setting,
-props and achieved action state. An exact hold uses transformation=""; use a nonempty
+props and achieved action state. In each nonempty transformation, include a cast checksum
+with the numeric total of visible characters and the names and quantities of each.
+Count each individual once, including visible supporting characters, and exclude offscreen
+characters. Check that the total equals the sum of those quantities. Do not add a
+checksum to an exact hold. An exact hold uses transformation=""; use a nonempty
 transformation for a source-supported change of composition or state. Do not force a
 new viewpoint for a minor expression or pose change.
 For an image issue you may include ONE optional structure object:
