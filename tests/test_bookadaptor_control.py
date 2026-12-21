@@ -86,6 +86,32 @@ def test_chapter_actions_are_allowlisted_before_book_or_queue_access():
         control.queue_chapter_job('Author', 'Book', 1, 'delete_everything')
 
 
+@pytest.mark.parametrize('action', ['chapter_missing_animations', 'textoviva_rerender'])
+def test_chapter_render_jobs_use_shared_queue_and_replay_nonce(library, monkeypatch, action):
+    import task_queue
+    assert action in task_queue.RENDER_ACTIONS
+    submit = Mock(side_effect=[True, False])
+    startup = Mock()
+    monkeypatch.setattr(task_queue, 'enqueue_task', submit)
+    monkeypatch.setitem(sys.modules, 'worker_startup', SimpleNamespace(ensure_worker_services=startup))
+    redis = Mock()
+    monkeypatch.setattr(control, 'client', lambda: nullcontext(redis))
+    with pytest.raises(ValueError):
+        control.queue_chapter_job('Author', 'Book', 1, action, request_id='bad')
+    startup.assert_not_called()
+    nonce = '00000000000000000000000000000001'
+    for state in ('queued', 'already_submitted'):
+        assert control.queue_chapter_job('Author', 'Book', 1, action, request_id=nonce) == {
+            'job_id': nonce, 'state': state}
+    assert submit.call_args_list[0] == submit.call_args_list[1]
+    client, queue, task = submit.call_args.args
+    assert client is redis and queue == task_queue.VIDEO_QUEUE
+    assert task['action'] == action and task['chapter_number'] == 1
+    assert submit.call_args.kwargs['submission_nonce'] == task['job_id'] == nonce
+    assert submit.call_args.kwargs['event_channel'] == task_queue.VIDEO_EVENTS
+    assert submit.call_args.kwargs['event']['state'] == 'queued'
+
+
 def test_shared_voice_command_validates_before_saving(library, monkeypatch):
     from artifact_editor.characters.jobs import set_voice
     class CharacterRecord(dict):

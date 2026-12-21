@@ -20,6 +20,8 @@ assert sys.argv[-6:] == ['exec', '-T', 'artifactserver', 'python', '-m', 'bookad
 request = json.load(sys.stdin)
 if request['operation'] == 'list_books':
     print(json.dumps({'ok': True, 'result': {'books': [{'author': 'Author', 'title': 'Book'}]}}))
+elif request['operation'] == 'queue_chapter_job':
+    print(json.dumps({'ok': True, 'result': request['arguments']}))
 else:
     print(json.dumps({'ok': False, 'error': 'Requested job does not exist'}))
 ''')
@@ -34,6 +36,15 @@ else:
             assert tools['list_books'].annotations.readOnlyHint
             assert tools['regenerate_character_audio'].annotations.destructiveHint
             assert tools['set_character_voice'].annotations.idempotentHint
+            queue = tools['queue_chapter_job']
+            assert queue.annotations.destructiveHint and not queue.annotations.readOnlyHint
+            for action in ('chapter_missing_animations', 'textoviva_rerender'):
+                assert action in queue.inputSchema['properties']['action']['enum']
+                args = dict(author='Author', title='Book', chapter=1, action=action)
+                result = await session.call_tool(queue.name, args)
+                assert not result.isError and result.structuredContent['action'] == action
+            invalid = await session.call_tool(queue.name, dict(args, action='unknown'))
+            assert invalid.isError
             result = await session.call_tool('list_books', {})
             assert not result.isError
             assert result.structuredContent['books'][0]['title'] == 'Book'

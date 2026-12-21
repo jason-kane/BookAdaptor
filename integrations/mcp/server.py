@@ -140,10 +140,13 @@ async def set_character_voice(author: str, title: str, chapter: int, character_t
 async def queue_chapter_job(author: str, title: str, chapter: int,
                             action: Literal['chapter_missing_audio', 'chapter_missing_images',
                                             'chapter_missing_metadata', 'chapter_missing_characters',
-                                            'chapter_assign_characters'],
+                                            'chapter_assign_characters', 'chapter_missing_animations',
+                                            'textoviva_rerender'],
                             language: str = 'english', request_id: str | None = None) -> dict[str, Any]:
     """Queue a supported chapter operation through the existing durable coordinator queue.
 
+    chapter_missing_animations prepares missing, short or invalidated clips. Wait for completion
+    before using textoviva_rerender to build the chapter video from the prepared assets.
     Generation can use configured paid providers/GPU resources. Only invoke for requested work.
     Reuse a UUID request_id when retrying an interrupted submission.
     """

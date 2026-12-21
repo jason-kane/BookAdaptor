@@ -37,7 +37,16 @@ in `pyproject.toml` and `uv.lock`, separate from the main application image.
 | `align_source_audio` | Queue regeneration or focused retries through Source submission |
 | `set_character_voice` | Same provider validation/persistence as the character selector |
 | `regenerate_character_audio` | Same submission as the button; replaces that character's WAVs across the whole book |
-| `queue_chapter_job` | Missing audio/images/metadata/characters, or assign characters |
+| `queue_chapter_job` | Missing audio/images/animations/metadata/characters, assign characters, or generate chapter video |
+
+For **Add Missing Animations**, submit `chapter_missing_animations` after
+resolving missing sounds and images. This also repairs short clips and
+invalidated dependencies. For **Generate Video**, use `textoviva_rerender`
+to assemble the chapter from prepared assets. Both use the web app's render
+queue and worker prerequisites. Wait for `get_job_status` to report
+`complete` before starting the next stage. Use a distinct UUID per stage.
+A repeated submission with the same UUID returns `already_submitted` and
+preserves the existing job's progress.
 
 Read tools are annotated read-only. Tools that replace audio/timings or change
 settings are annotated as mutations. Generation can invoke configured paid

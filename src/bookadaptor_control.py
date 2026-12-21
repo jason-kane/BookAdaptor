@@ -193,22 +193,31 @@ def set_character_voice(author, title, chapter, character_tag, engine, language=
             'audio_regenerated': False}
 
 
-CHAPTER_ACTIONS = frozenset({'chapter_missing_audio', 'chapter_missing_images',
-    'chapter_missing_metadata', 'chapter_missing_characters', 'chapter_assign_characters'})
+CHAPTER_ACTIONS = {
+    'chapter_missing_audio': 'missing audio',
+    'chapter_missing_images': 'missing images',
+    'chapter_missing_metadata': 'missing metadata',
+    'chapter_missing_characters': 'missing characters',
+    'chapter_assign_characters': 'phrase speaker assignment',
+    'chapter_missing_animations': 'missing animations',
+    'textoviva_rerender': 'chapter video render',
+}
 
 
 def queue_chapter_job(author, title, chapter, action, language='english', request_id=None):
     if action not in CHAPTER_ACTIONS:
         raise ValueError('Unsupported chapter action.')
     ch = chapter_identity(author, title, chapter, language)
-    from task_queue import VIDEO_QUEUE, enqueue_task
+    from task_queue import VIDEO_EVENTS, VIDEO_QUEUE, enqueue_task
     from worker_startup import ensure_worker_services
-    ensure_worker_services()
     nonce = uuid.UUID(request_id).hex if request_id else uuid.uuid4().hex
+    ensure_worker_services()
     task = {'action': action, 'job_id': nonce, 'author': author, 'title': title,
-            'chapter_number': ch.number, 'language': language, 'job_type': action}
+            'chapter_number': ch.number, 'language': language, 'job_type': CHAPTER_ACTIONS[action]}
+    queued = dict(task, state='queued', percent=0, message=f"Queued for {task['job_type']}")
     with client() as redis:
-        submitted = enqueue_task(redis, VIDEO_QUEUE, task, submission_nonce=nonce)
+        submitted = enqueue_task(redis, VIDEO_QUEUE, task, submission_nonce=nonce,
+                                 event_channel=VIDEO_EVENTS, event=queued)
     return {'job_id': nonce, 'state': 'queued' if submitted else 'already_submitted'}
 
 
