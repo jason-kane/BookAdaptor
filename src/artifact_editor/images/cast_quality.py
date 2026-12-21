@@ -328,6 +328,31 @@ def accept_with_plural_warning(path, review):
     return warning
 
 
+def candidate_score(contract, inventory):
+    """Rank reviewed candidates by count errors, then missing subjects and certainty."""
+    tags = [subject.get('character_tag') for subject in inventory.get('subjects', [])]
+    missing = 0
+    extra = sum(tag not in contract['characters'] for tag in tags)
+    for tag, role in contract['characters'].items():
+        quantity = role.get('quantity', 1)
+        actual = tags.count(tag)
+        if quantity == 'plural':
+            missing += max(0, 2 - actual)
+        else:
+            missing += max(0, quantity - actual)
+            extra += max(0, actual - quantity)
+    return (missing + extra, missing, inventory.get('certain') is not True)
+
+
+def accept_best_candidate(path, review):
+    """Retain a reviewed candidate after retries are exhausted, with its warning."""
+    if hashlib.sha256(Path(path).read_bytes()).hexdigest() != review['sha256']:
+        raise ValueError('Cast fallback no longer matches the reviewed image.')
+    warning = 'Cast validation did not pass after retries. ' + review['feedback']
+    _save_review(path, {**review, 'accepted': True, 'warning': warning})
+    return warning
+
+
 INVENTORY_SCHEMA = {
     'type': 'object',
     'properties': {

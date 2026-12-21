@@ -1,6 +1,7 @@
 """Image generation jobs run outside the HTTP request."""
 import os
 import uuid
+import logging
 
 import comfy
 import const
@@ -108,8 +109,14 @@ def generate_timeline_image(chapter, image_index, force=True, *, on_plural_warni
                     from artifact_editor.images.cast_quality import empty_scene
                     if report:
                         report(0, f'Image {image_index} · Removing everyone for the final redraw')
-                    base, review = empty_scene(chapter, image, template, template_environment['IMAGE_1'],
-                                               random.SystemRandom().randrange(2**32), attempt)
+                    try:
+                        base, review = empty_scene(chapter, image, template, template_environment['IMAGE_1'],
+                                                   random.SystemRandom().randrange(2**32), attempt)
+                    except Exception as error:
+                        if fallback is None:
+                            raise
+                        feedback = f'Empty-scene redraw unavailable: {error}'
+                        break
                     if not review['accepted']:
                         feedback = 'Could not verify an empty scene. ' + review['feedback']
                         break
@@ -170,11 +177,10 @@ def generate_timeline_image(chapter, image_index, force=True, *, on_plural_warni
             if contract is not None:
                 result = review_candidate(candidate, contract, seed=int(image['extension_seed']), attempt=attempt)
                 if not result['accepted']:
-                    if on_plural_warning is not None:
-                        from artifact_editor.images.cast_quality import plural_shortfalls
-                        groups = plural_shortfalls(contract, result['inventory'])
-                        if groups and (fallback is None or len(groups) < fallback[0]):
-                            fallback = (len(groups), candidate, result, image['seed'], image['extension_seed'])
+                    from artifact_editor.images.cast_quality import candidate_score
+                    score = candidate_score(contract, result['inventory'])
+                    if fallback is None or score < fallback[0]:
+                        fallback = (score, candidate, result, image['seed'], image['extension_seed'])
                     feedback = result['feedback']
                     from artifact_editor.images.cast_quality import isolated_extras
                     extras = isolated_extras(contract, result['inventory'])
@@ -198,10 +204,16 @@ def generate_timeline_image(chapter, image_index, force=True, *, on_plural_warni
             accepted = True
             break
         if not accepted and fallback is not None:
-            from artifact_editor.images.cast_quality import accept_with_plural_warning
+            from artifact_editor.images.cast_quality import accept_best_candidate, plural_shortfalls
             _, candidate, review, image['seed'], image['extension_seed'] = fallback
-            warning = accept_with_plural_warning(candidate, review)
-            on_plural_warning(image_index, warning)
+            warning = accept_best_candidate(candidate, review)
+            logging.getLogger(__name__).warning('Image %s: %s %s', image_index, feedback, warning)
+            if on_plural_warning is not None and plural_shortfalls(contract, review['inventory']):
+                on_plural_warning(image_index, warning)
+            from comfy import workflow_progress
+            report = workflow_progress.get()
+            if report:
+                report(0, f'Image {image_index} · Keeping best available image. {warning}')
             accepted = True
         if not accepted:
             raise ValueError(f'Character validation failed after {attempt} attempts. Image {image_index}. {feedback} '

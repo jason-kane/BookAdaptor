@@ -3,6 +3,7 @@ import ast
 from contextvars import ContextVar
 import importlib.util
 import json
+import logging
 import os
 from pathlib import Path
 import sys
@@ -60,7 +61,7 @@ def test_offscreen_contract_uses_only_planned_visible_characters(monkeypatch):
     assert contract['excluded_portraits'] == ['son']
 
 
-@pytest.mark.parametrize('scenario', ['repair', 'duplicates', 'crowded', 'occupied', 'redraw', 'cleanup', 'still_extra', 'plural', 'strict'])
+@pytest.mark.parametrize('scenario', ['repair', 'duplicates', 'crowded', 'occupied', 'empty_error', 'redraw', 'cleanup', 'still_extra', 'plural', 'strict'])
 def test_generation_reseeds_and_publishes_only_a_passed_candidate(tmp_path, monkeypatch, scenario):
     image = BeautifulSoup('<chapter><paragraph index="0"><image index="76" sequence_parent="34" '
         'scene_characters="father,son" extension_prompt="Two men" extension_seed="17" seed="17" src="old.png" animated_src="old.mp4"/></paragraph></chapter>', 'xml').image
@@ -91,6 +92,8 @@ def test_generation_reseeds_and_publishes_only_a_passed_candidate(tmp_path, monk
                     'snakes': {'name': 'snakes', 'quantity': 'plural', 'description': 'small snakes'}}}
     monkeypatch.setattr(quality, 'expected_cast', lambda *_: contract)
     monkeypatch.setitem(sys.modules, 'artifact_editor.images.cast_quality', quality)
+    if scenario == 'empty_error':
+        monkeypatch.setattr(quality, 'empty_scene', Mock(side_effect=RuntimeError('Empty scene unavailable')))
     answers = [json.dumps(inventory(['father', 'father', 'son']))] * 3
     if scenario in ('plural', 'strict'):
         answers[0] = json.dumps(inventory(['Bird', 'Hen', 'snakes']))
@@ -119,15 +122,16 @@ def test_generation_reseeds_and_publishes_only_a_passed_candidate(tmp_path, monk
     monkeypatch.setitem(sys.modules, 'comfy', comfy)
     source = ROOT / 'src/artifact_editor/images/jobs.py'
     function = next(n for n in ast.parse(source.read_text()).body if isinstance(n, ast.FunctionDef) and n.name=='generate_timeline_image')
-    namespace = {'os': os, 'uuid': uuid, 'comfy': comfy, 'const': SimpleNamespace(DEFAULT_IMAGE_TEMPLATE='extend')}
+    namespace = {'os': os, 'uuid': uuid, 'logging': logging, '__name__': 'test_jobs',
+                 'comfy': comfy, 'const': SimpleNamespace(DEFAULT_IMAGE_TEMPLATE='extend')}
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), 'exec'), namespace)
     generate = namespace['generate_timeline_image']
     if scenario in ('redraw', 'cleanup', 'still_extra'):
         if scenario == 'still_extra':
-            with pytest.raises(ValueError, match='after 4 attempts'):
-                generate(chapter, 76)
-            chapter.save_image.assert_not_called()
-            assert image['src'] == 'old.png' and image['extension_seed'] == '17'
+            generate(chapter, 76)
+            assert image['src'] == Path(produced[3]).name
+            assert quality.candidate_allowed(produced[3])
+            assert 'warning' in json.loads(Path(produced[3] + '.cast-review.json').read_text())
         else:
             generate(chapter, 76)
             assert image['src'] == Path(produced[-1]).name
@@ -161,9 +165,8 @@ def test_generation_reseeds_and_publishes_only_a_passed_candidate(tmp_path, monk
         assert 'precise removal' in requests[1]['PROMPT']
         assert requests[1]['CAST_REPAIR_IMAGE'] == produced[0]
     else:
-        with pytest.raises(ValueError, match='after 3 attempts'):
-            generate(chapter, 76)
-        assert len(produced) == (3 if scenario == "occupied" else 4)
+        generate(chapter, 76)
+        assert len(produced) == (2 if scenario == 'empty_error' else 3 if scenario == "occupied" else 4)
         if scenario in ('crowded', 'duplicates'):
             assert requests[3]['CAST_REBUILD'] is True
             assert requests[3]['FINAL_CAST'] == contract['characters']
@@ -174,11 +177,12 @@ def test_generation_reseeds_and_publishes_only_a_passed_candidate(tmp_path, monk
                 assert 'CAST_REPAIR_IMAGE' not in requests[1]
             else:
                 assert requests[1]['CAST_REPAIR_IMAGE'] == produced[0]
-        assert image['src'] == 'old.png' and image['animated_src'] == 'old.mp4'
-        assert image['extension_seed'] == image['seed'] == '17'
-        chapter.save_image.assert_not_called(); complete.assert_not_called()
+        selected = next(p for p in produced if Path(p).name == image['src'])
+        assert quality.candidate_allowed(selected)
+        assert 'warning' in json.loads(Path(selected + '.cast-review.json').read_text())
+        assert 'animated_src' not in image.attrs
+        chapter.save_image.assert_called_once(); complete.assert_called_once()
     assert requests[0]['SEED'] != requests[1]['SEED']
-    assert not quality.candidate_allowed(produced[0])
 
 
 def test_targeted_removal_keeps_one_identity_and_locates_extra():
