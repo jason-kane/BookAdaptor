@@ -56,7 +56,10 @@ backoff and save debouncing are fine; reconnect with a fresh socket snapshot.
 
 ## Running the test suites
 
-Run the full Python and JavaScript unit suites from the **Tests** page in Home
+Run focused tests for the affected behavior by default. Run a full suite only
+when the user explicitly requests it.
+
+For a requested full Python and JavaScript run, use the **Tests** page in Home
 (`http://localhost:8080/tests/`) using **Run unit tests**. This launches the
 isolated `test_unit` Compose container and writes its logs, JUnit report, and
 coverage output under the ignored `test-runs/unit/<run-id>/` directory. The
