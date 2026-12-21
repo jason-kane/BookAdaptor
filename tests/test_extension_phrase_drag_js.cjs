@@ -25,7 +25,7 @@ function setup(responses = []) {
     const context = {
         document, window: dom.window, URLSearchParams,
         initializeTimelineCompletionFilter() {}, initializeTimelineImageNavigation() {},
-        initializeTimelineImageBackgrounds() {},
+        initializeTimelineStreams() {},
         scrollToTimelineImage: index => selections.push(index),
         fetch: async (url, options) => {
             calls.push({url, body: Object.fromEntries(options.body)});

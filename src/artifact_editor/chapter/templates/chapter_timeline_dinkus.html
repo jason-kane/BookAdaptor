@@ -1,6 +1,9 @@
 <fieldset class="phrase-container wa-stack wa-gap-s" id="timeline-dinkus-{{ dinkus['index'] }}"
           tabindex="0" aria-label="Dinkus" data-timeline-type="dinkus" data-timeline-index="{{ dinkus['index'] }}">
     <legend>Dinkus</legend>
+    {% with timing=entry.timing, timing_id='chapter-dinkus-timing-' ~ dinkus['index'] %}
+    {% include "chapter_phrase_timing.html" %}
+    {% endwith %}
     <img class="chapter-dinkus-preview" src="/static/images/dinkus_{{ dinkus.get('style', 'dinkus') }}.svg"
          alt="{{ dinkus.get('style', 'dinkus') }} dinkus">
     <div class="chapter-dinkus-controls wa-stack wa-gap-s">

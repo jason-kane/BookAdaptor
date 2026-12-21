@@ -329,7 +329,7 @@ def chapter_timing_updates(chapter):
                         animation_disabled=(entry['type'] == 'image' and entry['image'].get('do_not_animate') == '1'),
                         missing_image=entry.get("missing_image", False), timing_oob=True)
         for entry in chapter.timeline()
-        if entry["type"] in ("phrase", "image", "silence", "sound")
+        if entry["type"] in ("phrase", "image", "silence", "sound", "dinkus")
     )
 
 

@@ -769,24 +769,6 @@
     }
     .chapter-extend-controls { margin-block-start: var(--wa-space-s); }
     .chapter-extend-controls > summary { cursor: pointer; }
-    .chapter-timeline-image[data-timeline-type="image"] {
-        box-sizing: border-box;
-        padding-top: 32px;
-        border-top: 0;
-    }
-    .chapter-timeline-image[data-timeline-type="image"]::before {
-        content: "";
-        position: absolute;
-        z-index: 3;
-        inset: 0 0 auto;
-        height: 32px;
-        pointer-events: none;
-        background:
-            repeating-linear-gradient(171deg, transparent 0 3px, rgba(255, 248, 205, 0.22) 3px 4px, transparent 4px 8px),
-            repeating-linear-gradient(92deg, rgba(108, 68, 5, 0.16) 0 2px, transparent 2px 7px),
-            linear-gradient(180deg, #ffe990 0%, #d4a83e 24%, #f5d86c 48%, #a9771e 72%, #e4bd53 100%);
-        box-shadow: inset 0 1px rgba(255, 252, 222, 0.75), inset 0 -3px 0 rgba(83, 52, 7, 0.75);
-    }
     .chapter-timeline-image .chapter-image-warning-badges {
         display: flex;
         gap: 0.25rem;
@@ -807,30 +789,6 @@
     .chapter-timeline-image.animation-just-completed {
         outline: 3px solid var(--wa-color-success-border-normal, #3b9b64);
         outline-offset: 2px;
-    }
-    #chapter-phrase-list > [data-timeline-type]:nth-child(odd of [data-timeline-type]) {
-        --timeline-entry-background: #000;
-        background-color: #000;
-    }
-    #chapter-phrase-list > [data-timeline-type]:nth-child(even of [data-timeline-type]) {
-        --timeline-entry-background: #242424;
-        background-color: #242424;
-    }
-    #chapter-phrase-list wa-select[name="speaker"]::part(combobox),
-    #chapter-phrase-list wa-select[name="speaker"]::part(display-input) {
-        background-color: var(--timeline-entry-background);
-    }
-    #chapter-phrase-list > [data-image-background="true"] wa-select[name="speaker"]::part(combobox),
-    #chapter-phrase-list > [data-image-background="true"] wa-select[name="speaker"]::part(display-input) {
-        background-color: rgba(0, 0, 0, 0.68);
-        color: #fff;
-    }
-    #chapter-phrase-list > [data-image-background="true"] {
-        color: #fff;
-    }
-    #chapter-phrase-list > [data-image-background="true"] .chapter-timeline-time,
-    #chapter-phrase-list > [data-image-background="true"] > summary {
-        text-shadow: 0 2px 5px #000, 0 0 10px #000, 0 0 16px rgba(0, 0, 0, 0.95);
     }
     #chapter-phrase-list > .chapter-timeline-image:has(.animation-duration-warning) {
         background-color: var(--wa-color-danger-fill-quiet, #641122);
@@ -864,8 +822,8 @@
     .chapter-timeline-image[open] > summary::-webkit-details-marker {
         display: none;
     }
-    .chapter-timeline-image[open] > summary::before,
-    .chapter-timeline-image[open] > summary::after {
+    .chapter-timeline-image > summary::before,
+    .chapter-timeline-image > summary::after {
         display: none;
     }
     .chapter-mini-image-editor { margin-top: 0.75rem; }
@@ -1184,8 +1142,9 @@
 <script src="{{ url_for('static', filename='js/custom-scrollbar.js', v='6') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-image-delete.js', v='1') }}" defer></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='styles/sound-mixer.css', v='4') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='styles/chapter-timeline.css', v='3') }}">
 <script defer src="{{ url_for('static', filename='js/sound-mixer.js', v='3') }}"></script>
-<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='word-cues') }}" defer></script>
+<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='streams-3') }}" defer></script>
 <script src="{{ url_for('static', filename='js/injection-sources.js', v='1') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-typesetting.js', v='3') }}" defer></script>
 <script src="/static/js/six-shooter.js?v=score-1" defer></script>

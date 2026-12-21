@@ -224,7 +224,7 @@ function initializeChapterTimeline() {
     updateTimelineSegmentOwnership(list);
     initializeTimelineCompletionFilter(list);
     initializeTimelineImageNavigation(list);
-    initializeTimelineImageBackgrounds(list);
+    initializeTimelineStreams(list);
     list.querySelectorAll('[data-timeline-type="phrase"]').forEach(panel => {
         const word = panel.querySelector('.is-word-cut');
         if (word) chooseTimelineWord(panel, word);
@@ -266,11 +266,13 @@ function initializeChapterTimeline() {
                 return;
             }
         }
-        const deselect = timeLabel && panel.classList.contains('selected');
+        const soundLink = event.target.closest('.chapter-sound-edit');
+        if (soundLink) event.preventDefault();
+        const deselect = (timeLabel || soundLink) && panel.classList.contains('selected');
         list.querySelectorAll(':scope > .selected').forEach(item => {
             if (item !== panel) item.classList.remove('selected');
         });
-        if (panel.dataset.timelineType !== 'image') panel.classList.toggle('selected', !deselect);
+        if (!panel.matches('details')) panel.classList.toggle('selected', !deselect);
         // Image labels live inside summary, whose default click toggles open.
     };
     list.addEventListener('change', async event => {
@@ -291,10 +293,7 @@ function initializeChapterTimeline() {
             });
             if (!response.ok) throw new Error(await response.text());
             const preview = form.closest('[data-timeline-type="dinkus"]').querySelector('.chapter-dinkus-preview');
-            const audio = document.createElement('audio');
-        audio.controls = true;
-        audio.setAttribute('aria-label', 'Generated recording preview');
-        audio.src = `/static/images/dinkus_${select.value}.svg`;
+            preview.src = `/static/images/dinkus_${select.value}.svg`;
             preview.alt = `${select.value} dinkus`;
         } catch (error) {
             if (status) { status.hidden = false; status.textContent = error.message; }
@@ -324,6 +323,7 @@ function initializeChapterTimeline() {
         if (silencePanel && (!silenceControl.checkValidity || silenceControl.checkValidity())) {
             const duration = Number(silenceControl.value);
             if (Number.isFinite(duration) && duration >= 0 && duration <= 5) {
+                silencePanel.querySelector('.chapter-silence-summary').dataset.seconds = duration.toFixed(3);
                 silencePanel.querySelector('.chapter-silence-summary').textContent =
                     `${duration.toFixed(3)} Seconds of Silence`;
             }
@@ -516,7 +516,8 @@ function scrollToTimelineImage(index) {
         htmx.ajax('GET', summary.getAttribute('hx-get'), { target: editor, swap: 'innerHTML' });
     }
     requestAnimationFrame(() => {
-        const offset = image.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+        const offset = image.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+            - (viewport.querySelector('.timeline-headings')?.offsetHeight || 0);
         viewport.scrollTop += offset;
     });
     return true;
@@ -529,7 +530,8 @@ function initializeTimelineImageHash() {
     viewport.dataset.imageHashInitialized = 'true';
     let updateTimer;
     const updateHashFromScroll = () => {
-        const viewportTop = viewport.getBoundingClientRect().top + 1;
+        const viewportTop = viewport.getBoundingClientRect().top + 1
+            + (viewport.querySelector('.timeline-headings')?.offsetHeight || 0);
         const images = Array.from(list.children).filter(item => item.dataset.timelineType === 'image');
         if (!images.length) return;
         const current = images.filter(image => image.getBoundingClientRect().top <= viewportTop).at(-1)
@@ -599,7 +601,6 @@ document.addEventListener('chapter-image-selected', event => {
             marker.dataset.fullImageUrl = detail.full_image_url;
             marker.dataset.imageAlt = detail.alt || 'Chapter image';
         }
-        panel.parentElement?._timelineBackgroundUpdate?.();
     }
 });
 
@@ -639,87 +640,159 @@ document.addEventListener('chapter:image-event', ({detail: event}) => {
     });
     const label = panel.querySelector(`#timeline-image-label-${imageIndex}`);
     if (label) label.textContent = `Image ${imageIndex}`;
-    panel.parentElement?._timelineBackgroundUpdate?.();
 
     // An already opened image editor contains the visible preview; update it
     // in place while preserving the current prompt and controls.
     const editor = document.getElementById(`timeline-image-editor-${imageIndex}`);
     panel.querySelectorAll('.chapter-mini-image-preview').forEach(preview => {
-        const audio = document.createElement('audio');
-        audio.controls = true;
-        audio.setAttribute('aria-label', 'Generated recording preview');
-        audio.src = previewUrl.href.replace(/\/640\//, '/360/');
+        preview.src = previewUrl.href.replace(/\/640\//, '/360/');
     });
     editor?.querySelector('.chapter-image-viewer-open')?.removeAttribute('disabled');
 });
 
-function initializeTimelineImageBackgrounds(list) {
-    const syncBackgroundMarkers = () => {
-        list.querySelectorAll(':scope > details[data-timeline-type="image"]').forEach(panel => {
-            const marker = panel.querySelector('[data-timeline-background-marker]');
-            if (!marker) return;
-            panel.dataset.timelineBackgroundUrl = marker.dataset.backgroundUrl || '';
-            panel.dataset.fullImageUrl = marker.dataset.fullImageUrl || '';
-            panel.dataset.imageAlt = marker.dataset.imageAlt || 'Chapter image';
-        });
-    };
-    const update = () => {
-        syncBackgroundMarkers();
-        const entries = Array.from(list.children).filter(entry => entry.matches('[data-timeline-type]'));
-        entries.forEach(entry => {
-            entry.style.removeProperty('background-image');
-            entry.style.removeProperty('background-size');
-            entry.style.removeProperty('background-position');
-            entry.style.removeProperty('background-repeat');
-            entry.style.removeProperty('background-color');
-            entry.style.removeProperty('background-blend-mode');
-            delete entry.dataset.imageBackground;
-        });
-        for (let start = 0; start < entries.length;) {
-            if (entries[start].dataset.timelineType !== 'image') { start++; continue; }
-            let end = start + 1;
-            // Scene panels own their imagery and end the preceding image band.
-            while (end < entries.length && !['image', 'scene'].includes(entries[end].dataset.timelineType)) end++;
-            const imageUrl = entries[start].dataset.timelineBackgroundUrl;
-            if (imageUrl) {
-                const firstTop = entries[start].getBoundingClientRect().top;
-                const lastBottom = entries[end - 1].getBoundingClientRect().bottom;
-                const spanHeight = Math.max(1, lastBottom - firstTop);
-                entries.slice(start, end).forEach(entry => {
-                    const offset = entry.getBoundingClientRect().top - firstTop;
-                    entry.style.backgroundImage = `url("${imageUrl}")`;
-                    entry.style.backgroundSize = `auto ${spanHeight}px`;
-                    entry.style.backgroundPosition = `0px -${offset}px`;
-                    entry.style.backgroundRepeat = 'no-repeat';
-                    entry.style.backgroundColor = 'rgba(0, 0, 0, 0.38)';
-                    entry.style.backgroundBlendMode = 'multiply';
-                    entry.dataset.imageBackground = 'true';
-                });
+// Keep document order for HTMX swaps and editing. Both columns share the very
+// same grid lines, including sub-second sound starts inside a spoken phrase.
+function layoutTimelineStreams(list, scale) {
+    const panels = Array.from(list.querySelectorAll(':scope > [data-timeline-type]'));
+    const items = [];
+    const pauses = new Map(Array.from(list.querySelectorAll(':scope > [data-pause-for]'),
+        el => [el.dataset.pauseFor, el]));
+    const anchors = new Set();
+    let cursor = 0;
+    for (const panel of panels) {
+        const type = panel.dataset.timelineType;
+        const data = panel.querySelector('.chapter-timeline-timing')?.dataset || {};
+        const start = Number(data.start ?? cursor);
+        const duration = Number(data.duration || 0);
+        const cause = ['phrase', 'silence', 'dinkus'].includes(type);
+        const expanded = panel.matches('details[open], .selected');
+        items.push({panel, type, start, end: start + duration, cause, expanded,
+            untimed: data.start == null && ['phrase', 'image'].includes(type)});
+        if (cause) cursor = start + duration;
+        if (type === 'sound') {
+            if (data.anchorPhrase != null) {
+                const word = list.querySelector('#phrase_' + CSS.escape(data.anchorPhrase)
+                    + ' [data-word-cut="' + (Number(data.anchorWord) + 1) + '"]');
+                if (word) anchors.add(word);
             }
-            start = end;
+            if (Number(data.pauseDuration)) {
+                const pause = pauses.get(panel.id) || document.createElement('div');
+                pauses.delete(panel.id);
+                pause.dataset.pauseFor = panel.id;
+                pause.className = 'timeline-pause';
+                const label = 'Silence · ' + Number(data.pauseDuration).toFixed(2) + 's';
+                if (pause.textContent !== label) pause.textContent = label;
+                if (!pause.parentElement) list.append(pause);
+                pause.hidden = timelineHideComplete;
+                cursor = Number(data.pauseStart) + Number(data.pauseDuration);
+                items.push({panel: pause, cause: true, start: Number(data.pauseStart), end: cursor});
+            }
         }
-    };
-    if (!list.dataset.backgroundObserverInitialized) {
-        list.dataset.backgroundObserverInitialized = 'true';
-        let frame = 0;
-        const schedule = () => {
-            if (frame) return;
-            frame = requestAnimationFrame(() => { frame = 0; update(); });
-        };
-        const resizeObserver = new ResizeObserver(schedule);
-        resizeObserver.observe(list);
-        list.querySelectorAll(':scope > [data-timeline-type]')
-            .forEach(entry => resizeObserver.observe(entry));
-        new MutationObserver(() => {
-            list.querySelectorAll(':scope > [data-timeline-type]')
-                .forEach(entry => resizeObserver.observe(entry));
-            schedule();
-        }).observe(list, { childList: true });
-        list.addEventListener('toggle', schedule, true);
-        window.addEventListener('resize', schedule);
-        list._timelineBackgroundUpdate = schedule;
+        if (type === 'image') {
+            const marker = panel.querySelector('[data-timeline-background-marker]');
+            if (marker) {
+                panel.dataset.fullImageUrl = marker.dataset.fullImageUrl || '';
+                panel.dataset.imageAlt = marker.dataset.imageAlt || 'Chapter image';
+            }
+        }
     }
-    list._timelineBackgroundUpdate?.();
+    for (const pause of pauses.values()) pause.remove();
+    for (const word of list.querySelectorAll('[data-sound-anchor]')) {
+        if (!anchors.has(word)) word.removeAttribute('data-sound-anchor');
+    }
+    for (const word of anchors) word.toggleAttribute('data-sound-anchor', true);
+
+    // Clip positions are in seconds, independent of narration waits. Pack
+    // simultaneous effects side by side without moving their start times.
+    const sounds = items.filter(i => i.type === 'sound' && !i.panel.hidden && i.end > i.start)
+        .sort((a, b) => a.start - b.start);
+    let lanes = [];
+    for (const sound of sounds) {
+        if (lanes.every(end => end <= sound.start)) lanes = [];
+        let lane = lanes.findIndex(end => end <= sound.start);
+        if (lane < 0) lane = lanes.length;
+        lanes[lane] = sound.end;
+        sound.lane = lane;
+        sound.lanes = lanes;
+    }
+    const lines = new Map();
+    const line = seconds => {
+        const key = Math.round(seconds * 1e6);
+        if (!lines.has(key)) lines.set(key, {key, editors: []});
+        return lines.get(key);
+    };
+    for (const item of items) {
+        item.first = line(item.start);
+        item.last = line(item.end);
+        if (!item.panel.hidden && (item.expanded || item.untimed)) item.first.editors.push(item);
+    }
+    const rows = [];
+    const times = [...lines.values()].sort((a, b) => a.key - b.key);
+    // Round boundaries, not individual durations, to avoid fractional
+    // pixel accumulation in long chapters.
+    const pixel = time => Math.round(time.key * scale * 64 / 1e6) / 64;
+    for (const [index, point] of times.entries()) {
+        point.before = rows.length + 1;
+        for (const item of point.editors) {
+            item.row = rows.length + 1;
+            rows.push('auto');
+        }
+        point.after = rows.length + 1;
+        const next = times[index+1];
+        if (next) rows.push(pixel(next) - pixel(point) + 'px');
+    }
+    list.style.gridTemplateRows = rows.join(' ') || 'none';
+    for (const item of items) {
+        const {panel, start, end, first, last, cause, expanded, type} = item;
+        if (panel.hidden) continue;
+        panel.style.gridColumn = expanded ? '1 / -1' : cause ? '1' : '2';
+        panel.style.gridRow = item.row ? String(item.row) : first === last
+            ? first.after + ' / auto' : first.after + ' / ' + last.before;
+        panel.toggleAttribute('data-compact', !expanded && !item.untimed);
+        const marker = !expanded && first === last && !item.untimed;
+        panel.toggleAttribute('data-marker', marker);
+        if (marker) {
+            panel.style.setProperty('--marker-offset', (first.markerCount || 0) * 1.6 + 'rem');
+            first.markerCount = (first.markerCount || 0) + 1;
+        }
+        panel.toggleAttribute('data-short', (end-start)*scale < 72);
+        panel.toggleAttribute('data-tiny', (end-start)*scale < 45);
+        const overlap = !cause && !expanded && end > start && sounds.some(s => s.start < end && s.end > start);
+        const width = overlap ? (type === 'image' ? 58 : 42 / item.lanes.length) : 100;
+        panel.style.width = width + '%';
+        panel.style.marginInlineStart = (overlap && type === 'sound' ? 58 + width * item.lane : 0) + '%';
+    }
+}
+
+function initializeTimelineStreams(list) {
+    if (!list.hasAttribute('data-streams') || list.dataset.streamsReady) return;
+    list.dataset.streamsReady = 'true';
+    const scale = document.getElementById('timeline-scale');
+    const layout = () => layoutTimelineStreams(list, Number(scale.value));
+    const observer = new MutationObserver(records => {
+        if (records.some(r => r.target === list ||
+            (r.type === 'attributes' && r.target.parentElement === list && r.target.hasAttribute('data-timeline-type')) ||
+            (r.type === 'childList' && [...r.addedNodes].some(node =>
+                node.matches?.('.chapter-timeline-timing, [data-timeline-background-marker]'))))) layout();
+    });
+    observer.observe(list, {childList: true, subtree: true, attributes: true,
+        attributeFilter: ['class','open','hidden']});
+    const zoom = () => {
+        const viewport = list.closest('[data-scroll-viewport]');
+        const anchor = [...list.querySelectorAll(':scope > [data-timeline-type]')].find(panel =>
+            !panel.hidden && panel.getBoundingClientRect().bottom > viewport.getBoundingClientRect().top);
+        const top = anchor?.getBoundingClientRect().top;
+        layout();
+        if (anchor) viewport.scrollTop += anchor.getBoundingClientRect().top - top;
+    };
+    scale.addEventListener('change', zoom);
+    document.addEventListener('htmx:beforeCleanupElement', function cleanup(event) {
+        if (event.detail.elt !== list && !event.detail.elt.contains?.(list)) return;
+        observer.disconnect();
+        scale.removeEventListener('change', zoom);
+        document.removeEventListener('htmx:beforeCleanupElement', cleanup);
+    });
+    layout();
 }
 
 // Capture play before the summary's lazy-load click and native details toggle.
@@ -817,7 +890,6 @@ async function refreshCompletedChapterAnimation(panel, imageIndex, jobId) {
     currentTiming.replaceWith(timing);
     panel.classList.add('animation-just-completed');
     window.setTimeout(() => panel.classList.remove('animation-just-completed'), 5000);
-    panel.parentElement?._timelineBackgroundUpdate?.();
     initializeChapterAnimationPlayers();
     completedChapterAnimations.add(`${jobId}:${imageIndex}`);
 }

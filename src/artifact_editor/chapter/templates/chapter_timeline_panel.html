@@ -1,12 +1,21 @@
 <div class="wa-stack wa-gap-0">
     <div class="chapter-timeline-controls">
         <wa-checkbox id="chapter-timeline-hide-complete">Hide complete panels</wa-checkbox>
+        <label>Scale <select id="timeline-scale" aria-label="Timeline pixels per second">
+            <option value="60">60 px/s</option><option value="120" selected>120 px/s</option>
+            <option value="240">240 px/s</option>
+        </select></label>
     </div>
     <div id="chapter-timeline-status" role="status" aria-live="polite" hidden></div>
     <div class="chapter-timeline-scroll-area" data-custom-scrollbar data-scrollbar-label="Scroll chapter timeline">
         <nav class="chapter-timeline-image-nav" aria-label="Jump to timeline image or scene"></nav>
         <div id="chapter-timeline-scroll" data-scroll-viewport tabindex="0" aria-label="Chapter timeline">
-            <div id="chapter-phrase-list" data-move-url="{{ url_for('library.book.chapter.move_timeline_image', **chapter.kwargs) }}"
+            <div class="timeline-headings">
+                <span>Cause · Phrases &amp; silence</span>
+                <span>Effect · Images &amp; sounds
+                </span>
+            </div>
+            <div id="chapter-phrase-list" data-streams data-move-url="{{ url_for('library.book.chapter.move_timeline_image', **chapter.kwargs) }}"
                 data-assign-phrase-url="{{ url_for('library.book.chapter.assign_timeline_phrase', **chapter.kwargs) }}">
                 {% include "chapter_phrase_list.html" %}
             </div>
