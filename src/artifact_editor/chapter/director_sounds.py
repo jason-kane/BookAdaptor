@@ -1,6 +1,7 @@
 """Resolve lightweight Director sound markers after narrative analysis finishes."""
 import hashlib
 import json
+import re
 
 
 def resolve_events(chapter, events, llm, *, skipped=None):
@@ -47,7 +48,10 @@ def resolve_events(chapter, events, llm, *, skipped=None):
             if str(soup) != baseline:
                 raise ValueError('Chapter plan changed during sound analysis; run Director again')
             phrase = soup.find('phrase', index=str(phrase['index']))
-        sound = add_sound(chapter, phrase['index'], 'above')
+        text = phrase.get_text()
+        match = re.search(re.escape(quote.strip()), text, re.IGNORECASE)
+        word = len(text[:match.start()].split()) if match else 0
+        sound = add_sound(chapter, phrase['index'], 'above', word_index=word)
         sound.attrs.update(director_sound_key=key, requested_description=description, source_quote=quote)
         chapter.save_timeline()
         if filename:

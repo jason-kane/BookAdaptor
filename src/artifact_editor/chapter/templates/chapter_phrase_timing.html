@@ -1,5 +1,8 @@
 <div id="{{ timing_id if timing_id is defined else 'chapter-phrase-timing-' ~ phrase.index }}" class="chapter-timeline-timing wa-cluster wa-gap-s{% if timing and (timing.exceeds_animation_duration or timing.animation_shortfall) %} animation-duration-warning{% endif %}"
-     data-missing-audio="{{ 'true' if missing_audio else 'false' }}"
+     {% if timing %}data-start="{{ timing.start }}" data-duration="{{ timing.duration }}"
+     {% if timing.anchor_phrase is defined %}data-anchor-phrase="{{ timing.anchor_phrase }}" data-anchor-word="{{ timing.anchor_word }}"{% endif %}
+     {% if timing.pause_duration %}data-pause-start="{{ timing.pause_start }}" data-pause-duration="{{ timing.pause_duration }}"{% endif %}
+     {% endif %}data-missing-audio="{{ 'true' if missing_audio else 'false' }}"
      data-missing-image="{{ 'true' if missing_image else 'false' }}"
      data-animation-ready="{{ 'true' if animation_disabled or animation_ready else 'false' }}"{% if timing_oob %} hx-swap-oob="outerHTML"{% endif %}>
     {% if missing_audio %}<wa-badge class="chapter-audio-warning-badge" variant="danger">Audio</wa-badge>{% endif %}
@@ -10,6 +13,7 @@
     </span>
     {% endif %}
     {% if timing %}
-    <span class="chapter-timeline-time" role="button" tabindex="0" aria-label="Toggle panel selection">{{ '%.2f'|format(timing.start) }}s ({{ timing.frame_start }}) - {{ '%.2f'|format(timing.end) }}s ({{ timing.frame_end if timing.frame_end is not none else '—' }}): {{ '%.2f'|format(timing.duration) }}s ({{ timing.frames }})</span>
+    {% if timing.word %}<span class="timeline-anchor">{% if timing.lead %}{{ '%.2f'|format(timing.lead) }}s before{% else %}At{% endif %} “{{ timing.word }}”{% if timing.estimated %} · estimated{% endif %}</span>{% endif %}
+    <span class="chapter-timeline-time" data-label="{{ '%.2f'|format(timing.start) }}s · {{ '%.2f'|format(timing.duration) }}s" title="Start {{ '%.2f'|format(timing.start) }}s · Duration {{ '%.2f'|format(timing.duration) }}s" role="button" tabindex="0" aria-label="Toggle panel selection">{{ '%.2f'|format(timing.start) }}s ({{ timing.frame_start }}) - {{ '%.2f'|format(timing.end) }}s ({{ timing.frame_end if timing.frame_end is not none else '—' }}): {{ '%.2f'|format(timing.duration) }}s ({{ timing.frames }})</span>
     {% endif %}
 </div>

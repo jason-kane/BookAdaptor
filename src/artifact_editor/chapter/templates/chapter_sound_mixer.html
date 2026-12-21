@@ -1,7 +1,7 @@
 {% set level = (sound.get('volume', 1)|float * 100)|round(2) %}
 {% set tail = (sound.get('end_volume', sound.get('volume', 1))|float * 100)|round(2) %}
 {% set cue = sound.get('cue', 'end' if sound.get('blocking') == '1' else 'together') %}
-<sound-mixer data-narration="{{ url_for('library.book.chapter.sound_narration', sound_index=sound['index'], **chapter.kwargs) }}">
+<sound-mixer {% if 'anchor_word' in sound.attrs %}data-word-anchored{% endif %} data-narration="{{ url_for('library.book.chapter.sound_narration', sound_index=sound['index'], **chapter.kwargs) }}">
     <audio hidden preload="none" data-start="{{ sound.get('start', 0) }}" data-stop="{{ sound.get('stop', 0) }}"
            src="{{ url_for('library.sounds_src', src=sound['src']) }}"></audio>
     <div class="sm-head">
@@ -14,7 +14,7 @@
         </button>
     </div>
     <div class="sm-display">
-        <div class="sm-graph" title="Drag the dots to shape the fade. Drag the amber marker to move narration. Click to seek.">
+        <div class="sm-graph" title="Drag the dots to shape the fade. Click to seek.">
             <canvas aria-label="Volume over time. Drag either dot to shape the fade. Tap the graph to seek."></canvas>
             <div class="sm-ruler" aria-hidden="true"></div>
         </div>
@@ -38,7 +38,7 @@
             <button type="button" data-action="zoom" hidden>Full clip</button>
         </div>
         <p role="status" data-message hidden></p>
-        <div class="sm-hint">Drag the dots to shape the fade and the amber marker to move narration. Click the graph to seek.</div>
+        <div class="sm-hint">Drag the dots to shape the fade. Click the graph to seek.</div>
     </div>
     <div class="sm-controls">
         <div class="sm-knobs">

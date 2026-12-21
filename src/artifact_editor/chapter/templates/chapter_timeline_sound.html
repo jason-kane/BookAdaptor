@@ -1,7 +1,7 @@
 <div class="phrase-container wa-stack wa-gap-s{% if sound_expanded or not sound.get('src') %} selected{% endif %}" id="timeline-sound-{{ sound['index'] }}"
      data-timeline-type="sound" data-timeline-index="{{ sound['index'] }}" data-sound-ready="{{ 'true' if sound.get('src') else 'false' }}">
     <div class="chapter-sound-heading wa-cluster wa-gap-s">
-        <span draggable="true" aria-label="Drag to move sound effect" title="Drag to move sound effect">⠿</span>
+        <span draggable="true" aria-label="Drag to a word to move this sound" title="Drag to a word to move this sound">⠿</span>
         <strong>Sound Effect {{ sound['index'] }}</strong>
         <a class="chapter-sound-edit" href="#timeline-sound-{{ sound['index'] }}"
            aria-label="Edit sound" title="Edit sound{% if sound.get('title') %} · {{ sound['title'] }}{% endif %}">
@@ -14,6 +14,7 @@
         {% with timing_id='chapter-sound-timing-' ~ sound['index'] %}{% include "chapter_phrase_timing.html" %}{% endwith %}
     </div>
     {% with item_type='sound', item_index=sound['index'] %}{% include "chapter_timeline_delete.html" %}{% endwith %}
+    <p class="sound-anchor-help">Drag the handle onto a word to change the start.</p>
     {% if not sound.get('src') %}<strong>Missing sound</strong>{% endif %}
     <details class="sound-request" {% if not sound.get('src') %}open{% endif %}>
         <summary>Sound request</summary>
@@ -32,7 +33,7 @@
                        data-audio-url="{{ url_for('sound_factory.audio', filename='__filename__') }}">
                 Generate w/Stable Audio 3
             </wa-button>
-            <span role="status" data-generation-status>Uses Requested sound. Plays at 100% for 1 second before narration, then at 50% for up to 5 seconds.</span>
+            <span role="status" data-generation-status>Uses Requested sound. Plays at 100% for 1 second, then at 50% for up to 5 seconds.</span>
             <div data-generated-preview hidden></div>
             <wa-select label="Downloaded effect" name="sound_file" value="{{ sound.get('src', '') }}">
                 <wa-option value="">Choose a sound effect</wa-option>

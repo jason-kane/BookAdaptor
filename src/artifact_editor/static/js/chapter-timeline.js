@@ -189,12 +189,27 @@ document.addEventListener('submit', async event => {
 });
 }
 
+function updateInsertionTarget(panel) {
+    const form = panel.querySelector('.chapter-timeline-insert');
+    if (!form) return;
+    const type = form.querySelector('[name=item_type]').value;
+    const word = panel.querySelector('.is-word-cut') || panel.querySelector('[data-word-cut]');
+    form.querySelector('[name=word_index]').value = Number(word?.dataset.wordCut || 1) - 1;
+    const label = form.querySelector('.timeline-word-target');
+    label.hidden = type !== 'sound' && type !== 'image';
+    label.textContent = type === 'sound' ? 'At “' + (word?.textContent || '') + '”' : 'At phrase start';
+    const location = form.querySelector('[name=location]');
+    location.hidden = !label.hidden;
+    if (location.hidden) location.value = 'above';
+}
+
 function chooseTimelineWord(panel, word) {
     panel.querySelectorAll('[data-word-cut]').forEach(item => {
         const selected = item === word;
         item.classList.toggle('is-word-cut', selected);
         item.setAttribute('aria-pressed', String(selected));
     });
+    updateInsertionTarget(panel);
     const input = panel.querySelector('[data-split-cut]');
     const button = panel.querySelector('[data-word-split]');
     if (input) input.value = word.dataset.wordCut;
@@ -213,6 +228,7 @@ function initializeChapterTimeline() {
     list.querySelectorAll('[data-timeline-type="phrase"]').forEach(panel => {
         const word = panel.querySelector('.is-word-cut');
         if (word) chooseTimelineWord(panel, word);
+        else updateInsertionTarget(panel);
     });
     if (list.dataset.initialized) return;
     list.dataset.initialized = 'true';
@@ -221,15 +237,13 @@ function initializeChapterTimeline() {
         const panel = event.target.closest('[data-timeline-type]');
         if (!panel || panel.parentElement !== list) return;
         const timeLabel = event.target.closest('.chapter-timeline-time');
-        // Focusing the label must not select it before its click toggles it.
-        if (event.type === 'focusin' && (timeLabel || event.target.closest('.chapter-silence-summary'))) return;
         if (event.type === 'click' && panel.dataset.timelineType === 'phrase') {
             const word = event.target.closest('[data-word-cut]');
             const control = event.target.closest('wa-button, wa-select, wa-slider, wa-textarea, button, a, input, audio, details, .chapter-extend-controls');
             if (word || !control) {
                 event.stopPropagation();
                 if (word) chooseTimelineWord(panel, word);
-                if (word && panel.querySelector('[data-phrase-word-tools]')) return;
+                if (word && panel.classList.contains('selected') && panel.querySelector('[data-phrase-word-tools]')) return;
                 if (panel.dataset.editorLoading) return;
                 const collapse = !word && panel.classList.contains('selected');
                 panel.dataset.editorLoading = 'true';
@@ -260,6 +274,10 @@ function initializeChapterTimeline() {
         // Image labels live inside summary, whose default click toggles open.
     };
     list.addEventListener('change', async event => {
+        if (event.target.matches('.chapter-timeline-insert [name=item_type]')) {
+            updateInsertionTarget(event.target.closest('[data-timeline-type]'));
+            return;
+        }
         const form = event.target.closest('[data-dinkus-style-form]');
         if (!form || !event.target.matches('wa-select')) return;
         const select = event.target;
@@ -282,8 +300,8 @@ function initializeChapterTimeline() {
             if (status) { status.hidden = false; status.textContent = error.message; }
         } finally { select.disabled = false; }
     });
+    // Expanding on pointer focus would move the word before its click.
     list.addEventListener('click', selectPanel, true);
-    list.addEventListener('focusin', selectPanel);
     list.addEventListener('click', event => {
         const button = event.target.closest('[data-show-phrase-source]');
         if (!button) return;
@@ -342,6 +360,8 @@ function initializeChapterTimeline() {
         .forEach(item => item.classList.remove('drop-before', 'drop-after', 'drop-inside'));
     const destination = event => {
         const item = event.target.closest('[data-timeline-type]');
+        if (dragged?.dataset.timelineType === 'sound' && !event.target.closest('[data-word-cut]')) return null;
+        if (dragged?.dataset.timelineType === 'image' && item?.dataset.timelineType !== 'phrase') return null;
         return item && item.parentElement === list ? item : null;
     };
     list.addEventListener('dragstart', event => {
@@ -367,6 +387,14 @@ function initializeChapterTimeline() {
         if (dragged.dataset.timelineType === 'phrase' && target.dataset.timelineType !== 'image') return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'move';
+        if (dragged.dataset.timelineType === 'sound') {
+            event.target.closest('[data-word-cut]').classList.add('drop-inside');
+            return;
+        }
+        if (dragged.dataset.timelineType === 'image') {
+            target.classList.add('drop-before');
+            return;
+        }
         if (dragged.dataset.timelineType === 'phrase') {
             target.classList.add('drop-inside');
             return;
@@ -383,7 +411,9 @@ function initializeChapterTimeline() {
         const item = dragged;
         if (item.dataset.timelineType === 'phrase' && target.dataset.timelineType !== 'image') { clear(); return; }
         const rect = target.getBoundingClientRect();
-        const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+        const sound = item.dataset.timelineType === 'sound';
+        const position = sound || item.dataset.timelineType === 'image' ||
+            event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
         clear();
         saving = true;
         const assigningPhrase = item.dataset.timelineType === 'phrase';
@@ -400,16 +430,21 @@ function initializeChapterTimeline() {
                     item_type: item.dataset.timelineType,
                     target_type: target.dataset.timelineType,
                     target_index: target.dataset.timelineIndex,
+                    ...(sound ? {word_index: Number(event.target.closest('[data-word-cut]').dataset.wordCut) - 1} : {}),
                     position,
                 }),
             });
             if (!response.ok) throw new Error(await response.text());
-            if (assigningPhrase) {
+            if (assigningPhrase || sound) {
                 const viewport = document.getElementById('chapter-timeline-scroll');
                 const top = viewport?.scrollTop;
                 window.previous_phrase_index = -1;
                 htmx.swap(list, await response.text(), { swapStyle: 'innerHTML' });
                 if (viewport && top !== undefined) viewport.scrollTop = top;
+                if (sound) {
+                    status.textContent = 'Sound attached to word.';
+                    return;
+                }
                 scrollToTimelineImage(Number(target.dataset.timelineIndex));
                 status.textContent = 'Phrase range saved. Spoken order is unchanged; re-render the affected animations.';
             } else {

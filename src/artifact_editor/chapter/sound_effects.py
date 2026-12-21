@@ -110,14 +110,16 @@ def import_freesound(directory, url):
     return filename
 
 
-def add_sound(chapter, phrase_index, position='below'):
+def add_sound(chapter, phrase_index, position='below', word_index=0):
+    from .timeline import anchor_word
     soup = chapter.get_xml()
     target = soup.find('phrase', index=str(phrase_index))
     if target is None or position not in ('above', 'below'):
         raise ValueError('Invalid timeline insertion position or phrase')
     document = soup if isinstance(soup, BeautifulSoup) else BeautifulSoup('', 'xml')
     index = max((int(tag['index']) for tag in soup.find_all('sound')), default=-1) + 1
-    sound = document.new_tag('sound', attrs={'index': str(index), 'blocking': '0',
+    sound = document.new_tag('sound', attrs={'index': str(index), 'anchor_word': str(anchor_word(target, word_index)),
+                                           'blocking': '0',
                                            'start': '0', 'stop': '0', 'duration': '0', 'frames': '0'})
     (target.insert_before if position == 'above' else target.insert_after)(sound)
     chapter.save_timeline()
@@ -166,6 +168,8 @@ def configure_sound(chapter, sound, directory, filename, start, stop, blocking, 
     delay = {'end': length, 'together': 0, 'fade': hold, 'custom': delay}[cue]
     if not 0 <= delay <= length + 1e-6:
         raise ValueError('Narration delay must fit inside the trimmed clip')
+    if 'anchor_word' in sound.attrs:
+        cue, delay = 'together', 0
     wait_frames = min(frames, round(delay * fps))
     # Only mutate the record after every field has been validated.
     for key in ('title', 'description', 'creator', 'source_url', 'license', 'license_url', 'download_kind', 'source_date'):
@@ -176,7 +180,7 @@ def configure_sound(chapter, sound, directory, filename, start, stop, blocking, 
                         'start': str(start), 'stop': str(stop), 'blocking': '1' if cue == 'end' else '0',
                         'end_volume': str(end_gain), 'hold': str(hold), 'fade': str(fade),
                         'cue': cue, 'delay': str(delay),
-                        'clip_duration': str(frames / fps),
+                        'clip_duration': str(frames / fps), 'clip_frames': str(frames),
                         'duration': str(wait_frames / fps if wait_frames else 0),
                         'frames': str(wait_frames)})
     from .timeline import update_image_frames
@@ -213,14 +217,14 @@ def mix_sound_tracks(chapter, tracks, library_dir, sound_dir):
     from artifact_editor.phrases.phrases import assemble
     directory = Path(library_dir) / chapter.chapterdir
     directory.mkdir(parents=True, exist_ok=True)
+    from .timeline import sound_timings
+    soup = chapter.get_xml()
+    timings = sound_timings(soup, chapter)
     sounds = []
-    cursor = 0.0
-    for tag in chapter.get_xml().find_all(['phrase', 'silence', 'sound']):
-        if tag.name == 'sound':
-            if not tag.get('src'):
-                raise ValueError(f"Sound effect {tag['index']} needs an audio file")
-            sounds.append((tag, cursor))
-        cursor += float(tag.get('duration', 0))
+    for tag in soup.find_all('sound'):
+        if not tag.get('src'):
+            raise ValueError(f"Sound effect {tag['index']} needs an audio file")
+        sounds.append((tag, timings[str(tag['index'])]['start']))
     if not tracks:
         raise ValueError('Parallel sound effects need a timed phrase or silence to play over')
     with tempfile.TemporaryDirectory(dir=directory) as temp:
@@ -275,19 +279,35 @@ def sound_credits(chapter):
     return '\n'.join(lines.values())
 
 
-def move_sound(chapter, index, target_type, target_index, position):
-    if target_type not in ('phrase', 'image', 'scene', 'silence', 'sound') or position not in ('before', 'after'):
-        raise ValueError('Invalid timeline destination')
+def move_sound(chapter, index, target_type, target_index, position, word_index=0):
+    from .timeline import anchor_word, update_image_frames
+    if target_type != 'phrase':
+        raise ValueError('Drop the sound on a narration word.')
     soup = chapter.get_xml()
     sound = soup.find('sound', index=str(index))
-    target = soup.find(target_type, index=str(target_index))
+    target = soup.find('phrase', index=str(target_index))
     if sound is None or target is None:
         raise ValueError('Timeline item no longer exists')
-    if sound is target:
-        return
+    ordinal = anchor_word(target, word_index)
+    # An older mixer lead-in is independent of the new cue. Leave the wait
+    # at its original location as ordinary, editable silence.
+    remaining = float(sound.get('duration', 0))
+    frames = int(sound.get('frames', 0))
+    if remaining:
+        next_index = max((int(t['index']) for t in soup.find_all('silence')), default=-1) + 1
+        document = BeautifulSoup('', 'xml')
+        while remaining > 0:
+            duration = min(5, remaining)
+            count = round(frames * duration / remaining)
+            sound.insert_before(document.new_tag('silence', attrs={
+                'index': str(next_index), 'duration': str(duration), 'frames': str(count)}))
+            remaining -= duration
+            frames -= count
+            next_index += 1
+    sound.attrs.update(anchor_word=str(ordinal), duration='0', frames='0', blocking='0',
+                       cue='together', delay='0')
     sound.extract()
-    (target.insert_before if position == 'before' else target.insert_after)(sound)
-    from .timeline import update_image_frames
+    target.insert_before(sound)
     update_image_frames(soup)
     chapter.save_timeline()
     invalidate_sound_outputs(chapter)

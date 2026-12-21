@@ -633,13 +633,14 @@ class Chapter:
 
     def timeline(self):
         """Yield phrases and image slots in chapter document order."""
-        from .timeline import image_timings, phrase_audio_missing, phrase_timings
+        from .timeline import image_timings, phrase_audio_missing, phrase_timings, sound_timings
 
         self.load_xml()
         if self.soup:
             timings = phrase_timings(self.soup)
             silence_times = phrase_timings(self.soup, item_type="silence")
             image_times = image_timings(self.soup)
+            sound_times = sound_timings(self.soup, self)
             from .readiness import animation_is_complete
             image_animation_ready = {}
             image_animation_available = {}
@@ -679,7 +680,7 @@ class Chapter:
                 elif tag.name == "sound":
                     from sound_factory.catalog import choices as sound_choices
                     yield {"type": "sound", "sound": tag, "sound_choices": sound_choices(const.SOUND_DIR),
-                           "timing": phrase_timings(self.soup, item_type="sound").get(str(tag["index"]))}
+                           "timing": sound_times.get(str(tag["index"]))}
                 elif tag.name == "silence":
                     yield {"type": "silence", "silence": tag,
                            "timing": silence_times.get(str(tag["index"]))}

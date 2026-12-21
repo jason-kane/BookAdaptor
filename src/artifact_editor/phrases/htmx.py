@@ -360,6 +360,8 @@ def chapter_audio_controls(chapter, phrase_xml, oob=False):
         <div class="wa-cluster">
             {generate_audio_button(chapter, phrase_xml, target=target)}
             <form class="chapter-timeline-insert wa-cluster wa-gap-s">
+                <input type="hidden" name="word_index" value="0">
+                <span class="timeline-word-target" hidden></span>
                 <wa-select name="item_type" aria-label="Type" size="small" value="silence">
                     <wa-option value="silence">Silence</wa-option>
                     <wa-option value="image">Image</wa-option>

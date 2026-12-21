@@ -644,6 +644,27 @@ def locate(chapter, phrase, voice):
     return source, start, end
 
 
+def word_offset(chapter, phrase, voice, word):
+    """Return seconds into a recorded phrase, or None for an ambiguous match."""
+    import const
+    try:
+        source, start, end = locate(chapter, phrase, voice)
+        book = Path(const.LIBRARY_DIR) / chapter.bookdir
+        path = book / 'source/audio' / voice / 'alignment' / f'{int(chapter.number):04d}.json'
+        stat = path.stat()
+        data = _load_manifest(str(path), stat.st_mtime_ns, stat.st_size)
+        if source != (book / data['audio']).resolve():
+            return None
+        matched = [w for w in data.get('words', []) if w['end'] > start and w['start'] < end]
+        words = phrase.get_text().split()
+        if (len(matched) == len(words) and all(tokens(w['text']) == tokens(text)
+                for w, text in zip(matched, words))):
+            return matched[word]['start'] - start
+    except (OSError, KeyError, ValueError):
+        pass
+    return None
+
+
 def extract(chapter, phrase, wavfile, voice):
     source, start, end = locate(chapter, phrase, voice)
     destination = Path(wavfile)

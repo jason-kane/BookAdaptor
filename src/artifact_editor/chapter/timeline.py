@@ -92,8 +92,85 @@ def image_stream(soup):
     yield from pending
 
 
+def anchor_word(phrase, word_index):
+    """Use a chapter word ordinal so splitting or renumbering phrases keeps the cue."""
+    words = phrase.get_text().split()
+    if phrase.get('type') == 'dinkus' or not 0 <= word_index < len(words):
+        raise ValueError('Select a word in a narration phrase.')
+    return word_index + sum(len(p.get_text().split()) for p in phrase.find_all_previous('phrase')
+                            if p.get('type') != 'dinkus')
+
+
+def sound_timings(soup, chapter=None):
+    """Resolve sound cues against the same clock for drawing, preview and mixing."""
+    phrases, sounds = [], []
+    seconds, frame, ordinal = Decimal(0), 0, 0
+    for tag in soup.find_all(['phrase', 'silence', 'sound']):
+        if tag.name == 'sound':
+            sounds.append((tag, seconds, frame, ordinal))
+        elif tag.name == 'phrase' and tag.get('type') != 'dinkus':
+            words = tag.get_text().split()
+            if words:
+                phrases.append((ordinal, tag, words, seconds, frame))
+                ordinal += len(words)
+        # Only old, unanchored mixer records can carry a narration pause.
+        seconds += Decimal(str(tag.get('duration', 0)))
+        frame += int(tag.get('frames', 0))
+
+    timings = {}
+    for sound, cursor, first_frame, following in sounds:
+        start, frame_start = cursor, first_frame
+        wait = Decimal(str(sound.get('duration', 0)))
+        length = Decimal(str(sound.get('clip_duration') or
+                             (Decimal(sound.get('stop', '0')) - Decimal(sound.get('start', '0'))) or wait))
+        data = dict(pause_start=cursor, pause_duration=wait)
+        if phrases:
+            index = min(int(sound.get('anchor_word', following)), ordinal - 1)
+            base, phrase, words, begin, first = next(row for row in reversed(phrases) if row[0] <= index)
+            word = index - base
+            duration = Decimal(str(phrase.get('duration', 0)))
+            offset = Decimal(0)
+            estimated = False
+            if word and duration:
+                measured = recorded_word_offset(chapter, phrase, word) if chapter else None
+                if measured is not None and 0 <= measured < duration:
+                    offset = Decimal(str(measured))
+                else:
+                    offset = duration * word / len(words)
+                    estimated = True
+            # Legacy narration delays are lead-ins to the following word.
+            if 'anchor_word' in sound.attrs or (not wait and following < ordinal):
+                start = begin + offset
+                frame_start = first + (round(int(phrase.get('frames', 0)) * offset / duration) if duration else 0)
+            data.update(anchor_phrase=phrase.get('index'), anchor_word=word, word=words[word],
+                        estimated=estimated, lead=max(Decimal(0), begin - start))
+        length = max(Decimal(0), min(length, seconds - start))
+        fps = Decimal(frame) / seconds if seconds else 0
+        frames = int(sound.get('clip_frames', round(length * fps)))
+        if start + length == seconds:
+            frames = max(0, frame - frame_start) if length else 0
+        timings[str(sound['index'])] = dict(data, start=start, duration=length, end=start + length,
+            frame_start=frame_start, frames=frames, frame_end=frame_start + frames - 1 if frames else None)
+    return timings
+
+
+def recorded_word_offset(chapter, phrase, word):
+    """Use the saved recording alignment only if it matches the spoken words."""
+    if not hasattr(chapter, 'bookdir') or not phrase.get('src'):
+        return None
+    from artifact_editor.characters.characters import get_character
+    from artifact_editor.tts.source_audio import word_offset
+    character = get_character(chapter, phrase.get('speaker') or 'Narrator') or {}
+    engine = character.get('tts_engine') or ''
+    if engine.startswith('source:'):
+        return word_offset(chapter, phrase, engine.removeprefix('source:'), word)
+    return None
+
+
 def phrase_timings(soup, item_type="phrase"):
     """Return chapter-relative audio times and inclusive, zero-based video frames."""
+    if item_type == "sound":
+        return sound_timings(soup)
     seconds = Decimal(0)
     frame = 0
     timings = {}

@@ -223,7 +223,7 @@
                 const hold = preset ? round(Math.min(3, this.length * .25)) : 0;
                 this.set('volume',100); this.set('end_volume',preset?20:100);
                 this.set('hold',hold); this.set('fade',preset?Math.min(10,this.length-hold):0);
-                this.set('delay',0); this.field('cue').value = preset?'fade':'together';
+                this.set('delay',0); this.field('cue').value = preset && !this.hasAttribute('data-word-anchored')?'fade':'together';
                 this.zoom = true;
                 this.$('[data-in]').value = 0; this.$('[data-out]').value = Math.min(this.length, this.span);
             }
@@ -259,7 +259,7 @@
             const rect = target.getBoundingClientRect(), span = this.span;
             const t = event => round(clamp((event.clientX-rect.left-10)/(rect.width-20)*span,0,this.length));
             let index = graph ? this.handles.findIndex(([x,y]) => Math.hypot(x+rect.left-e.clientX,y+rect.top-e.clientY)<13) : -1;
-            const marker = graph && Math.abs(e.clientY-rect.bottom+13)<10 &&
+            const marker = graph && !this.hasAttribute('data-word-anchored') && Math.abs(e.clientY-rect.bottom+13)<10 &&
                 Math.abs(e.clientX-rect.left-10-this.wait/span*(rect.width-20))<12;
             if (graph && !marker && index < 0) {this.seek(t(e));return;}
             if (graph && !this.value('fade') && this.value('volume') === this.value('end_volume')) index = 1;

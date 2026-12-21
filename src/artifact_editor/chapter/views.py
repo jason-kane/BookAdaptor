@@ -687,7 +687,7 @@ def add_timeline_phrase_below(phrase_index):
 
 @bp.post("/timeline/insert/<int:phrase_index>")
 def insert_timeline_item(phrase_index):
-    from .timeline import add_image_below, add_silence, image_timings, phrase_timings
+    from .timeline import add_image_below, add_silence, image_timings, phrase_timings, sound_timings
     from artifact_editor.phrases.htmx import chapter_timing_updates
 
     item_type = request.form.get("item_type")
@@ -713,10 +713,11 @@ def insert_timeline_item(phrase_index):
         elif item_type == "sound":
             from .sound_effects import add_sound
             from sound_factory.catalog import choices as sound_choices
-            sound = add_sound(g.chapter, phrase_index, position=location)
+            sound = add_sound(g.chapter, phrase_index, position=location,
+                              word_index=int(request.form.get('word_index', 0)))
             fragment = render_template("chapter_timeline_sound.html", chapter=g.chapter,
                                        sound=sound, sound_choices=sound_choices(),
-                                       timing=phrase_timings(g.chapter.get_xml(), item_type="sound").get(str(sound["index"])))
+                                       timing=sound_timings(g.chapter.get_xml(), g.chapter).get(str(sound["index"])))
         else:
             silence = add_silence(
                 g.chapter, "phrase", phrase_index, const.FPS, position=location
@@ -955,10 +956,13 @@ def sound_narration(sound_index):
     if sound is None:
         flask.abort(404)
     clips = []
-    offset = 0.0
-    for tag in sound.find_all_next(['phrase', 'silence', 'sound']):
+    from .timeline import sound_timings
+    timing = sound_timings(g.chapter.get_xml(), g.chapter)[str(sound_index)]
+    # Negative offsets let the mixer seek into a phrase for a mid-word cue.
+    offset = -float(timing['start'] + timing['pause_duration'])
+    for tag in g.chapter.get_xml().find_all(['phrase', 'silence', 'sound']):
         duration = float(tag.get('duration', 0))
-        if tag.name == 'phrase' and duration > 0:
+        if tag.name == 'phrase' and duration > 0 and offset + duration > 0:
             src = tag.get('src')
             url = url_for('static.get_binary_file', **g.chapter.kwargs,
                           paragraph=f"{int(tag.find_parent('paragraph')['index']):06}",
@@ -971,7 +975,7 @@ def sound_narration(sound_index):
 @bp.post("/timeline/sound/<int:sound_index>")
 def update_timeline_sound(sound_index):
     from .sound_effects import configure_sound, import_freesound
-    from .timeline import phrase_timings
+    from .timeline import sound_timings
     from sound_factory.catalog import choices as sound_choices
     from artifact_editor.phrases.htmx import chapter_timing_updates
     sound = g.chapter.get_xml().find('sound', index=str(sound_index))
@@ -993,7 +997,7 @@ def update_timeline_sound(sound_index):
         return str(error), 400
     return render_template('chapter_timeline_sound.html', chapter=g.chapter, sound=sound, sound_expanded=True,
                            sound_choices=sound_choices(),
-                           timing=phrase_timings(g.chapter.get_xml(), item_type='sound').get(str(sound_index))) + chapter_timing_updates(g.chapter)
+                           timing=sound_timings(g.chapter.get_xml(), g.chapter).get(str(sound_index))) + chapter_timing_updates(g.chapter)
 
 
 @bp.post("/timeline/sound/<int:sound_index>/request")
@@ -1198,7 +1202,10 @@ def move_timeline_image():
         if item_type == "sound":
             from .sound_effects import move_sound
             move_sound(g.chapter, int(request.form["image_index"]), request.form["target_type"],
-                       int(request.form["target_index"]), request.form["position"])
+                       int(request.form["target_index"]), request.form["position"],
+                       word_index=int(request.form["word_index"]))
+            return render_template('chapter_phrase_list.html', chapter=g.chapter,
+                                   speakers=g.chapter.speakers())
         elif item_type == "silence":
             move_silence(
                 g.chapter,

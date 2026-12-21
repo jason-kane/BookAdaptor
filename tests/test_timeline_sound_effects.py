@@ -208,6 +208,58 @@ def stub_scene_insertion_description(monkeypatch):
                         lambda chapter, scene, persist=True: scene.__setitem__('description', 'Generated setting'))
 
 
+def test_word_cue_survives_repartition_and_plays_at_the_same_offset_as_the_editor(tmp_path, monkeypatch):
+    import array
+    import shutil
+    from artifact_editor.chapter import timeline as clock
+    ch = chapter('<chapter><paragraph><image index="0"/>'
+                 '<phrase index="4" duration="2" frames="50">tap tap tap tap</phrase>'
+                 '<silence index="0" duration="1" frames="25"/></paragraph></chapter>')
+    monkeypatch.setattr(sound, 'invalidate_sound_outputs', Mock())
+    wav(tmp_path / 'effect.wav', 1, 2000)
+    wav(tmp_path / 'voice.wav', 3, 0)
+    effect = sound.add_sound(ch, 4, 'above', word_index=2)
+    sound.configure_sound(ch, effect, tmp_path, 'effect.wav', 0, '', True, 25)
+    assert effect['duration'] == '0' and effect['frames'] == '0'
+    assert ch.get_xml().image['frames'] == '75'
+    timing = clock.sound_timings(ch.get_xml(), ch)['0']
+    assert (timing['start'], timing['duration'], timing['anchor_word']) == (1, 1, 2)
+    assert timing['estimated']
+    phrase = ch.get_xml().phrase
+    phrase.string = 'tap tap'
+    phrase.attrs.update(index='0', duration='1', frames='25')
+    phrase.insert_after(BeautifulSoup('<phrase index="1" duration="1" frames="25">tap tap</phrase>', 'xml').phrase)
+    timing = clock.sound_timings(ch.get_xml(), ch)['0']
+    assert (timing['start'], timing['anchor_phrase'], timing['anchor_word']) == (1, '1', 0)
+    monkeypatch.setitem(sys.modules, 'artifact_editor.phrases.phrases',
+                        SimpleNamespace(assemble=lambda tracks, outfile: shutil.copyfile(tracks[0], outfile)))
+    mixed = sound.mix_sound_tracks(ch, [tmp_path / 'voice.wav'], tmp_path, tmp_path)
+    with wave.open(mixed[0], 'rb') as stream:
+        samples = array.array('h', stream.readframes(stream.getnframes()))
+    assert len(samples) == 24000
+    assert [samples[i] for i in (7999, 8000, 15999, 16000)] == [0, 2000, 2000, 0]
+
+
+def test_move_sound_preserves_legacy_wait_and_rejects_bad_words(monkeypatch):
+    ch = chapter('<chapter><paragraph><image index="0"/>'
+                 '<sound index="1" duration="1" frames="25" clip_duration="3"/>'
+                 '<phrase index="0" duration="4" frames="100">ready go</phrase></paragraph></chapter>')
+    monkeypatch.setattr(sound, 'invalidate_sound_outputs', Mock())
+    soup = ch.get_xml()
+    before = str(soup)
+    with pytest.raises(ValueError, match='word'):
+        sound.move_sound(ch, 1, 'phrase', 0, 'before', word_index=2)
+    assert str(soup) == before
+    sound.move_sound(ch, 1, 'phrase', 0, 'before', word_index=1)
+    assert soup.silence['frames'] == '25' and soup.sound['frames'] == '0'
+    assert timeline.phrase_timings(soup)['0']['start'] == 1
+    timing = timeline.sound_timings(soup)['1']
+    assert (timing['word'], timing['start'], timing['end']) == ('go', 3, 5)
+    monkeypatch.setattr(timeline, 'recorded_word_offset', lambda *args: 1.25)
+    timing = timeline.sound_timings(soup, ch)['1']
+    assert timing['start'] == 2.25 and not timing['estimated']
+
+
 def test_image_cut_waits_for_phrase_across_silence_and_paragraphs():
     soup = chapter('<chapter><paragraph><image index="1"/>'
                    '<phrase index="0" duration="2" frames="50">First</phrase><image index="2"/>'
