@@ -93,47 +93,73 @@ def test_training_success_survives_sheet_queue_failure(tmp_path, monkeypatch):
     assert draft['minimax_sheet_error'] == 'Queue unavailable'
 
 
-def test_sheet_worker_uses_exact_adapter_keeps_identity_and_resumes_panels(tmp_path, monkeypatch):
-    from artifact_editor.characters import characters, references
+def test_sheet_worker_renders_from_the_adapter_alone_and_resumes_panels(tmp_path, monkeypatch):
+    from artifact_editor.characters import characters
     from artifact_editor import loras, reference_images
     from artifact_editor.book import lora_wizard
     from uuid import uuid4
-    input_dir, output_dir = tmp_path / 'input', tmp_path / 'output'
+    output_dir = tmp_path / 'output'
     output_dir.mkdir()
-    reference = tmp_path / 'approved.png'
-    Image.new('RGB', (32, 48), 'red').save(reference)
-    original = reference.read_bytes()
     character = {'name':'Alice', 'krea2_lora':'trained.safetensors'}
     chapter = SimpleNamespace(bookdir='Writer/Book', chapterdir='Writer/Book/chapter/0001')
     monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path),
-        COMFY_DIRS={'artifactserver':{'INPUT_DIR':str(input_dir), 'OUTPUT_DIR':str(output_dir)}}))
+        COMFY_DIRS={'artifactserver':{'INPUT_DIR':str(tmp_path / 'input'), 'OUTPUT_DIR':str(output_dir)}}))
     monkeypatch.setattr(characters, 'get_book_character', lambda *args: character)
     monkeypatch.setattr(characters, 'update_book_character', lambda chapter, tag, changes: character.update(changes['attributes']))
-    monkeypatch.setattr(references, 'reference_image_file', lambda *args: reference)
     monkeypatch.setattr(loras, 'catalog', lambda *args: [{'filename':'trained.safetensors', 'bookdir':'Writer/Book', 'character_tag':'Alice'}])
     applied, rendered = [], []
     monkeypatch.setattr(loras, 'apply_to_workflow', lambda workflow, adapters, model: applied.append((adapters,model)))
     monkeypatch.setattr(reference_images, 'reference_workflow', lambda *args: (
-        {'1':{'class_type':'CLIPTextEncode','inputs':{'clip':['2',0]}}}, {'FILENAME_PREFIX':'panel-'}))
+        {'1':{'class_type':'CLIPTextEncode','inputs':{'clip':['2',0], 'text':'{{PROMPT}}'}},
+         '2':{'class_type':'KSampler','inputs':{'seed':1}}}, {'FILENAME_PREFIX':'panel-'}))
     def render(workflow, template_environment):
-        rendered.append(True)
-        assert next(input_dir.glob('*.png')).read_bytes() == original
+        rendered.append(workflow)
+        # Identity comes only from the LoRA: no reference image is loaded or encoded.
+        assert {node['class_type'] for node in workflow.values()} == {'CLIPTextEncode', 'KSampler'}
+        assert workflow['1']['inputs']['text'].startswith('identity_alice. ')
+        assert 'Picture' not in template_environment['PROMPT']
         Image.new('RGB',(64,96),(len(rendered)*25,50,75)).save(output_dir / f'panel-{len(rendered)}.png')
     monkeypatch.setitem(sys.modules,'comfy',SimpleNamespace(run_workflow=render))
     draft = {'id':uuid4().hex, 'status':'complete', 'filename':'trained.safetensors'}
     lora_wizard.save(chapter,draft)
     task = {'character_tag':'Alice','sheet_adapter':'trained.safetensors','sheet_draft':draft['id'],
             'sheet_trigger':'identity_alice','description':'A traveler'}
+    folder = tmp_path / chapter.bookdir / 'characters/minimax'
     sheets.generate(chapter,task,lambda *args:None)
     assert applied == [(['trained.safetensors'],'krea2')]*4
-    assert reference.read_bytes() == original
-    assert 'reference_asset_id' not in character
+    assert len({workflow['2']['inputs']['seed'] for workflow in rendered}) == 1
     assert (tmp_path / chapter.bookdir / character['minimax_reference_sheet']).is_file()
     assert (tmp_path / chapter.bookdir / character['minimax_portrait_sheet']).is_file()
-    assert lora_wizard.load(chapter,draft['id'])['minimax_sheet_state'] == 'complete'
-    assert not (tmp_path / chapter.bookdir / 'source/character_training').exists()
+    saved = lora_wizard.load(chapter,draft['id'])
+    assert saved['minimax_sheet_state'] == 'complete' and saved['minimax_sheet_source'] == sheets.SHEET_SOURCE
     sheets.generate(chapter,task,lambda *args:None)
     assert len(rendered) == 4  # Resume reuses the finished full-body views.
+    # Panels left by the older reference-image method are redrawn, not resumed.
+    next(folder.rglob('source.txt')).unlink()
+    sheets.generate(chapter,task,lambda *args:None)
+    assert len(rendered) == 8
+
+
+def test_sheet_from_an_older_method_is_queued_again(tmp_path, monkeypatch):
+    import task_queue
+    import worker_startup
+    from artifact_editor import cache
+    (tmp_path / 'Writer/Book/chapter/0001').mkdir(parents=True)
+    (tmp_path / 'Writer/Book/characters/minimax').mkdir(parents=True)
+    (tmp_path / 'Writer/Book/characters/minimax/sheet.png').write_bytes(b'png')
+    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
+    monkeypatch.setattr(cache, 'r', SimpleNamespace(hgetall=lambda key: {}))
+    monkeypatch.setattr(worker_startup, 'ensure_worker_services', lambda: None)
+    queued = []
+    monkeypatch.setattr(task_queue, 'enqueue_task', lambda client, queue, task, **kwargs: queued.append(task))
+    draft = {'id': 'draft', 'character_tag': 'Alice', 'model': 'krea2', 'filename': 'trained.safetensors',
+             'trigger': 'identity_alice', 'concept': 'A traveler', 'minimax_sheet_job_id': 'old',
+             'minimax_sheet_state': 'complete', 'minimax_sheet_path': 'characters/minimax/sheet.png'}
+    book = SimpleNamespace(bookdir='Writer/Book')
+    sheets.queue_sheet(book, dict(draft, minimax_sheet_source=sheets.SHEET_SOURCE))
+    assert queued == []
+    sheets.queue_sheet(book, draft)
+    assert len(queued) == 1
 
 
 def test_detail_panels_enlarge_faces_and_outfits_without_cutting_full_views(tmp_path):

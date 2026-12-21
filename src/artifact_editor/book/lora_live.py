@@ -1,6 +1,7 @@
 """Read-only LoRA snapshots shared by HTTP bootstrap and WebSocket updates."""
 import json
 from urllib.parse import quote, urlencode
+from pathlib import Path
 
 
 def wizard_snapshot(book, draft_id):
@@ -28,10 +29,17 @@ def character_snapshot(chapter, tag):
                          'delete_url': base + '/lora/images/' + quote(filename, safe='/')}
                         for filename in lora_dataset.images(chapter, tag, character)]
     status['sheet_status'] = reference_sheets.current_status(chapter, character)
+    def version(field):
+        # A regenerated sheet keeps its path and adapter, so the file time busts caches.
+        import const
+        try:
+            return (Path(const.LIBRARY_DIR) / chapter.bookdir / character[field]).stat().st_mtime_ns
+        except OSError:
+            return character.get('minimax_reference_sheet_lora', '')
     if character.get('minimax_reference_sheet'):
-        status['sheet_url'] = base + '/minimax-reference.png?' + urlencode({'v': character.get('minimax_reference_sheet_lora', '')})
+        status['sheet_url'] = base + '/minimax-reference.png?' + urlencode({'v': version('minimax_reference_sheet')})
     if character.get('minimax_portrait_sheet'):
-        status['portrait_url'] = base + '/minimax-reference.png?' + urlencode({'portrait': 1, 'v': character.get('minimax_reference_sheet_lora', '')})
+        status['portrait_url'] = base + '/minimax-reference.png?' + urlencode({'portrait': 1, 'v': version('minimax_portrait_sheet')})
     return status
 
 

@@ -21,18 +21,25 @@ VIEWS = (
 
 
 def panel_prompt(description, view):
+    # Identity comes from the character LoRA (its trigger is prefixed at the
+    # encoder); no reference image conditions these panels, so the views are
+    # free to turn the figure rather than copying one picture's pose.
     return (
-        'Show the target individual from Picture 1 exactly once in one uninterrupted frame. '
-        'Use Picture 1 for identity, permanent physical details and the exact outfit. '
+        'A character design reference of one single person shown exactly once in one uninterrupted frame. '
         'The identity description is: ' + ' '.join(description.split()) + '. '
         'Ignore any framing, action or expression in that description; this panel shows ' + view + '. '
-        + HEADROOM + 'Document the existing design faithfully: the same face, age, proportions, hair, colors, '
+        + HEADROOM + 'Document the character design faithfully: the same face, age, proportions, hair, colors, '
         'markings, garment shapes and accessories. Keep the exact same outfit in every view. '
         'Use a plain light neutral backdrop, soft even diffuse studio lighting and neutral white balance. '
         'Keep the subject centered, upright, fully readable and unobstructed, with generous clean margins. '
-        'Keep the reference rendering medium. No props unless already part of the identity, no other figures, '
+        'No props unless already part of the identity, no other figures, '
         'no repeated subjects, inset portraits, panels, reflections, lettering or watermarks.'
     )
+
+
+# Bump when panel generation changes so sheets made the old way are redrawn
+# rather than resumed. 'lora' panels are text-to-image through the adapter only.
+SHEET_SOURCE = 'lora'
 
 
 def queue_sheet(book, draft):
@@ -43,7 +50,8 @@ def queue_sheet(book, draft):
     from worker_startup import ensure_worker_services
     if not draft.get('character_tag') or draft.get('model') != 'krea2' or not draft.get('filename'):
         raise ValueError('Complete a Krea 2 character LoRA before generating its reference sheet.')
-    if draft.get('minimax_sheet_state') == 'complete' and draft.get('minimax_sheet_path'):
+    if (draft.get('minimax_sheet_state') == 'complete' and draft.get('minimax_sheet_path')
+            and draft.get('minimax_sheet_source') == SHEET_SOURCE):
         if (Path(const.LIBRARY_DIR) / book.bookdir / draft['minimax_sheet_path']).is_file():
             return draft.get('minimax_sheet_job_id')
     previous = draft.get('minimax_sheet_job_id')
@@ -138,7 +146,6 @@ def generate(chapter, task, progress):
     import const
     import comfy
     from .characters import get_book_character, update_book_character
-    from .references import reference_image_file
     from .loras import prefix_conditioning
     from artifact_editor.loras import catalog, apply_to_workflow
     from artifact_editor.reference_images import character_prompt, reference_workflow
@@ -149,52 +156,50 @@ def generate(chapter, task, progress):
                if item.get('bookdir') == str(chapter.bookdir) and item.get('character_tag') == tag}
     if character is None or adapter not in allowed:
         raise ValueError('The completed character LoRA is no longer available.')
-    reference = reference_image_file(Path(const.LIBRARY_DIR) / chapter.chapterdir, tag)
-    if reference is None:
-        raise ValueError('Choose a single-image identity reference before generating the MiniMax sheet.')
     relative = Path('characters/minimax') / hashlib.sha256(tag.encode()).hexdigest()[:24] / hashlib.sha256(adapter.encode()).hexdigest()[:24]
     folder = Path(const.LIBRARY_DIR) / chapter.bookdir / relative
     folder.mkdir(parents=True, exist_ok=True)
-    copied = Path(const.COMFY_DIRS['artifactserver']['INPUT_DIR']) / ('sheet-identity-' + uuid4().hex + '.png')
-    copied.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(reference, copied)
+    marker = folder / 'source.txt'
+    if not marker.is_file() or marker.read_text().strip() != SHEET_SOURCE:
+        # Panels from an older method (e.g. reference-image edits) must not be resumed.
+        # The previous sheet stays visible until the new one replaces it.
+        for stale in folder.glob('panel-*.png'):
+            stale.unlink()
+        marker.write_text(SHEET_SOURCE + '\n')
+    # One seed for all four views keeps the outfit rendering consistent across turns.
+    seed = int.from_bytes(os.urandom(4), 'big')
     panels = []
-    try:
-        for index, view in enumerate(VIEWS[:4]):
-            panel = folder / f'panel-{index + 1:02d}.png'
-            panels.append(panel)
-            if panel.is_file():
-                continue
-            progress(index * 100 / 4, f'Generating MiniMax full-body view {index + 1}/4')
-            workflow, environment = reference_workflow('characters', task['description'])
-            prompt = panel_prompt(task['description'], view)
-            environment['PROMPT'] = character_prompt(chapter, prompt)
-            identity = str(max(int(key) for key in workflow) + 1)
-            workflow[identity] = {'class_type': 'LoadImage', 'inputs': {'image': copied.name}}
-            encoder = next(node for node in workflow.values() if node.get('class_type') == 'CLIPTextEncode')
-            encoder.update(class_type='TextEncodeQwenImageEditPlus', inputs={
-                'clip': encoder['inputs']['clip'], 'prompt': '{{PROMPT}}', 'image1': [identity, 0]})
-            apply_to_workflow(workflow, [adapter], model='krea2')
-            prefix_conditioning(workflow, task['sheet_trigger'] + '.')
-            comfy.run_workflow(workflow, template_environment=environment)
-            outputs = list(Path(const.COMFY_DIRS['artifactserver']['OUTPUT_DIR']).glob(environment['FILENAME_PREFIX'] + '*.png'))
-            if not outputs:
-                raise RuntimeError('No image was produced for a MiniMax reference panel. Completed panels are saved.')
-            shutil.copyfile(max(outputs, key=lambda path: path.stat().st_mtime_ns), panel)
-        panels += detail_panels(panels, folder)
-        destination = folder / 'sheet.png'
-        compose_sheet(panels, destination)
-        compose_portrait_sheet(panels[4:7], folder / 'portrait.png')
-        with lora_training.locked(chapter, task['sheet_draft']):
-            draft = lora_wizard.load(chapter, task['sheet_draft'])
-            draft.update(minimax_sheet_state='complete', minimax_sheet_path=str(relative / 'sheet.png'))
-            lora_wizard.save(chapter, draft)
-        # A stale job must not replace a sheet belonging to a newer selected adapter.
-        latest = get_book_character(chapter, tag)
-        if latest and latest.get('krea2_lora') == adapter:
-            update_book_character(chapter, tag, {'attributes': {
-                'minimax_reference_sheet': str(relative / 'sheet.png'), 'minimax_reference_sheet_lora': adapter,
-                'minimax_portrait_sheet': str(relative / 'portrait.png')}})
-        progress(100, 'MiniMax character reference sheet saved')
-    finally:
-        copied.unlink(missing_ok=True)
+    for index, view in enumerate(VIEWS[:4]):
+        panel = folder / f'panel-{index + 1:02d}.png'
+        panels.append(panel)
+        if panel.is_file():
+            continue
+        progress(index * 100 / 4, f'Generating MiniMax full-body view {index + 1}/4')
+        workflow, environment = reference_workflow('characters', task['description'])
+        environment['PROMPT'] = character_prompt(chapter, panel_prompt(task['description'], view))
+        for node in workflow.values():
+            if node.get('class_type') == 'KSampler':
+                node['inputs']['seed'] = seed
+        apply_to_workflow(workflow, [adapter], model='krea2')
+        prefix_conditioning(workflow, task['sheet_trigger'] + '.')
+        comfy.run_workflow(workflow, template_environment=environment)
+        outputs = list(Path(const.COMFY_DIRS['artifactserver']['OUTPUT_DIR']).glob(environment['FILENAME_PREFIX'] + '*.png'))
+        if not outputs:
+            raise RuntimeError('No image was produced for a MiniMax reference panel. Completed panels are saved.')
+        shutil.copyfile(max(outputs, key=lambda path: path.stat().st_mtime_ns), panel)
+    panels += detail_panels(panels, folder)
+    destination = folder / 'sheet.png'
+    compose_sheet(panels, destination)
+    compose_portrait_sheet(panels[4:7], folder / 'portrait.png')
+    with lora_training.locked(chapter, task['sheet_draft']):
+        draft = lora_wizard.load(chapter, task['sheet_draft'])
+        draft.update(minimax_sheet_state='complete', minimax_sheet_path=str(relative / 'sheet.png'),
+                     minimax_sheet_source=SHEET_SOURCE)
+        lora_wizard.save(chapter, draft)
+    # A stale job must not replace a sheet belonging to a newer selected adapter.
+    latest = get_book_character(chapter, tag)
+    if latest and latest.get('krea2_lora') == adapter:
+        update_book_character(chapter, tag, {'attributes': {
+            'minimax_reference_sheet': str(relative / 'sheet.png'), 'minimax_reference_sheet_lora': adapter,
+            'minimax_portrait_sheet': str(relative / 'portrait.png')}})
+    progress(100, 'MiniMax character reference sheet saved')
