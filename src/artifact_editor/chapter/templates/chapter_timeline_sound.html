@@ -1,22 +1,27 @@
-<div class="phrase-container wa-stack wa-gap-s{% if sound_expanded or not sound.get('src') %} selected{% endif %}" id="timeline-sound-{{ sound['index'] }}"
-     data-timeline-type="sound" data-timeline-index="{{ sound['index'] }}" data-sound-ready="{{ 'true' if sound.get('src') else 'false' }}">
+{% set ready = sound.get('src') and sound.get('src') in sound_choices %}
+{% set label = (sound.get('title') if ready else sound.get('requested_description')) or sound.get('title') or sound.get('requested_description') or sound.get('src') or '' %}
+<div class="phrase-container wa-stack wa-gap-s{% if sound_expanded %} selected{% endif %}" id="timeline-sound-{{ sound['index'] }}"
+     data-timeline-type="sound" data-timeline-index="{{ sound['index'] }}" data-sound-ready="{{ 'true' if ready else 'false' }}">
     <div class="chapter-sound-heading wa-cluster wa-gap-s">
         <span draggable="true" aria-label="Drag to a word to move this sound" title="Drag to a word to move this sound">⠿</span>
-        <strong>Sound Effect {{ sound['index'] }}</strong>
+        <strong tabindex="-1">Sound Effect #{{ sound['index'] }}</strong>
         <a class="chapter-sound-edit" href="#timeline-sound-{{ sound['index'] }}"
-           aria-label="Edit sound" title="Edit sound{% if sound.get('title') %} · {{ sound['title'] }}{% endif %}">
+           aria-label="Edit sound #{{ sound['index'] }}{% if label %} · {{ label }}{% endif %}"
+           title="{{ 'Sound' if ready else 'Missing sound' }} #{{ sound['index'] }}{% if label %} · {{ label }}{% endif %}">
             <svg viewBox="0 0 256 256" aria-hidden="true" fill="none" stroke="currentColor"
                  stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M48 108v40h32l40 32V76l-40 32z"/>
                 <path d="M151 96a48 48 0 0 1 0 64m25-91a86 86 0 0 1 0 118"/>
             </svg>
+            <span class="sound-number">{% if not ready %}Missing {% endif %}#{{ sound['index'] }}</span>
         </a>
+        <span class="sound-clip-label">{{ label }}</span>
         {% with timing_id='chapter-sound-timing-' ~ sound['index'] %}{% include "chapter_phrase_timing.html" %}{% endwith %}
     </div>
     {% with item_type='sound', item_index=sound['index'] %}{% include "chapter_timeline_delete.html" %}{% endwith %}
     <p class="sound-anchor-help">Drag the handle onto a word to change the start.</p>
-    {% if not sound.get('src') %}<strong>Missing sound</strong>{% endif %}
-    <details class="sound-request" {% if not sound.get('src') %}open{% endif %}>
+    {% if not ready %}<strong>Missing sound #{{ sound['index'] }}{% if sound.get('src') %} · File unavailable ({{ sound['src'] }}){% endif %}</strong>{% endif %}
+    <details class="sound-request" {% if not ready %}open{% endif %}>
         <summary>Sound request</summary>
         <form hx-post="{{ url_for('library.book.chapter.update_sound_request', sound_index=sound['index'], **chapter.kwargs) }}" hx-swap="none" class="wa-stack wa-gap-s">
             <wa-textarea label="Requested sound" name="requested_description" value="{{ sound.get('requested_description', '') }}" maxlength="2000" required></wa-textarea>
@@ -24,10 +29,10 @@
         </form>
         <a href="{{ url_for('sound_factory.index') }}" target="_blank">Open Sound Factory</a>
     </details>
-    {% if not sound.get('src') %}<p data-sound-error role="alert" hidden></p>{% endif %}
+    {% if not ready %}<p data-sound-error role="alert" hidden></p>{% endif %}
     <form class="wa-stack wa-gap-s" hx-post="{{ url_for('library.book.chapter.update_timeline_sound', sound_index=sound['index'], **chapter.kwargs) }}"
           hx-target="#timeline-sound-{{ sound['index'] }}" hx-swap="outerHTML" hx-sync="this:queue last">
-        <details class="sound-source" {% if not sound.get('src') %}open{% endif %}>
+        <details class="sound-source" {% if not ready %}open{% endif %}>
             <summary>{{ sound.get('title') or sound.get('src') or 'Choose a recording' }}</summary>
             <wa-button type="button" size="small" data-generate-sound="{{ url_for('sound_factory.generate_sound') }}"
                        data-audio-url="{{ url_for('sound_factory.audio', filename='__filename__') }}">
@@ -35,14 +40,14 @@
             </wa-button>
             <span role="status" data-generation-status>Uses Requested sound. Plays at 100% for 1 second, then at 50% for up to 5 seconds.</span>
             <div data-generated-preview hidden></div>
-            <wa-select label="Downloaded effect" name="sound_file" value="{{ sound.get('src', '') }}">
+            <wa-select label="Downloaded effect" name="sound_file" value="{{ sound['src'] if ready else '' }}">
                 <wa-option value="">Choose a sound effect</wa-option>
                 {% for filename in sound_choices %}<wa-option value="{{ filename }}">{{ sound_choices[filename] if sound_choices is mapping else filename }}</wa-option>{% endfor %}
             </wa-select>
             <wa-input type="url" label="Or import a Freesound URL" name="freesound_url" placeholder="https://freesound.org/people/creator/sounds/123/"
                       hint="Imports the public MP3 preview with its description and license credits."></wa-input>
         </details>
-        {% if sound.get('src') %}
+        {% if ready %}
         {% include 'chapter_sound_mixer.html' %}
         {% else %}
         <wa-button type="submit" variant="brand" size="small" hx-disabled-elt="this">Save sound effect</wa-button>

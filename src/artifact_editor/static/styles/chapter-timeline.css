@@ -221,3 +221,76 @@
 #chapter-phrase-list [data-marker][data-timeline-type="image"] > summary { display: flex; }
 #chapter-phrase-list [data-marker][data-timeline-type="dinkus"] { height: 1.6rem; }
 #chapter-phrase-list [data-compact].chapter-timeline-image:has(.animation-duration-warning) { --track-color: #ed6b75; }
+
+#chapter-phrase-list .sound-clip-label { display: none; }
+#chapter-phrase-list [data-compact]:not([data-marker]) .chapter-sound-heading {
+    height: 100%;
+    box-sizing: border-box;
+}
+#chapter-phrase-list [data-compact]:not([data-marker]) .chapter-sound-heading .sound-clip-label {
+    display: block;
+    writing-mode: vertical-rl;
+    order: 2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-bottom: .4rem;
+    color: #d4f8ec;
+}
+#chapter-phrase-list [data-compact] .chapter-sound-heading .chapter-timeline-timing {
+    max-height: calc(100% - 3rem);
+    overflow: hidden;
+}
+
+.timeline-headings span + span {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .25rem;
+}
+#timeline-sound-picker {
+    font: inherit;
+    line-height: 1.25;
+    max-width: 100%;
+    width: 9rem;
+    padding: .15rem .25rem;
+    border: 1px solid #498779;
+    border-radius: .25rem;
+    background: #143936;
+    color: #d4f8ec;
+}
+#timeline-sound-picker[data-missing],
+#chapter-phrase-list[data-streams] > [data-compact][data-sound-ready="false"] {
+    --track-color: #ffc16b;
+    color: #ffdbab;
+    border-color: var(--track-color);
+    background: #482e1c;
+}
+#chapter-phrase-list [data-compact] .chapter-sound-edit {
+    display: inline-flex;
+    align-items: center;
+    gap: .2rem;
+    width: auto;
+    padding-inline: .25rem;
+    white-space: nowrap;
+}
+#chapter-phrase-list .chapter-sound-edit svg { width: 1rem; }
+#chapter-phrase-list [data-compact][data-sound-ready="false"] .chapter-sound-edit {
+    background: transparent;
+    color: inherit;
+}
+#chapter-phrase-list [data-marker][data-sound-ready="false"] .chapter-sound-heading {
+    flex-wrap: nowrap;
+    gap: .3rem;
+    padding-inline: .35rem;
+    height: 100%;
+    min-width: 0;
+}
+#chapter-phrase-list [data-marker][data-sound-ready="false"] .sound-clip-label {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+#chapter-phrase-list [data-marker][data-sound-ready="false"] .chapter-timeline-timing { display: none; }

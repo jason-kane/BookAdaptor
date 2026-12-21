@@ -84,7 +84,8 @@ function initializeTimelineCompletionFilter(list) {
                 || (type === 'phrase' && timing?.dataset.missingAudio === 'false')
                 || (type === 'image' && timing?.dataset.missingImage === 'false'
                     && timing.dataset.animationReady === 'true');
-            panel.hidden = timelineHideComplete && complete;
+            panel.hidden = timelineHideComplete && complete
+                && !(type === 'sound' && panel.classList.contains('selected'));
         }
     };
     const change = () => {
@@ -95,9 +96,11 @@ function initializeTimelineCompletionFilter(list) {
         apply();
     };
     checkbox.addEventListener('change', change);
-    const observer = new MutationObserver(apply);
+    const observer = new MutationObserver(records => {
+        if (records.some(r => r.attributeName !== 'class' || r.target.dataset.timelineType === 'sound')) apply();
+    });
     observer.observe(list, {childList: true, subtree: true, attributes: true,
-        attributeFilter: ['data-missing-audio', 'data-missing-image', 'data-animation-ready', 'disabled']});
+        attributeFilter: ['data-missing-audio', 'data-missing-image', 'data-animation-ready', 'disabled', 'class']});
     document.addEventListener('htmx:beforeCleanupElement', function cleanup(event) {
         if (event.detail.elt !== list && !event.detail.elt.contains?.(list)) return;
         observer.disconnect();
@@ -489,6 +492,75 @@ function openChangedTimelineImage(event) {
 document.addEventListener('chapter:extension-added', openChangedTimelineImage);
 document.addEventListener('chapter:image-detached', openChangedTimelineImage);
 
+function refreshTimelineSoundPicker() {
+    const picker = document.getElementById('timeline-sound-picker');
+    if (!picker) return;
+    const sounds = [...document.querySelectorAll('#chapter-phrase-list > [data-timeline-type="sound"]')];
+    const missing = sounds.filter(sound => sound.dataset.soundReady === 'false').length;
+    picker.hidden = !sounds.length;
+    picker.toggleAttribute('data-missing', missing > 0);
+    picker.replaceChildren(new Option(missing ? `Sounds · ${missing} missing` : `Sounds (${sounds.length})`, ''));
+    for (const sound of sounds) {
+        const timing = sound.querySelector('.chapter-timeline-timing');
+        const seconds = Math.floor(Number(timing.dataset.start));
+        const time = Number.isFinite(seconds) ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '';
+        const label = sound.querySelector('.sound-clip-label').textContent;
+        const fields = [`#${sound.dataset.timelineIndex}`, sound.dataset.soundReady === 'false' ? 'Missing' : '',
+            time, label, timing.querySelector('.timeline-anchor')?.textContent.trim()];
+        picker.add(new Option(fields.filter(Boolean).join(' · '), sound.id));
+    }
+}
+
+function openTimelineSound(id) {
+    const panel = document.getElementById(id);
+    if (!panel || panel.dataset.timelineType !== 'sound') return false;
+    panel.parentElement.querySelectorAll(':scope > .selected').forEach(item => item.classList.remove('selected'));
+    panel.hidden = false;
+    panel.classList.add('selected');
+    // Expanding a zero-duration marker inserts a full editor row in the grid.
+    requestAnimationFrame(() => {
+        const viewport = panel.closest('#chapter-timeline-scroll');
+        const header = viewport.querySelector('.timeline-headings');
+        viewport.scrollTop += panel.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+            - (header?.offsetHeight || 0);
+        panel.querySelector('.chapter-sound-heading strong').focus({preventScroll: true});
+    });
+    return true;
+}
+
+document.addEventListener('DOMContentLoaded', refreshTimelineSoundPicker);
+document.addEventListener('htmx:afterSettle', refreshTimelineSoundPicker);
+document.addEventListener('htmx:afterRequest', event => {
+    const form = event.detail.elt;
+    if (!event.detail.successful || !form?.matches?.('.sound-request form')) return;
+    const panel = form.closest('[data-sound-ready="false"]');
+    if (!panel) return;
+    const description = form.querySelector('[name="requested_description"]').value.trim();
+    panel.querySelector('.sound-clip-label').textContent = description;
+    const edit = panel.querySelector('.chapter-sound-edit');
+    edit.title = `Missing sound #${panel.dataset.timelineIndex} · ${description}`;
+    edit.setAttribute('aria-label', `Edit sound #${panel.dataset.timelineIndex} · ${description}`);
+    refreshTimelineSoundPicker();
+});
+document.addEventListener('change', event => {
+    if (event.target.id !== 'timeline-sound-picker' || !event.target.value) return;
+    openTimelineSound(event.target.value);
+    event.target.value = '';
+});
+document.addEventListener('click', event => {
+    const link = event.target.closest('a[data-missing-sound-link][href^="#timeline-sound-"]');
+    if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const drawer = link.closest('wa-drawer');
+    if (drawer) drawer.open = false;
+    document.querySelector('#phrase-stack.is-collapsed .chapter-column-toggle')?.click();
+    const tabs = document.querySelector('#chapter-timeline-content > wa-tab-group');
+    // Switching back to the timeline replaces the list via HTMX.
+    if (tabs && tabs.active !== 'timeline') tabs.active = 'timeline';
+    else if (openTimelineSound(link.hash.slice(1))) return;
+    location.hash = link.hash;
+});
+
 function timelineImageHashValue() {
     const value = new URLSearchParams(location.hash.slice(1)).get('image');
     const match = value?.trim().replace(/^['"]|['"]$/g, '').match(/^image\s+(\d+)$/i);
@@ -497,7 +569,7 @@ function timelineImageHashValue() {
 
 function setTimelineImageHash(index) {
     if (timelineImageHashValue() === Number(index)) return;
-    const fields = new URLSearchParams(location.hash.slice(1));
+    const fields = new URLSearchParams(location.hash.startsWith('#timeline-sound-') ? '' : location.hash.slice(1));
     fields.set('image', `image ${index}`);
     history.replaceState(history.state, '', `${location.pathname}${location.search}#${fields}`);
 }
@@ -545,9 +617,11 @@ function initializeTimelineImageHash() {
     }, { passive: true });
     window.addEventListener('pagehide', updateHashFromScroll);
     window.addEventListener('hashchange', () => {
+        if (location.hash.startsWith('#timeline-sound-') && openTimelineSound(location.hash.slice(1))) return;
         const imageIndex = timelineImageHashValue();
         if (imageIndex !== null) scrollToTimelineImage(imageIndex);
     });
+    if (location.hash.startsWith('#timeline-sound-') && openTimelineSound(location.hash.slice(1))) return;
     const requestedImage = timelineImageHashValue();
     if (requestedImage !== null && scrollToTimelineImage(requestedImage)) return;
     // Migrate the scroll bookmark saved by the previous timeline script so

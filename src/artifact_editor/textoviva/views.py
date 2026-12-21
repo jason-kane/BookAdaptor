@@ -393,7 +393,7 @@ def regenerate_animation(image_index):
     from artifact_editor.chapter.sound_effects import missing_sounds
     unresolved = missing_sounds(g.chapter, image_xml)
     if unresolved:
-        return f'<a href="#timeline-sound-{int(unresolved[0]["index"])}">Missing sound</a>', 409
+        return render_template('chapter_missing_sounds.html', missing_sound_effects=unresolved), 409
     prompt = request.form.get("animation_prompt", "")
     if not prompt.strip():
         return "Enter an animation description."
@@ -460,9 +460,7 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
     sound_link = ''
     if reason == 'Missing sound':
         from artifact_editor.chapter.sound_effects import missing_sounds
-        unresolved = missing_sounds(chapter)
-        if unresolved:
-            sound_link = f'<a data-missing-sound-link href="#timeline-sound-{int(unresolved[0]["index"])}">Missing sound</a>'
+        sound_link = render_template('chapter_missing_sounds.html', missing_sound_effects=missing_sounds(chapter))
     notice = f"""<div id="video-generation-notice" class="wa-stack"
         hx-ext="ws" ws-connect="{websocket_url()}">
         <div class="wa-cluster" style="align-items: center;" data-workflow-control{tooltip}>

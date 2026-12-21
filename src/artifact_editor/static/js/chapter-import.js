@@ -24,18 +24,6 @@
         container.querySelector('wa-button')?.after(target);
     }
 
-    document.addEventListener('click', event => {
-        const link = event.target.closest?.('a[href^="#timeline-sound-"]');
-        const href = link?.getAttribute('href');
-        if (!href?.startsWith('#timeline-sound-')) return;
-        const target = document.getElementById(href.slice(1));
-        if (!target) return;
-        event.preventDefault();
-        link.closest('wa-drawer')?.hide();
-        target.scrollIntoView({behavior: 'smooth', block: 'center'});
-        target.classList.add('selected');
-    });
-
     restoreOneShotProgressTarget();
     document.addEventListener('DOMContentLoaded', restoreOneShotProgressTarget);
     document.addEventListener('htmx:afterSwap', restoreOneShotProgressTarget);
@@ -53,14 +41,19 @@
             if (!Object.hasOwn(prerequisites, action)) return;
             const reason = prerequisites[action];
             const control = button.closest('[data-workflow-control]');
-            control?.querySelector?.('[data-missing-sound-link]')?.remove();
-            if (reason === 'Missing sound' && control) {
-                const sound = document.querySelector('[data-timeline-type="sound"][data-sound-ready="false"]');
-                if (sound) {
+            // The timeline loads separately. Keep server-rendered links until it arrives.
+            const list = document.getElementById('chapter-phrase-list');
+            if (reason !== 'Missing sound' || list) {
+                control?.querySelectorAll?.('[data-missing-sound-link]').forEach(link => link.remove());
+            }
+            if (reason === 'Missing sound' && control && list) {
+                for (const sound of list.querySelectorAll('[data-sound-ready="false"]')) {
                     const link = document.createElement('a');
                     link.dataset.missingSoundLink = '';
                     link.href = `#${sound.id}`;
-                    link.textContent = 'Missing sound';
+                    link.title = sound.querySelector('.sound-clip-label').textContent;
+                    const label = link.title.length > 80 ? link.title.slice(0, 79) + '…' : link.title;
+                    link.textContent = `Missing sound #${sound.dataset.timelineIndex}` + (label ? ' · ' + label : '');
                     control.append(link);
                 }
             }

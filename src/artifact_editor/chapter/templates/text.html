@@ -1136,15 +1136,15 @@
 <script src="{{ url_for('static', filename='js/chapter-thumbnail.js', v='5') }}" defer></script>
 {% endif %}
 <script src="{{ url_for('static', filename='js/chapter-columns.js', v='8') }}" defer></script>
-<script src="{{ url_for('static', filename='js/chapter-import.js', v='score-1') }}"
+<script src="{{ url_for('static', filename='js/chapter-import.js', v='sounds-1') }}"
     data-workflow-status="{{ url_for('library.book.chapter.chapter_workflow_status', **chapter.kwargs) }}"
     data-workflow-websocket="{{ websocket_url('/chapter-workflow-ws?' ~ {'author': chapter.author.name, 'title': chapter.title, 'chapter_number': chapter.number, 'language': chapter.language}|urlencode) }}" defer></script>
 <script src="{{ url_for('static', filename='js/custom-scrollbar.js', v='6') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-image-delete.js', v='1') }}" defer></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='styles/sound-mixer.css', v='4') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='styles/chapter-timeline.css', v='3') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='styles/chapter-timeline.css', v='4') }}">
 <script defer src="{{ url_for('static', filename='js/sound-mixer.js', v='3') }}"></script>
-<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='streams-3') }}" defer></script>
+<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='streams-4') }}" defer></script>
 <script src="{{ url_for('static', filename='js/injection-sources.js', v='1') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-typesetting.js', v='3') }}" defer></script>
 <script src="/static/js/six-shooter.js?v=score-1" defer></script>

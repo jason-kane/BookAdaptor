@@ -60,7 +60,10 @@ and avoid duplicate requests on retry. Requests are placed above that phrase.
 The desired description remains editable in the timeline even after selection.
 
 Unmatched requests display **Missing sound** with a description, inventory
-selector and Freesound URL input. Missing sound links jump to the timeline row.
+selector and Freesound URL input. Missing sound links show the cue number and requested description and open
+the matching editor. Use **Jump to sound** in the timeline header to find a
+cue by number, start time, description or anchor word. The picker counts
+missing recordings, including files no longer in the catalog.
 Animation generation checks the containing image's sounds before queuing GPU
 work. Bulk animation and chapter video readiness also block unresolved sounds.
 No media is generated during Director's sound analysis.

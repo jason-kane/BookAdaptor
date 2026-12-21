@@ -269,3 +269,25 @@ def test_image_cut_waits_for_phrase_across_silence_and_paragraphs():
     timeline.update_image_frames(soup)
     assert [i['frames'] for i in soup.find_all('image')] == ['75', '100']
     assert timeline.image_timings(soup)['2']['start'] == timeline.phrase_timings(soup)['1']['start'] == 3
+
+
+@pytest.mark.parametrize('src', ['', 'deleted.wav'])
+def test_missing_sound_links_and_marker_identify_the_requested_cue(src):
+    from flask import Flask, render_template
+    app = Flask(__name__, template_folder=str(ROOT / 'src/artifact_editor/chapter/templates'))
+    app.jinja_env.globals['url_for'] = lambda endpoint, **kwargs: '/test'
+    cue = {'index': '15', 'requested_description': 'soft cough <quiet> & short', 'src': src}
+    with app.app_context():
+        html = render_template('chapter_timeline_sound.html', chapter=SimpleNamespace(kwargs={}),
+                               sound=cue, sound_choices={}, timing=None)
+        links = render_template('chapter_missing_sounds.html', missing_sound_effects=[cue, {'index': '0'}],
+                                sound_chapter_url='/chapter/')
+    panel = BeautifulSoup(html, 'html.parser').select_one('#timeline-sound-15')
+    assert panel['data-sound-ready'] == 'false'
+    assert panel.select_one('.sound-number').text == 'Missing #15'
+    assert panel.select_one('.sound-clip-label').text == cue['requested_description']
+    assert panel.select_one('.sound-source[open]') and not panel.select_one('sound-mixer')
+    anchors = BeautifulSoup(links, 'html.parser').select('[data-missing-sound-link]')
+    assert [a['href'] for a in anchors] == ['/chapter/#timeline-sound-15', '/chapter/#timeline-sound-0']
+    assert anchors[0].text == 'Missing sound #15 · soft cough <quiet> & short'
+    assert anchors[1].text == 'Missing sound #0'

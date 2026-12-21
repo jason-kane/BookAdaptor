@@ -13,6 +13,7 @@
             <div class="timeline-headings">
                 <span>Cause · Phrases &amp; silence</span>
                 <span>Effect · Images &amp; sounds
+                    <select id="timeline-sound-picker" aria-label="Jump to sound" hidden></select>
                 </span>
             </div>
             <div id="chapter-phrase-list" data-streams data-move-url="{{ url_for('library.book.chapter.move_timeline_image', **chapter.kwargs) }}"

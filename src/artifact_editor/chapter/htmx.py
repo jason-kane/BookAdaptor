@@ -178,9 +178,7 @@ def missing_asset_button(chapter, action, label, jumbo=False, thumbnail_image_in
     sound_link = ''
     if reason == 'Missing sound':
         from .sound_effects import missing_sounds
-        unresolved = missing_sounds(chapter)
-        if unresolved:
-            sound_link = f'<a href="#timeline-sound-{int(unresolved[0]["index"])}">Missing sound</a>'
+        sound_link = render_template('chapter_missing_sounds.html', missing_sound_effects=missing_sounds(chapter))
     return f"""<div class="wa-stack" hx-ext="ws" ws-connect="{websocket_url()}"
         data-chapter-assets="{job_id}" data-chapter-action="{action}" data-workflow-control{tooltip}>
         <wa-button ws-send hx-trigger="click" hx-vals='{task}' data-metadata-button

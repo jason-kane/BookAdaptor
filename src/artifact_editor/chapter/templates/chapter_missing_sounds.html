@@ -1,0 +1,5 @@
+{% for effect in missing_sound_effects|default([]) %}
+    {% set description = effect.get('requested_description') or effect.get('title') or effect.get('src') or '' %}
+    <a data-missing-sound-link href="{{ sound_chapter_url|default('') }}#timeline-sound-{{ effect['index'] }}"
+       title="{{ description }}">Missing sound #{{ effect['index'] }}{% if description %} · {{ description|truncate(80) }}{% endif %}</a>
+{% endfor %}

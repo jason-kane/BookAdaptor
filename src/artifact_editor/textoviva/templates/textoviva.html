@@ -195,9 +195,9 @@
                 appearance="accent"
                 {% if video_prerequisite %}disabled title="{{ video_prerequisite }}"{% endif %}
             >Re-render</wa-button>
-            {% for sound in missing_sound_effects|default([]) %}
-            <a href="{{ url_for('library.book.chapter.chapter_base', **chapter.kwargs) }}#timeline-sound-{{ sound['index'] }}">Missing sound</a>
-            {% endfor %}
+            {% with sound_chapter_url=url_for('library.book.chapter.chapter_base', **chapter.kwargs) %}
+                {% include 'chapter_missing_sounds.html' %}
+            {% endwith %}
             <div id="video-progress-{{ rerender_task.job_id }}" role="status" aria-live="polite"></div>
         </div>
         <div id="image-base">
