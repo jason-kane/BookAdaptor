@@ -10,10 +10,14 @@ its own Qwen server and is unaffected by context model selection.
 Download both [Unsloth UD-Q4_K_M shards](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-Q4_K_M)
 into the same directory. Point the server at shard 1. It discovers shard 2 by
 filename. The text provider uses the built-in MTP head and needs no projector.
-Use an absolute host directory so Home can launch the same configuration.
+Use an absolute host directory on fast local storage so Home can launch the
+same configuration. Check the filesystem with `df -hT` and the device with
+`lsblk -o NAME,ROTA,MOUNTPOINTS`. The cache directory can be on a different
+drive from the project. A cold start reads about 35 GB across these two
+shards, so prefer NVMe when switching between ComfyUI and Llama Context.
 
 ```dotenv
-LLAMA_CONTEXT_MODEL_DIR=/absolute/path/to/.cache/bookadaptor/qwen4
+LLAMA_CONTEXT_MODEL_DIR=/absolute/path/on/nvme/qwen4
 LLAMA_CONTEXT_MODEL_PATH=/models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf
 LLAMA_CONTEXT_MODEL_NAME=Qwen4-35B-A3B
 LLAMA_CONTEXT_SIZE=262144
@@ -30,6 +34,15 @@ tries a full review first, reserving 16,384 tokens for retry output and 256
 for overhead. On the RTX 3060, a synthetic 253,041-token prompt retrieved
 three values in order in 470 seconds without truncation. This tests retrieval,
 not the quality of a full chapter review.
+
+If only the storage location changes, verify both copies, update
+`LLAMA_CONTEXT_MODEL_DIR` in `.env`, and recreate Home and Llama Context when
+idle. Home passes the directory to Compose on every automatic GPU switch.
+Use `docker compose up -d --no-deps home` followed by
+`docker compose --profile llama up --no-start --no-deps llama_context`
+if another provider owns the GPU. This leaves Llama Context stopped until
+the next handoff. Compare the timestamps for `loading model` and `model loaded`
+in `docker compose logs --timestamps llama_context`.
 
 Apply the recreation command below after changing models. To return to Gemma,
 remove `LLAMA_CONTEXT_MODEL_DIR`, `LLAMA_CONTEXT_ARGS` and `LLAMA_CONTEXT_IMAGE`
