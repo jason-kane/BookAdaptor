@@ -39,7 +39,14 @@
 <p id="training-views-status" role="status">{{ 'Missing images fill automatically. Finished images appear below.' if dataset_configured else 'Choose a LoRA Size to save it for this character and fill the image slots.' }}</p>
 <div class="character-queues">{% include "job-queue.html" %}</div>
 <h2>Chosen identity reference</h2>
+<p>With a black-and-white reference, new training views range from black and white through light tints and muted tones to natural and vivid color.</p>
 <img src="{{ url_for('library.book.chapter.characters.reference_image', character_tag=character_tag, **chapter.kwargs) }}" alt="Chosen character identity" style="max-width:240px;max-height:360px;object-fit:contain">
+{% if portrait_version %}
+<h2>Training portrait</h2>
+<img src="{{ url_for('library.book.chapter.characters.training_portrait', character_tag=character_tag, v=portrait_version, **chapter.kwargs) }}" alt="Face reference for new training views" style="max-width:240px;max-height:240px;object-fit:contain">
+<p>New batches use this separate copy, even if you delete the candidate below.</p>
+<form method="post"><button name="action" value="reset_training_portrait">Use main reference for future batches</button></form>
+{% endif %}
 <h2>MiniMax reference sheets</h2>
 <p>After character LoRA training completes, a separate sheet is generated with full-body views above distinct close-ups, consistent clothing, even lighting and a neutral background. The single-image identity reference above stays in place.</p>
 <div id="minimax-sheet-preview">
@@ -58,7 +65,7 @@
 </select></label><button type="submit">Use selected adapter</button></form>
 {% if drafts %}<h2>Training drafts</h2><ul>{% for draft in drafts %}<li><a href="{{ url_for('library.book.lora_creation_wizard', author=chapter.author.name, title=chapter.title, draft=draft.id, step=draft.step) }}">{{ draft.name }} · {{ draft.status }}</a></li>{% endfor %}</ul>{% endif %}
 <h2>Review images</h2>
-<p>Generation mixes face close-ups, half-body and full-body views with varied angles, expressions, lighting, backgrounds and ordinary clothing. Permanent costume details stay fixed. Use one clean, single-character identity reference; keep separate outfit or body references separate from face references.</p>
+<p>Each batch shuffles poses, framing and outfits and includes younger and older variations. Choose a clear, front-facing image with open eyes as a training portrait to guide future batches without changing the main character image.</p>
 <p id="training-images-error" role="alert" hidden></p>
 <p>Only check images of {{ character.name }} whose face, proportions and defining details match. Exclude identity drift, duplicates and poor anatomy. Use varied framing and poses.</p>
 <form method="post">
@@ -75,6 +82,7 @@
 </template>
 <p><wa-button type="button" id="training-images-include-all">Include All</wa-button></p>
 <p><button type="submit" name="action" value="choose">Use chosen identity reference</button>
+<button type="submit" name="action" value="choose_training_portrait">Use for training views only</button>
 <button type="submit" name="action" value="train">Caption selected images and prepare training</button></p>
 </form>
 </main>

@@ -1244,6 +1244,13 @@ def delete_character_lora_image(character_tag, filename):
     return {'deleted': filename, 'generation': status}
 
 
+@bp.get('/<character_tag>/lora/portrait.png')
+def training_portrait(character_tag):
+    from .loras import training_portrait_path
+    path = training_portrait_path(g.chapter, character_tag)
+    return send_from_directory(str(path.parent), path.name)
+
+
 @bp.route('/<character_tag>/lora', methods=['GET', 'POST'])
 def character_lora(character_tag):
     """Review identities and train a book-owned character adapter."""
@@ -1289,11 +1296,17 @@ def character_lora(character_tag):
                     queue_sheet(g.chapter, draft)
                     lora_wizard.save(g.chapter, draft)
                 return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
-            if action == 'choose':
+            if action == 'reset_training_portrait':
+                loras.training_portrait_path(g.chapter, character_tag).unlink(missing_ok=True)
+                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
+            if action in ('choose', 'choose_training_portrait'):
                 filename = request.form.get('reference', '')
                 if filename not in loras.candidates(g.chapter, character_tag):
                     raise ValueError('Choose an image belonging to this character.')
                 selected = source_image_path(g.chapter, filename)
+                if action == 'choose_training_portrait':
+                    loras.save_training_portrait(g.chapter, character_tag, selected)
+                    return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
                 root = Path(const.LIBRARY_DIR) / g.chapter.bookdir
                 from filelock import FileLock
                 with FileLock(str(root / '.character-references.lock')):
@@ -1350,7 +1363,9 @@ def character_lora(character_tag):
         draft['filename']: datetime.fromtimestamp(draft['completed_at'], timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
         for draft in drafts if draft.get('filename') and draft.get('completed_at')
     }
+    portrait = loras.training_portrait_path(g.chapter, character_tag)
     return render_template('character_lora.html', training_dates=training_dates, chapter=g.chapter, author=g.chapter.author,
+                           portrait_version=portrait.stat().st_mtime_ns if portrait.is_file() else None,
                            title=g.chapter.title, section='characters', character=character,
                            character_tag=character_tag, images=lora_dataset.images(g.chapter, character_tag, character),
                            generated=set(loras.candidates(g.chapter, character_tag)),

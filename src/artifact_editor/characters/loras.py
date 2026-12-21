@@ -1,7 +1,10 @@
 """Character-owned Krea 2 adapters and reviewable training image candidates."""
 import hashlib
+from itertools import cycle
 import json
 from pathlib import Path
+import random
+from typing import NamedTuple
 import re
 import shutil
 from uuid import uuid4
@@ -13,12 +16,17 @@ def candidate_prefix(tag):
     return 'character_training/' + hashlib.sha256(tag.encode()).hexdigest()[:24] + '/'
 
 
-def keep_candidate(chapter, tag, filename):
+def keep_candidate(chapter, tag, filename, *, saturation=1.0):
     from artifact_editor.images.source import source_directory
     directory = source_directory(chapter) / candidate_prefix(tag)
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / (uuid4().hex + '.png')
-    shutil.copyfile(filename, destination)
+    if saturation == 1.0:
+        shutil.copyfile(filename, destination)
+    else:
+        from PIL import Image, ImageEnhance
+        with Image.open(filename) as image:
+            ImageEnhance.Color(image.convert('RGB')).enhance(saturation).save(destination)
     return destination.relative_to(source_directory(chapter)).as_posix()
 
 
@@ -169,26 +177,149 @@ def apply_reference_lora(chapter, tag, workflow):
     apply_character_loras(chapter, image, workflow)
 
 
+# One cycle per five slots, the smallest selectable dataset size. Ask the
+# model for actual hues before adjusting saturation on the training copy.
+_TRAINING_PALETTES = (
+    (0.0, 'pure black and white with neutral gray shading'),
+    (0.3, 'lightly tinted color with a blue background and rust-red clothing accents'),
+    (0.65, 'muted color with a sage green background and burgundy clothing accents'),
+    (1.0, 'full natural color with a golden background and deep blue clothing accents'),
+    (1.2, 'vivid color with a bright turquoise background and scarlet clothing accents'),
+)
 
-def training_view_prompt(description, index):
-    """Balance framing first; decouple expression, light, setting and wardrobe."""
-    views = (
-        'a face close-up at eye level, looking directly toward the camera',
-        'a waist-up view from the left three-quarter angle, with relaxed shoulders',
-        'a full-body front view, standing naturally with the entire figure visible',
-        'a face close-up in left profile, with the facial outline clearly visible',
-        'a half-body front view, seated upright with hands resting naturally',
-        'a full-body right three-quarter view, taking a natural walking step',
-        'a face close-up from the right three-quarter angle, with both eyes visible',
-        'a waist-up view in right profile, turning the head slightly toward the camera',
-        'a full-body left profile, standing with weight on one leg',
-        'a face close-up from the left three-quarter angle, camera slightly above eye level',
-        'a half-body rear three-quarter view, looking back over one shoulder',
-        'a full-body rear three-quarter view, with the entire silhouette visible',
-        'a face close-up in right profile, keeping the eyes and jaw sharply defined',
-        'a waist-up front three-quarter view, making a small open-handed gesture',
-        'a full-body left three-quarter view, seated with the entire figure visible',
-    )
+
+def _is_monochrome_reference(path):
+    """Allow slight channel noise in RGB scans and ignore transparent pixels."""
+    from PIL import Image
+    try:
+        with Image.open(path) as image:
+            sample = image.convert('RGBA')
+            sample.thumbnail((160, 160))
+    except OSError:
+        # Leave validation of unreadable references to the existing loader.
+        return False
+    visible = colored = 0
+    for count, (red, green, blue, alpha) in sample.getcolors(maxcolors=sample.width * sample.height):
+        if alpha:
+            visible += count
+            # Near-neutral ink drawings can have a warm paper cast across
+            # much of the image, even with a 10–15 level channel spread.
+            if max(red, green, blue) - min(red, green, blue) > 16:
+                colored += count
+    return visible > 0 and colored <= visible * 0.01
+
+
+def training_portrait_path(chapter, tag):
+    """Keep a training-only portrait outside the review grid and chapter artwork."""
+    import const
+    key = hashlib.sha256(tag.encode()).hexdigest()[:24]
+    return Path(const.LIBRARY_DIR) / chapter.bookdir / 'characters' / 'training-portraits' / (key + '.png')
+
+
+def save_training_portrait(chapter, tag, source):
+    destination = training_portrait_path(chapter, tag)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(uuid4().hex + '.png')
+    try:
+        _prepare_training_reference(source, temporary)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _prepare_training_reference(source, destination):
+    """Keep the chosen file intact and leave its pose and props out of Picture 1."""
+    from PIL import Image
+    from .portraits import portrait_crop
+
+    try:
+        image = Image.open(source)
+    except OSError:
+        # Let the workflow loader report unsupported input as before.
+        shutil.copyfile(source, destination)
+        return
+    with image:
+        portrait = portrait_crop(image)
+        if portrait.size != image.size:
+            # Hands and held objects can still enter the bottom of a headshot.
+            portrait.crop((0, 0, portrait.width, max(1, round(portrait.height * 0.88)))).save(
+                destination, format='PNG')
+        else:
+            shutil.copyfile(source, destination)
+
+
+class TrainingView(NamedTuple):
+    pose: str
+    scene: str = ''  # A coordinated outfit, setting and lighting for unusual shots.
+    gaze: str = 'toward the camera'
+
+
+def training_views(character, *, rng=random):
+    """Shuffle each framing independently and deal one of each per three shots."""
+    close = [
+        TrainingView('a face close-up at eye level with chin level and face directly forward'),
+        TrainingView('a face close-up in left three-quarter view, chin lifted toward the light'),
+        TrainingView('a face close-up from the right three-quarter angle, head tilted to one side'),
+        TrainingView('a face close-up from slightly above, leaning forward to listen with eyebrows raised'),
+        TrainingView('a face close-up looking over one shoulder, lips parted as if speaking'),
+    ]
+    medium = [
+        TrainingView('a waist-up view, standing tall and waving with one open hand beside the shoulder'),
+        TrainingView('a half-body front view, standing with arms folded loosely across the chest'),
+        TrainingView('a waist-up three-quarter view, pointing diagonally upward with the whole hand in frame'),
+        TrainingView('a half-body view, leaning into a strong wind with one hand raised to shield the brow',
+                     'A bright raincoat billows on a windswept pier in silvery daylight.'),
+        TrainingView('a waist-up front view, taking a theatrical bow with arms spread wide',
+                     'A sparkling stage costume catches a warm spotlight against velvet curtains.'),
+    ]
+    full = [
+        TrainingView('a full-body front view, walking toward the camera mid-stride with arms swinging freely'),
+        TrainingView('a full-body side view, striding to the left with the rear heel lifted and face turned toward the camera'),
+        TrainingView('a full-body view, balancing on one foot with arms stretched sideways on a low stone step',
+                     'A colorful tracksuit stands out against a sunlit park.'),
+        TrainingView('a full-body three-quarter view, dancing through a sweeping turn with one arm overhead',
+                     'Flowing formal clothes flare with the spin on a dance floor in amber light.'),
+    ]
+    if character.get('age') in {'young', 'middle_aged', 'old'} and character.get('gender') == 'female':
+        full.append(TrainingView('a full-body view of the adult wading through the surf with a high step',
+                                 'The adult wears a sporty high-waisted bikini on a sunny beach in soft coastal light.'))
+    else:
+        full.append(TrainingView('a full-body view, bounding forward over a puddle with knees bent and arms out',
+                                 'A bright outdoor outfit catches the morning light on a rain-washed street.'))
+    ages = []
+    # Give each pass through the 15 poses a distinct eye line. Even a
+    # 50-image set can reuse a pose and expression without an identical prompt.
+    for gaze in cycle(('toward the camera', 'just left of the lens',
+                       'slightly above the lens', 'just right of the lens')):
+        for group in (close, medium, full):
+            rng.shuffle(group)
+        for index in range(len(close)):
+            trio = [close[index], medium[index], full[index]]
+            rng.shuffle(trio)
+            for view in trio:
+                if not ages:
+                    ages = ['reference'] * 3 + ['younger', 'older']
+                yield view._replace(gaze=gaze), ages.pop(rng.randrange(len(ages)))
+
+
+def _training_appearance(description, *, change_outfit):
+    """Omit standalone everyday wardrobe instructions when requesting another outfit."""
+    text = ' '.join(description.split()).rstrip('.')
+    if not change_outfit:
+        return text
+    clothing = re.compile(r'^(?:she|he|they|the character) (?:usually |normally |typically )?'
+                          r'(?:wears?|is wearing|is dressed in|are wearing)\b.*'
+                          r'\b(?:apron|dress|shirt|coat|jacket|suit|uniform|outfit|attire|clothes|trousers|skirt)\b', re.I)
+    defining = re.compile(r'\b(?:permanent|essential|signature|always|hair|braids?|beard|eyes?|'
+                          r'scars?|markings?|glasses)\b', re.I)
+    return ' '.join(sentence for sentence in re.split(r'(?<=[.!?])\s+', text)
+                    if not clothing.match(sentence) or defining.search(sentence)).rstrip('.')
+
+
+def training_view_prompt(description, index, *, palette=None, view=None, age='reference', adult=False):
+    """Lead with the action and eye direction, then describe the identity."""
+    if view is None:
+        view, _ = next(training_views({}))
     expressions = ('a relaxed neutral expression', 'a gentle natural smile',
                    'an attentive, curious expression', 'a thoughtful serious expression',
                    'a quietly amused expression', 'a mildly surprised expression',
@@ -208,30 +339,43 @@ def training_view_prompt(description, index):
         'Use a different practical outer layer and understated clothing appropriate to the character.',
         'Use a different simple outfit with a contrasting fabric texture and silhouette.',
     )
+    appearance = 'hair, skin or fur color' if palette is None else 'hair, skin or fur details'
+    color_direction = ''
+    if palette is not None:
+        color_direction = f'Render both the character and background in {palette}. '
+        if palette != _TRAINING_PALETTES[0][1]:
+            color_direction += (
+                'Use Picture 1 for identity and proportions only. Paint the face, hair and eyes '
+                'in lifelike colors with warm highlights and cool shadows. '
+            )
+    identity = _training_appearance(description, change_outfit=bool(view.scene or index % len(wardrobes)))
+    appearance_text = f'Identity details from Picture 1 include the following. {identity}. ' if identity else ''
+    age_direction = 'Keep the reference age.'
+    if age != 'reference':
+        stage = 'clearly adult' if adult else 'within the same life stage'
+        change = 'fuller cheeks and softer facial lines' if age == 'younger' else 'deeper smile lines and fine wrinkles around the eyes'
+        age_direction = f'Show the same individual noticeably {age} than in Picture 1, {stage}, with {change}.'
+    scene = f'Replace the everyday outfit for this scene. {view.scene}' if view.scene else (
+        f'Place the character against {settings[(index * 3 + index // 15) % len(settings)]}. '
+        f'Light the scene with {lighting[(index // 3 + index % 3) % len(lighting)]}. '
+        + wardrobes[index % len(wardrobes)]
+    )
     return (
-        'Depict exactly one individual, appearing exactly once in one continuous scene. '
-        'Keep the same target individual from Picture 1, using it only as an identity reference. '
-        'The target is described as: ' + ' '.join(description.split()) + '. '
-        'Any pose or framing mentioned in that description belongs to the reference; '
-        'the single camera view specified next controls this image. '
-
-        'Preserve facial structure, age, body proportions, hair, skin or fur color, markings, '
-        'species and defining physical details. Use the reference for identity rather than copying its pose or scene. '
-        'Use one camera and one uninterrupted frame showing ' + views[index % len(views)] + ', with '
-        + expressions[index % len(expressions)] + '. ' + HEADROOM + 'Place the character against '
-        + settings[(index * 3 + index // len(views)) % len(settings)] + '. Light the scene with '
-        + lighting[(index // 3 + index % 3) % len(lighting)] + '. '
-        + wardrobes[index % len(wardrobes)] + ' '
-        'Wardrobe changes apply only to ordinary replaceable clothing; preserve any outfit or accessory '
-        'explicitly described as permanent or essential to the character. Keep clothing consistent with '
-        'the character, historical period and setting; do not add clothing to an unclothed animal or creature. '
-        'Keep the identity clearly readable, with natural anatomy, crisp facial detail and an unobstructed silhouette. '
+        f'{color_direction}Depict exactly one individual, appearing exactly once in one continuous scene. '
+        'Keep the same target individual from Picture 1. '
+        f'Both eyes are naturally open and looking {view.gaze}, with distinct irises, pupils and small catchlights. '
+        f'Use one camera and one uninterrupted frame showing {view.pose}, '
+        f'with {expressions[index % len(expressions)]}. {age_direction} '
+        f'{scene} Keep the hands empty wherever visible. {HEADROOM}'
+        f'Preserve facial structure, body proportions, {appearance}, markings and species. '
+        f'{appearance_text}'
+        'Use the new pose, expression, age direction and clothing specified above. '
+        'Preserve anything permanent or essential to the character. '
+        'Adapt the movement to the natural anatomy of the subject and do not add clothing to an unclothed animal or creature. '
         'Keep the rendering medium of the reference. Show only this one depiction of the target. '
-        'The background contains no people or character depictions. '
         'Do not reproduce the reference image inside the scene. '
-        'Exclude character sheets, turnarounds, split screens, panels, collages, inset portraits, '
-        'extra heads or bodies, alternate views, mirror or window reflections of the target, '
-        'portraits or posters of the target, text and watermarks.'
+        'Exclude character sheets, turnarounds, split screens, collages, mirror or window reflections of the target, '
+        'lettering and watermarks.'
     )
 
 
@@ -244,18 +388,27 @@ def generate_training_views(chapter, tag, description, count, progress, target_s
     from artifact_editor.reference_images import character_prompt, reference_workflow
     if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 50:
         raise ValueError('Generate between 1 and 50 training views.')
-    if get_book_character(chapter, tag) is None:
+    character = get_book_character(chapter, tag)
+    if character is None:
         raise ValueError('Unknown character.')
-    reference = reference_image_file(Path(const.LIBRARY_DIR) / chapter.chapterdir, tag)
+    portrait = training_portrait_path(chapter, tag)
+    reference = portrait if portrait.is_file() else reference_image_file(Path(const.LIBRARY_DIR) / chapter.chapterdir, tag)
     if reference is None:
         raise ValueError('Generate and choose an identity reference first.')
     input_directory = Path(const.COMFY_DIRS['artifactserver']['INPUT_DIR'])
     input_directory.mkdir(parents=True, exist_ok=True)
     reference_name = 'character-training-' + uuid4().hex + '.png'
     copied = input_directory / reference_name
-    shutil.copyfile(reference, copied)
     try:
+        if reference == portrait:
+            shutil.copyfile(reference, copied)
+        else:
+            _prepare_training_reference(reference, copied)
+        monochrome = _is_monochrome_reference(copied)
+        views = training_views(character)
+        adult = character.get('age') in {'young', 'middle_aged', 'old'}
         index = 0
+        first_slot = 0
         while True:
             if target_size:
                 from . import lora_dataset
@@ -264,13 +417,21 @@ def generate_training_views(chapter, tag, description, count, progress, target_s
                 filled = len(candidates(chapter, tag))
                 if filled >= target:
                     break
+                if index == 0:
+                    first_slot = filled
                 progress(100 * filled / target, f'Filling LoRA image {filled + 1}/{target}')
             elif index >= count:
                 break
             else:
                 progress(100 * index / count, f'Generating training view {index + 1}/{count}')
             workflow, environment = reference_workflow('characters', description)
-            prompt = training_view_prompt(description, (filled if target_size else 0) + index)
+            # Deletions change how many images we need, not which palette comes next.
+            slot = first_slot + index
+            view, age = next(views)
+            saturation, palette = 1.0, None
+            if monochrome:
+                saturation, palette = _TRAINING_PALETTES[slot % len(_TRAINING_PALETTES)]
+            prompt = training_view_prompt(description, slot, palette=palette, view=view, age=age, adult=adult)
             environment['PROMPT'] = character_prompt(chapter, prompt)
             identity = str(max(int(key) for key in workflow) + 1)
             workflow[identity] = {'class_type': 'LoadImage', 'inputs': {'image': reference_name}}
@@ -285,7 +446,8 @@ def generate_training_views(chapter, tag, description, count, progress, target_s
             if not images:
                 raise RuntimeError('Character training view produced no image. Completed views are saved.')
             if not target_size or len(candidates(chapter, tag)) < lora_dataset.size(get_book_character(chapter, tag)):
-                keep_candidate(chapter, tag, max(images, key=lambda path: path.stat().st_mtime_ns))
+                latest = max(images, key=lambda path: path.stat().st_mtime_ns)
+                keep_candidate(chapter, tag, latest, saturation=saturation)
             index += 1
     finally:
         copied.unlink(missing_ok=True)

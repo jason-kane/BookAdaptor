@@ -105,9 +105,29 @@ candidate uses `DELETE` and fills its empty slot automatically. Reducing the siz
 keeps extra candidates saved for later reuse. Interrupted jobs without a queue
 entry or worker owner recover automatically; failed model jobs require a retry.
 
-Each training image contains exactly one depiction of the individual. Generation
-varies framing, expressions, lighting, background and ordinary clothing while
-keeping the chosen identity reference fixed. Select 5–50 reviewed images for a
+For a separate face reference, select a candidate with open eyes and click
+**Use for training views only**. The app saves a copy outside the review grid
+for future batches. Removing the candidate leaves that portrait in place.
+**Use main reference for future batches** resets it. Neither action changes
+the Characters tab or an ongoing batch. For centered full-body references on
+a simple background, the worker crops the face to avoid repeating the pose
+and held objects. Check the portrait preview after choosing a candidate.
+
+Each batch shuffles 15 poses. Every three draws include a close-up, a mid shot
+and a full-body view. Each group of five asks for three views at the reference
+age, one younger and one older. Prompts ask for open eyes and mix everyday
+poses with dancing, stage costumes and, for adult women, beachwear. Review
+the results for identity drift and discard poor matches before training.
+When the portrait sent to Krea is black and white, including RGB scans with
+a faint paper tint, new views cycle through black and white, light tint,
+muted color, natural color and vivid color. The color prompts name contrasting
+background and clothing hues up front, and the worker adjusts saturation on
+the training copies. Filling
+missing slots starts from the number of saved candidates. Removing a candidate
+during a fill leaves both the pose and color sequences moving forward. Existing images
+and the chosen reference stay unchanged.
+
+Select 5–50 reviewed images for a
 character, then choose **Caption selected images and prepare training**. Standard
 book/style LoRAs still require 30–50 images. Captions remain editable before
 **Train LoRA** submits training.

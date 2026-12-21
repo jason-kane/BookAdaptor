@@ -1,5 +1,7 @@
 """Character adapters must stay book/character scoped through rendering and training."""
 import json
+import random
+from itertools import islice
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -240,7 +242,7 @@ def test_character_candidates_and_wizard_exclude_other_characters_and_book_sourc
         wizard.save_source_selection(chapter, {'character_tag': 'Alice'}, MultiDict([('source_images', bob)]))
 
 
-@pytest.mark.parametrize('action', ['view', 'choose', 'train'])
+@pytest.mark.parametrize('action', ['view', 'choose', 'choose_training_portrait', 'train'])
 def test_character_page_filters_display_and_rejects_foreign_image_posts(tmp_path, monkeypatch, action):
     import ast
     from flask import Flask, request
@@ -270,7 +272,9 @@ def test_character_page_filters_display_and_rejects_foreign_image_posts(tmp_path
 
 
 def test_training_prompt_set_varies_context_without_repeating_or_drifting_identity():
-    prompts = [loras.training_view_prompt('A traveler', index) for index in range(50)]
+    views = loras.training_views({}, rng=random.Random(3))
+    prompts = [loras.training_view_prompt('A traveler', index, view=view, age=age)
+               for index, (view, age) in enumerate(islice(views, 50))]
     assert len(set(prompts)) == 50
     assert all('entire head in frame' in prompt for prompt in prompts)
     first_batch = prompts[:30]
@@ -285,8 +289,9 @@ def test_training_prompt_set_varies_context_without_repeating_or_drifting_identi
     for prompt in prompts:
         assert prompt.startswith('Depict exactly one individual, appearing exactly once in one continuous scene.')
         assert 'same target individual from Picture 1' in prompt
-        assert 'The target is described as: A traveler.' in prompt
-        assert 'Preserve facial structure, age, body proportions' in prompt
+        assert prompt.index('one uninterrupted frame') < prompt.index('A traveler.')
+        assert 'Preserve facial structure, body proportions' in prompt
+        assert 'Both eyes are naturally open' in prompt and 'irises, pupils' in prompt
         assert 'permanent or essential' in prompt
         assert 'do not add clothing to an unclothed animal or creature' in prompt
         assert 'one camera and one uninterrupted frame' in prompt
@@ -338,8 +343,131 @@ def test_delete_training_candidate_is_character_scoped(tmp_path, monkeypatch, ow
 
 
 def test_training_reference_description_cannot_add_extra_framing_or_paragraphs():
-    prompt = loras.training_view_prompt('A traveler.\n\nReference design: A full-body reference.', 0)
+    prompt = loras.training_view_prompt('A traveler.\n\nReference design: A full-body reference.', 0,
+                                        view=loras.TrainingView('a face close-up'))
     assert '\n' not in prompt
-    assert 'the single camera view specified next controls this image' in prompt
+    assert prompt.index('a face close-up') < prompt.index('A full-body reference.')
     assert 'one camera and one uninterrupted frame showing a face close-up' in prompt
     assert 'character sheets, turnarounds, split screens' in prompt
+
+
+def test_training_views_shuffle_poses_and_distribute_age_and_framing():
+    character = {'age': 'old', 'gender': 'female'}
+    def sample(seed):
+        return list(islice(loras.training_views(character, rng=random.Random(seed)), 30))
+
+    draws = sample(42)
+    assert draws != sample(43)
+    for start in (0, 15):
+        assert len({view.pose for view, _ in draws[start:start + 15]}) == 15
+    for start in range(0, 30, 3):
+        poses = [view.pose for view, _ in draws[start:start + 3]]
+        assert sum('face close-up' in pose for pose in poses) == 1
+        assert sum('full-body' in pose for pose in poses) == 1
+    for start in range(0, 30, 5):
+        assert sorted(age for _, age in draws[start:start + 5]) == ['older', 'reference', 'reference', 'reference', 'younger']
+    description = 'An elderly woman with white hair and a permanent birthmark.'
+    prompts = [loras.training_view_prompt(description, slot, view=view, age=age, adult=True)
+               for slot, (view, age) in enumerate(draws)]
+    assert all(description in prompt and 'hands empty' in prompt for prompt in prompts)
+    for phrase in ('waving', 'pointing', 'walking', 'arms folded', 'striding', 'leaning forward',
+                   'bikini', 'dancing', 'balancing', 'noticeably younger', 'noticeably older'):
+        assert any(phrase in prompt for prompt in prompts[:15])
+    for prompt in prompts:
+        if 'bikini' in prompt:
+            assert 'sunny beach' in prompt and 'reference outfit' not in prompt
+        if 'noticeably' in prompt:
+            assert 'clearly adult' in prompt
+
+
+def test_alternate_costume_drops_ordinary_outfit_but_keeps_essential_traits():
+    description = ('An elderly woman. She wears an apron as part of her everyday house attire. '
+                   'She wears her white hair in braids. She wears a permanent silver ring.')
+    ordinary = loras.TrainingView('a waist-up view, waving')
+    theatrical = loras.TrainingView('a waist-up view, bowing', 'A sparkling stage costume catches the light.')
+    assert 'apron' in loras.training_view_prompt(description, 0, view=ordinary)
+    for view, index in [(theatrical, 0), (ordinary, 1)]:
+        prompt = loras.training_view_prompt(description, index, view=view)
+        assert 'apron' not in prompt
+        assert 'white hair in braids' in prompt and 'permanent silver ring' in prompt
+
+
+@pytest.mark.parametrize('age', ['child', '', None])
+def test_age_variation_stays_in_life_stage_without_adult_wardrobe(age):
+    views = loras.training_views({'age': age, 'gender': 'female'}, rng=random.Random(3))
+    for view, variation in islice(views, 15):
+        prompt = loras.training_view_prompt('A traveler', 0, view=view, age=variation)
+        assert 'bikini' not in prompt
+        if variation != 'reference':
+            assert 'within the same life stage' in prompt
+
+
+def test_training_reference_preserves_face_and_excludes_lap_and_held_objects(tmp_path):
+    from PIL import Image
+    source = tmp_path / 'chosen.png'
+    temporary = tmp_path / 'training.png'
+    reference = Image.new('RGB', (400, 600), 'white')
+    reference.paste('blue', (155, 120, 245, 215))
+    reference.paste('red', (100, 260, 300, 420))
+    reference.save(source)
+    original = source.read_bytes()
+    loras._prepare_training_reference(source, temporary)
+    with Image.open(temporary) as portrait:
+        assert portrait.getpixel((portrait.width // 2, portrait.height // 2)) == (0, 0, 255)
+        assert {color for _, color in portrait.getcolors()} == {(255, 255, 255), (0, 0, 255)}
+    assert source.read_bytes() == original
+
+
+def test_training_does_not_crop_an_unreliable_off_center_reference(tmp_path):
+    from PIL import Image
+    source = tmp_path / 'chosen.png'
+    temporary = tmp_path / 'training.png'
+    reference = Image.new('RGB', (400, 600), 'white')
+    reference.paste('blue', (40, 80, 250, 365))
+    reference.save(source)
+    loras._prepare_training_reference(source, temporary)
+    assert temporary.read_bytes() == source.read_bytes()
+
+
+def test_portrait_crop_includes_chin_in_a_waist_up_reference():
+    from PIL import Image
+    from artifact_editor.characters.portraits import portrait_crop
+    reference = Image.new('RGB', (384, 576), 'white')
+    reference.paste('blue', (124, 32, 260, 240))
+    portrait = portrait_crop(reference)
+    assert portrait.height == portrait.width < reference.width
+    assert (136 * 208, (0, 0, 255)) in portrait.getcolors()
+
+
+def test_training_portrait_survives_candidate_deletion_and_resets_independently(tmp_path, monkeypatch):
+    from flask import Flask, g
+    from PIL import Image
+    from artifact_editor.characters import views
+    import const
+
+    monkeypatch.setattr(const, 'LIBRARY_DIR', str(tmp_path))
+    chapter = SimpleNamespace(bookdir='Writer/Book', kwargs={})
+    source = tmp_path / chapter.bookdir / 'source' / loras.candidate_prefix('Alice') / 'candidate.png'
+    source.parent.mkdir(parents=True)
+    Image.new('RGB', (128, 128), 'blue').save(source)
+    main = tmp_path / chapter.bookdir / 'characters/Alice.png'
+    main.parent.mkdir()
+    Image.new('RGB', (128, 128), 'green').save(main)
+    original = main.read_bytes()
+    monkeypatch.setattr(views.characters, 'get_book_character', lambda *_: {'tag': 'Alice'})
+    monkeypatch.setattr(views, 'url_for', lambda *args, **kwargs: '/lora')
+    app = Flask(__name__)
+    data = {'action': 'choose_training_portrait', 'reference': loras.candidate_prefix('Alice') + source.name}
+    with app.test_request_context('/', method='POST', data=data):
+        g.chapter = chapter
+        assert views.character_lora('Alice').status_code == 302
+    expected = source.read_bytes()
+    source.unlink()
+    portrait = loras.training_portrait_path(chapter, 'Alice')
+    assert portrait.read_bytes() == expected
+    assert not loras.training_portrait_path(chapter, 'Bob').exists()
+    with app.test_request_context('/', method='POST', data={'action': 'reset_training_portrait'}):
+        g.chapter = chapter
+        assert views.character_lora('Alice').status_code == 302
+    assert not portrait.exists()
+    assert main.read_bytes() == original
