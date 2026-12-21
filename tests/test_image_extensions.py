@@ -322,16 +322,21 @@ def test_extension_template_uses_reference_frame_and_transform_without_prompt_re
         assert nodes[target]['inputs'][socket]['link'] == identity
 
 
-def test_extension_controls_render_with_phrase_ownership(chapter):
+@pytest.mark.parametrize('count', [1, 4, 5, 6])
+def test_extension_controls_render_with_phrase_ownership(chapter, count):
     extension = extensions.add_extension(chapter, 0, 'Cut to Bob.')
+    soup = chapter.get_xml()
+    for i in range(1, count):
+        soup.find('image', index='8').insert_before(soup.new_tag('image', index=str(10 + i), sequence_parent='4'))
     app = Flask(__name__, template_folder=str(ROOT / 'src/artifact_editor/chapter/templates'))
     app.jinja_env.globals.update(url_for=lambda *args, **kwargs: '/action', websocket_url=lambda: '/ws')
     chapter.kwargs = {}
     with app.app_context():
         rendered = render_template('chapter_timeline_image_editor.html', chapter=chapter,
             image=extension, sequence_segments=extensions.sequence_outline(chapter, extension),
-            thumbnails=[], preview_version='1', timing=None)
+            preferred_extensions=5, thumbnails=[], preview_version='1', timing=None)
     soup = BeautifulSoup(rendered, 'html.parser')
+    assert ('Consider a new base' in soup.text) == (count >= 5)
     assert soup.find('wa-textarea', attrs={'name': 'extension_prompt'})['value'] == 'Cut to Bob.'
     assert 'Phrases 0–0' in soup.text and 'Phrases 1–2' in soup.text
     assert 'Generate extension image' in soup.text

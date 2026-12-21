@@ -17,7 +17,7 @@ CONFIDENCE = 0.8
 MIN_BEAT_WORDS = 18
 MIN_BEAT_SECONDS = 5
 MIN_INJECTIONS = 3
-MAX_INJECTIONS = 6
+PREFERRED_EXTENSIONS = 5
 FIELDS = ('description', 'setting', 'workflow_image_template', 'sequence_parent',
           'sequence_seed', 'extension_prompt', 'extension_seed',
           'extension_source_frame', 'extension_source_image')
@@ -54,7 +54,9 @@ def _seed(value):
 
 
 def _sequence_limit(seed):
-    return MIN_INJECTIONS + _seed(str(seed)) % (MAX_INJECTIONS - MIN_INJECTIONS + 1)
+    # Keep the original four seed buckets so existing 3–5 shot cut points
+    # stay put when audio timing is recalculated. Only shorten the sixes.
+    return min(PREFERRED_EXTENSIONS, MIN_INJECTIONS + _seed(str(seed)) % 4)
 
 
 def _evidence_tokens(value):
@@ -380,7 +382,7 @@ def configure_sequences(soup, new_indices=()):
     """Configure only untouched automatic slots, including new audio subdivisions.
 
     Saved assets and user changes are fixed. Seeds choose repeatable sequence
-    lengths of three through six injections, then re-establish the composition.
+    lengths of three through five injections, then re-establish the composition.
     """
     new_indices = set(map(str, new_indices))
     root, scene, count, limit = None, None, 0, 0

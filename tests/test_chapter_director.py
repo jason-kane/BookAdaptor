@@ -3111,6 +3111,24 @@ def test_focused_character_edit_array_is_limited_to_visible_cast(director, monke
             assert set(fields) == {'animation_prompt'}
 
 
+def test_director_prefers_five_and_counts_extensions_outside_review_batch(director, monkeypatch):
+    module, chapter, _ = director
+    continuity = continuity_module(module, monkeypatch)
+    chapter.soup = BeautifulSoup('<chapter><paragraph>' + ''.join(
+        f'<image index="{i}"/><phrase>They talked together.</phrase>' for i in range(7)
+    ) + '</paragraph></chapter>', 'xml')
+    for i in range(1, 7):
+        module.apply_structure(chapter.soup, chapter.soup.find('image', index=str(i)), injection(i - 1))
+    plan = module.plan_snapshot(chapter, {})
+    batches = continuity.continuity_batches(plan)
+    assert len(batches) == 2
+    for prompt in (module.review_batches('They talked together.', {}, plan)[0]['prompt'],
+                   batches[0]['prompt'], batches[1]['prompt']):
+        assert 'Aim for 5 or fewer extensions per base' in prompt
+        assert '"sequence_extension_count": 6' in prompt
+    assert all('sequence_extension_count' not in shot for shot in plan['shots'])
+
+
 def test_director_limits_combined_joins_and_keeps_independent_shots(director):
     module, chapter, _ = director
     chapter.soup = BeautifulSoup('<chapter><paragraph>' + ''.join(

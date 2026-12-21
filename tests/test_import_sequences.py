@@ -204,13 +204,13 @@ def test_sequence_caps_and_seeds_are_repeatable_for_a_long_stable_scene(chapter)
     images = soup.find_all('image')
     bases = [i for i in images if not i.get('sequence_parent')]
     lengths = [len(soup.find_all('image', sequence_parent=i['index'])) for i in bases]
-    assert all(3 <= n <= 6 for n in lengths[:-1])
+    assert all(3 <= n <= 5 for n in lengths[:-1])
     before = str(soup)
     sequences.configure_sequences(soup)
     assert str(soup) == before
 
 
-def test_long_scene_can_use_six_injections_before_resetting(chapter):
+def test_long_scene_resets_after_at_most_five_injections(chapter):
     soup = chapter.get_xml()
     for i in range(7, 64):
         p = soup.new_tag('phrase', index=str(i), section_type='chapter_text', duration='5', frames='120')
@@ -221,8 +221,23 @@ def test_long_scene_can_use_six_injections_before_resetting(chapter):
         for row in json.loads(prompt.split('Source phrases:\n')[-1])]})
     groups = [len(soup.find_all('image', sequence_parent=i['index']))
               for i in soup.find_all('image') if not i.get('sequence_parent')]
-    assert max(groups) == 6
-    assert all(n <= 6 for n in groups)
+    assert max(groups) == 5
+
+
+def test_shorter_target_keeps_generated_six_extension_sequence_intact(chapter, monkeypatch):
+    soup = chapter.get_xml()
+    for phrase in soup.find_all('phrase'):
+        phrase['duration'] = '5'
+    with monkeypatch.context() as legacy:
+        legacy.setattr(sequences, '_sequence_limit', lambda seed: 6)
+        sequences.plan_import_sequences(chapter, 'legacy', request=lambda _: {'beats': [
+            beat(chapter, i, same=i != 0) for i in range(7)]})
+    assert len(soup.find_all('image', sequence_parent=True)) == 6
+    for image in soup.find_all('image'):
+        image['src'] = f"{image['index']}.png"
+    before = str(soup)
+    sequences.configure_sequences(soup)
+    assert str(soup) == before
 
 
 def test_pacing_combines_same_scene_micro_beats_using_actual_speech_time(chapter):

@@ -1,4 +1,5 @@
 """Review a complete chapter's visual plan before spending on stills or video."""
+from collections import Counter
 from copy import copy, deepcopy
 from difflib import SequenceMatcher
 import json
@@ -9,6 +10,8 @@ import uuid
 
 from bs4 import BeautifulSoup
 
+from artifact_editor.images.import_sequences import PREFERRED_EXTENSIONS
+
 
 IMAGE_FIELDS = {
     'description', 'setting', 'tod', 'camera', 'scene_characters', 'focus_character',
@@ -17,9 +20,11 @@ IMAGE_FIELDS = {
 }
 MAX_DIRECTOR_EXTENSIONS = 10
 SEQUENCE_GUIDANCE = (
-    'Prefer short groups with independent base images at natural cuts. '
-    f'Each base may own at most {MAX_DIRECTOR_EXTENSIONS} extensions, including holds and '
-    'all children of an adopted base. Keep a new independent base before exceeding this limit. '
+    f'Aim for {PREFERRED_EXTENSIONS} or fewer extensions per base. Prefer a fresh independent '
+    'base at a natural cut before exceeding that target. Go longer only for continuous action '
+    'that needs the same frame. Use sequence_extension_count for the whole group, including '
+    'holds. Count proposed joins, including the adopted base and all its children. '
+    f'Each base may own at most {MAX_DIRECTOR_EXTENSIONS} extensions. '
     'Preserve continuity across independent shots using the same cast, setting and props.\n'
 )
 STRUCTURE_KEY = '__director_structure__'
@@ -480,6 +485,9 @@ def plan_snapshot(chapter, character_tags, plot_outline=(), *, image_indices=Non
 
 def review_prompt(source, catalog, plan):
     from artifact_editor.genres import prompt_guidance
+    # Scoped batches already carry chapter-wide counts, including offscreen shots.
+    if 'context_shots' not in plan:
+        plan = dict(plan, shots=shots_with_sequence_counts(plan['shots']))
     return '''You are the director reviewing a chapter BEFORE image/video generation.
 Also return sound_events: a sparse list of exact source_quote markers for distinct audible
 story events in these shots. Mark only events worth a sound effect, not ordinary dialogue,
@@ -635,6 +643,13 @@ using the stable catalog tags rather than editing the book-wide catalog.
 ''' + prompt_guidance(plan.get('genres', [])) + '''SOURCE TEXT:\n''' + source + '\nCHARACTER CATALOG:\n' + json.dumps(catalog, ensure_ascii=False) + '\nVISUAL PLAN:\n' + json.dumps(plan, ensure_ascii=False) + '\nSIMILAR ANIMATION CANDIDATES (check event timing and repetition):\n' + json.dumps(animation_repetition_candidates(plan))
 
 
+def shots_with_sequence_counts(shots):
+    """Count before batching, without changing the saved review baseline."""
+    counts = Counter(shot['sequence_parent'] for shot in shots if shot.get('sequence_parent') is not None)
+    return [dict(shot, sequence_extension_count=counts[shot.get('sequence_parent') or shot['index']])
+            for shot in shots]
+
+
 def review_batches(source, catalog, plan, *, max_bytes=REVIEW_PROMPT_BYTES, fits_prompt=None):
     """Bound detailed reviews without truncating source or any editable shot field.
 
@@ -648,7 +663,7 @@ def review_batches(source, catalog, plan, *, max_bytes=REVIEW_PROMPT_BYTES, fits
         return [dict(prompt=full, targets={
             'image': {shot['index'] for shot in plan['shots']},
             'scene': {scene['index'] for scene in plan['scenes']}})]
-    shots = plan['shots']
+    shots = shots_with_sequence_counts(plan['shots'])
     candidates = animation_repetition_candidates(plan)
     by_index = {shot['index']: shot for shot in shots}
     positions = {shot['index']: position for position, shot in enumerate(shots)}
@@ -691,7 +706,7 @@ def review_batches(source, catalog, plan, *, max_bytes=REVIEW_PROMPT_BYTES, fits
         context = {shot['index']: {
             'index': shot['index'], 'narration_position': positions[shot['index']],
             'source_passage': shot.get('source_passage', ''),
-            **{key: shot.get(key) for key in ('scene_index', 'sequence_parent',
+            **{key: shot.get(key) for key in ('scene_index', 'sequence_parent', 'sequence_extension_count',
                 'extension_source_image', 'extension_source_frame', 'source_image')},
             'metadata': {key: shot['metadata'].get(key, '')
                          for key in ('description', 'animation_prompt', 'extension_prompt')},

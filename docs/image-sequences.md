@@ -24,10 +24,14 @@ source scan; when it is missing, import can resolve the illustration adjacent
 to the matching heading in the book's source HTML. It adds a dedicated source-image slot,
 frames the printed title and artwork, and keeps it out of AI animation. Existing
 title selections are preserved; nearby story illustrations are not substitutes.
-Import resets the view after three through six injections. Director may join short
-groups up to ten extensions per base, counting holds and all children of a merged
-base. Existing longer groups and manual editing remain available. Saved seeds
-make these sequence-length choices repeatable.
+Import starts a fresh base after three to five extensions in a stable scene.
+Saved seeds make those cuts repeatable. Director aims for **five or fewer
+extensions per base** to limit how far a redraw can propagate. The count excludes
+the original base and includes holds, branches and every image in a group being
+adopted. Continuous action can justify a longer sequence, up to Director's
+existing limit of ten extensions. At five extensions the image editor suggests
+a new base at the next cut. This suggestion leaves existing sequences and
+manual editing available.
 
 A pacing pass combines closely related micro-beats, using a word budget before
 audio exists and actual speech timing afterward. Real scene changes, source

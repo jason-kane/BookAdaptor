@@ -646,6 +646,7 @@ def timeline_image_editor(image_index):
         })
 
     from artifact_editor.images.extensions import sequence_outline, is_stale, source_choices, branch_segments
+    from artifact_editor.images.import_sequences import PREFERRED_EXTENSIONS
     from artifact_editor.images.recent_frames import recent_frame_choices
 
     from .sound_effects import missing_sounds
@@ -655,6 +656,7 @@ def timeline_image_editor(image_index):
         image=image,
         missing_sound_effects=missing_sounds(g.chapter, image),
         sequence_segments=sequence_outline(g.chapter, image),
+        preferred_extensions=PREFERRED_EXTENSIONS,
         injection_source_choices=(source_choices(g.chapter, image) if image.has_attr('sequence_parent') else []),
         extension_stale=is_stale(g.chapter, image),
         redraw_extensions_required=len(branch_segments(g.chapter, image)) > 1,

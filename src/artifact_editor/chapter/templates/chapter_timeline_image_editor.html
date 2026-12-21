@@ -4,6 +4,10 @@
     {% if sequence_segments|default([])|length > 1 %}
     <nav class="wa-stack wa-gap-xs" aria-label="Image sequence segments">
         <strong>Image {{ image.get('sequence_parent', image['index']) }} sequence</strong>
+        {% set extension_count = sequence_segments|length - 1 %}
+        {% if preferred_extensions is defined and extension_count >= preferred_extensions %}
+        <small>This sequence has {{ extension_count }} extensions. Consider a new base at the next cut to limit redraws.</small>
+        {% endif %}
         <div class="wa-cluster">
         {% for segment in sequence_segments %}
             <a href="#image=image+{{ segment.image['index'] }}"{% if segment.image['index'] == image['index'] %} aria-current="true"{% endif %}>
