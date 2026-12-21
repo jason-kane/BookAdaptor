@@ -29,7 +29,12 @@ def _api_url(service="llama") -> str:
 def _model_name(service):
     if service == "llama_context":
         return os.environ.get("LLAMA_CONTEXT_MODEL_NAME", MODEL_NAME)
-    return MODEL_NAME
+    return vision_model_name()
+
+
+def vision_model_name() -> str:
+    """The alias the vision Llama service was started with (LLAMA_VISION_MODEL_NAME)."""
+    return os.environ.get("LLAMA_VISION_MODEL_NAME") or MODEL_NAME
 
 
 def _thinking_options(budget):

@@ -73,6 +73,14 @@ services:
       - LLAMA_CONTEXT_MODEL_DIR=${LLAMA_CONTEXT_MODEL_DIR:-./comfy/ComfyUI/models/text_encoders}
       - LLAMA_CONTEXT_ARGS=${LLAMA_CONTEXT_ARGS:-}
       - LLAMA_CONTEXT_IMAGE=${LLAMA_CONTEXT_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda}
+      # Home's Compose launches must retain the selected vision model.
+      - LLAMA_VISION_MODEL_PATH=${LLAMA_VISION_MODEL_PATH:-/models/Qwen_Qwen3.5-9B-Q5_K_M.gguf}
+      - LLAMA_VISION_MMPROJ_PATH=${LLAMA_VISION_MMPROJ_PATH:-/models/mmproj-Qwen3.5-9B-f16.gguf}
+      - LLAMA_VISION_MODEL_NAME=${LLAMA_VISION_MODEL_NAME:-Qwen3.5-9B}
+      - LLAMA_VISION_MODEL_DIR=${LLAMA_VISION_MODEL_DIR:-./comfy/ComfyUI/models/text_encoders}
+      - LLAMA_VISION_CONTEXT_SIZE=${LLAMA_VISION_CONTEXT_SIZE:-16384}
+      - LLAMA_VISION_ARGS=${LLAMA_VISION_ARGS:-}
+      - LLAMA_VISION_IMAGE=${LLAMA_VISION_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda}
     networks:
       - home-network
 
@@ -329,6 +337,7 @@ services:
       - LLAMA_API_URL=http://llama:8080
       - LLAMA_CONTEXT_API_URL=http://llama_context:8080
       - LLAMA_CONTEXT_MODEL_NAME=${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}
+      - LLAMA_VISION_MODEL_NAME=${LLAMA_VISION_MODEL_NAME:-Qwen3.5-9B}
       - PGHOST=postgres
       - CHAPTER_STORAGE=postgres
       - ELEVENLABS_MODEL_ID=${ELEVENLABS_MODEL_ID:-eleven_v4}
@@ -388,32 +397,21 @@ services:
   llama:
     profiles: ["llama"]
     container_name: llama-vision
-    image: ghcr.io/ggml-org/llama.cpp:server-cuda
-    command:
-      - "--model"
-      - "/models/Qwen_Qwen3.5-9B-Q5_K_M.gguf"
-      - "--mmproj"
-      - "/models/mmproj-Qwen3.5-9B-f16.gguf"
-      - "--alias"
-      - "Qwen3.5-9B"
-      - "--host"
-      - "0.0.0.0"
-      - "--port"
-      - "8080"
-      - "--n-gpu-layers"
-      - "99"
-      - "--ctx-size"
-      - "16384"
-      - "--parallel"
-      - "1"
-      - "--sleep-idle-seconds"
-      - "10"
-      - "--reasoning-budget"
-      - "1024"
-      - "--reasoning-budget-message"
-      - "The reasoning budget is finished. Produce the final response now."
+    image: ${LLAMA_VISION_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda}
+    # LLAMA_VISION_* swaps the vision model (for example Qwen4-35B-A3B with
+    # LLAMA_VISION_ARGS="--n-cpu-moe 99"); see docs/vision-models.md.
+    command: >-
+      --model "${LLAMA_VISION_MODEL_PATH:-/models/Qwen_Qwen3.5-9B-Q5_K_M.gguf}"
+      --mmproj "${LLAMA_VISION_MMPROJ_PATH:-/models/mmproj-Qwen3.5-9B-f16.gguf}"
+      --alias "${LLAMA_VISION_MODEL_NAME:-Qwen3.5-9B}"
+      --host 0.0.0.0 --port 8080 --n-gpu-layers 99
+      --ctx-size ${LLAMA_VISION_CONTEXT_SIZE:-16384}
+      --parallel 1 --sleep-idle-seconds 10
+      --reasoning-budget 1024
+      --reasoning-budget-message "The reasoning budget is finished. Produce the final response now."
+      ${LLAMA_VISION_ARGS:-}
     volumes:
-      - ./comfy/ComfyUI/models/text_encoders:/models:ro
+      - "${LLAMA_VISION_MODEL_DIR:-./comfy/ComfyUI/models/text_encoders}:/models:ro"
     deploy:
       resources:
         reservations:
@@ -526,6 +524,7 @@ services:
       - LLAMA_API_URL=http://llama:8080
       - LLAMA_CONTEXT_API_URL=http://llama_context:8080
       - LLAMA_CONTEXT_MODEL_NAME=${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}
+      - LLAMA_VISION_MODEL_NAME=${LLAMA_VISION_MODEL_NAME:-Qwen3.5-9B}
       - PGHOST=postgres
       - CHAPTER_STORAGE=postgres
       - ELEVENLABS_MODEL_ID=${ELEVENLABS_MODEL_ID:-eleven_v4}

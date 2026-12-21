@@ -15,7 +15,7 @@ def test_caption_worker_keeps_successes_and_retries_missing_only(tmp_path, monke
     draft.update(caption_job_id='job', caption_state='queued')
     wizard.save(book, draft)
     completion = Mock(return_value=['A black ink illustration of a tree.', RuntimeError('temporary error')])
-    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=completion))
+    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=completion, vision_model_name=lambda: 'Qwen4-35B-A3B'))
     task = {'job_id': 'job', 'bookdir': book.bookdir, 'draft_id': draft['id']}
     import pytest
     with pytest.raises(RuntimeError, match='Some images'):
@@ -24,6 +24,7 @@ def test_caption_worker_keeps_successes_and_retries_missing_only(tmp_path, monke
     assert saved['caption_state'] == 'failed'
     assert saved['images'][0]['caption_generated'] is True
     assert saved['images'][0]['caption'].startswith('bookink, ')
+    assert saved['images'][0]['caption_source'] == 'Qwen4-35B-A3B'
     assert not saved['images'][1].get('caption_generated')
     completion.return_value = ['bookink, an ink illustration of a bird.']
     captions.run_job(None, task)
@@ -42,7 +43,7 @@ def test_stale_caption_job_cannot_overwrite_new_draft(tmp_path, monkeypatch):
     draft['caption_job_id'] = 'new-job'
     wizard.save(book, draft)
     completion = Mock()
-    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=completion))
+    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=completion, vision_model_name=lambda: 'Qwen4-35B-A3B'))
     captions.run_job(None, {'job_id': 'old-job', 'bookdir': book.bookdir, 'draft_id': draft['id']})
     completion.assert_not_called()
 
@@ -78,7 +79,7 @@ def test_removed_image_result_is_ignored_during_caption_generation(tmp_path, mon
         current = wizard.load(book, draft['id'])
         wizard.remove_image(book, current, 'b', MultiDict(), {})
         return ['ink, a tree', RuntimeError('image removed during inference')]
-    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=generate))
+    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=generate, vision_model_name=lambda: 'Qwen3.5-9B'))
     captions.run_job(None, {'job_id': 'job', 'bookdir': book.bookdir, 'draft_id': draft['id']})
     saved = wizard.load(book, draft['id'])
     assert saved['caption_state'] == 'complete'
@@ -103,7 +104,7 @@ def test_wand_regenerates_only_target_with_lora_then_character_tokens(tmp_path, 
     assert queued['images'][0]['caption_generated'] is False
     assert queued['images'][1]['caption_generated'] is True
     completion = Mock(return_value=['A boy in a line drawing.'])
-    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=completion))
+    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=completion, vision_model_name=lambda: 'Qwen4-35B-A3B'))
     task = push.call_args.args[2]
     assert task['image_ids'] == ['a']
     captions.run_job(None, task)
@@ -157,7 +158,7 @@ def test_bulk_captioning_skips_finished_and_manual_but_includes_character_only_e
     task = push.call_args.args[2]
     assert task['image_ids'] == ['untouched', 'tagged']
     complete = Mock(return_value=['A landscape.', 'A boy.'])
-    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=complete))
+    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completions=complete, vision_model_name=lambda: 'Qwen3.5-9B'))
     captions.run_job(None, task)
     saved = wizard.load(book, draft['id'])
     assert saved['images'][1]['caption'] == '[DENSLOW] [Tip] A boy.'
