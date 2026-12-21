@@ -1221,6 +1221,22 @@ def minimax_reference_sheet(character_tag):
     return send_file(path, mimetype='image/png')
 
 
+@bp.get('/<character_tag>/lora/adapters/<filename>/sample.png')
+def character_lora_sample(character_tag, filename):
+    """An image rendered with one of this character's adapters."""
+    from . import adapters
+    if characters.get_book_character(g.chapter, character_tag) is None:
+        abort(404)
+    try:
+        adapters.require(g.chapter, character_tag, filename)
+    except ValueError:
+        abort(404)
+    path = adapters.sample_path(g.chapter, character_tag, filename, sheet=request.args.get('sheet') == '1')
+    if path is None:
+        abort(404)
+    return send_file(path, mimetype='image/png', max_age=0)
+
+
 @bp.delete('/<character_tag>/lora/images/<path:filename>')
 def delete_character_lora_image(character_tag, filename):
     """Delete only a review candidate owned by this character."""
@@ -1339,6 +1355,14 @@ def character_lora(character_tag):
                 lora_captioning.enqueue(g.chapter, draft['id'])
                 return redirect(url_for('library.book.lora_creation_wizard',
                                         author=g.chapter.author.name, title=g.chapter.title, draft=draft['id'], step=3))
+            if action in ('delete_adapter', 'adapter_sample'):
+                from . import adapters
+                filename = request.form.get('adapter', '')
+                if action == 'delete_adapter':
+                    adapters.delete(g.chapter, character_tag, filename)
+                else:
+                    adapters.queue_sample(g.chapter, character_tag, filename)
+                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag) + '#active-lora')
             if action == 'adapter':
                 filename = request.form.get('adapter', '')
                 from artifact_editor.loras import catalog
@@ -1364,12 +1388,12 @@ def character_lora(character_tag):
         for draft in drafts if draft.get('filename') and draft.get('completed_at')
     }
     portrait = loras.training_portrait_path(g.chapter, character_tag)
+    from .adapters import entries as adapter_entries
     return render_template('character_lora.html', training_dates=training_dates, chapter=g.chapter, author=g.chapter.author,
                            portrait_version=portrait.stat().st_mtime_ns if portrait.is_file() else None,
                            title=g.chapter.title, section='characters', character=character,
                            character_tag=character_tag, images=lora_dataset.images(g.chapter, character_tag, character),
                            generated=set(loras.candidates(g.chapter, character_tag)),
-                           adapters=[item for item in catalog('krea2') if item.get('bookdir') == str(g.chapter.bookdir)
-                                     and item.get('character_tag') == character_tag],
+                           adapters=adapter_entries(g.chapter, character_tag, character),
                            drafts=drafts, error=error, job_id=job_id, dataset_size=lora_dataset.size(character),
                            dataset_configured=lora_dataset.configured(character))

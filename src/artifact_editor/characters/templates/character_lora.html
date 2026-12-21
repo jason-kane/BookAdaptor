@@ -16,6 +16,15 @@
 .character-queues #cpu-job-queue { order:-1; }
 .character-queues #cpu-job-queue.is-minimized, .character-queues #styler-job-queue.is-minimized { height:auto; }
 .character-queues [data-queue-drag-handle] { cursor:default; }
+.adapter-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:1rem; margin-bottom:1.5rem; }
+.adapter-card { border:1px solid #888; padding:.6rem; display:flex; flex-direction:column; gap:.4rem; }
+.adapter-card.is-active { border:3px solid #3a7; }
+.adapter-card img, .adapter-sample-missing { width:100%; aspect-ratio:2/3; object-fit:contain; background:#eee; }
+.adapter-sample-missing { display:grid; place-content:center; text-align:center; color:#555; border:1px dashed #888; box-sizing:border-box; padding:.5rem; }
+.adapter-card p { margin:0; overflow-wrap:anywhere; }
+.adapter-badge { background:#3a7; color:#fff; padding:0 .4rem; border-radius:.3rem; font-size:.8em; }
+.adapter-actions { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:auto; }
+.adapter-delete { color:#b00; }
 </style>
 {% endblock %}
 {% block body %}
@@ -58,11 +67,30 @@
 <p id="minimax-sheet-live-status" role="status"></p>
 
 {% if character.get('krea2_lora') %}<form method="post"><button type="submit" name="action" value="minimax_sheet">Build or retry MiniMax reference sheets</button></form>{% endif %}
-<h2>Active character LoRA</h2>
-<form method="post"><input type="hidden" name="action" value="adapter">
-<label>Adapter <select name="adapter"><option value="">None</option>
-{% for adapter in adapters %}<option value="{{ adapter.filename }}" {% if character.get('krea2_lora') == adapter.filename %}selected{% endif %}>{{ adapter.name }} · {% if adapter.filename in training_dates %}Trained {{ training_dates[adapter.filename] }}{% else %}Training date unknown{% endif %} · {{ adapter.filename }}</option>{% endfor %}
-</select></label><button type="submit">Use selected adapter</button></form>
+<h2 id="active-lora">Active character LoRA</h2>
+<p>Krea 2 images of {{ character.name }} use the active adapter. Each sample is the front full-body view rendered with that adapter; open it for the full reference sheet.</p>
+{% if adapters %}
+<div class="adapter-grid">
+{% for adapter in adapters %}
+{% set sample_url = url_for('library.book.chapter.characters.character_lora_sample', character_tag=character_tag, filename=adapter.filename, **chapter.kwargs) %}
+<article class="adapter-card{% if adapter.active %} is-active{% endif %}">
+{% if adapter.sample_version %}
+<a href="{{ sample_url }}?sheet={{ 1 if adapter.has_sheet else 0 }}&amp;v={{ adapter.sample_version }}" target="_blank" rel="noopener"><img src="{{ sample_url }}?v={{ adapter.sample_version }}" alt="Sample of {{ character.name }} rendered with {{ adapter.name }}" loading="lazy"></a>
+{% else %}
+<div class="adapter-sample-missing">{% if adapter.sample_state in ('queued', 'running') %}Sample queued{% elif adapter.sample_state == 'failed' %}Sample failed{% if adapter.sample_error %}: {{ adapter.sample_error }}{% endif %}{% else %}No sample yet{% endif %}</div>
+{% endif %}
+<p><strong>{{ adapter.name }}</strong>{% if adapter.active %} <span class="adapter-badge">Active</span>{% endif %}<br>
+<small>{{ 'Trained ' ~ adapter.trained if adapter.trained else 'Training date unknown' }}<br>{{ adapter.filename }}</small></p>
+<form method="post" class="adapter-actions"><input type="hidden" name="adapter" value="{{ adapter.filename }}">
+{% if adapter.active %}<button type="submit" name="action" value="adapter" onclick="this.form.adapter.value=''">Stop using</button>
+{% else %}<button type="submit" name="action" value="adapter">Use this LoRA</button>{% endif %}
+{% if not adapter.sample_version and adapter.draft_id and adapter.sample_state not in ('queued', 'running') %}<button type="submit" name="action" value="adapter_sample">Generate sample</button>{% endif %}
+{% if not adapter.active %}<button type="submit" name="action" value="delete_adapter" class="adapter-delete" onclick='return confirm({{ ("Delete " ~ adapter.name ~ " (" ~ adapter.filename ~ ")? This permanently removes the adapter file, its training run and its sample sheet.")|tojson }})'>Delete</button>{% endif %}
+</form>
+</article>
+{% endfor %}
+</div>
+{% else %}<p>No completed LoRA yet.</p>{% endif %}
 {% if drafts %}<h2>Training drafts</h2><ul>{% for draft in drafts %}<li><a href="{{ url_for('library.book.lora_creation_wizard', author=chapter.author.name, title=chapter.title, draft=draft.id, step=draft.step) }}">{{ draft.name }} · {{ draft.status }}</a></li>{% endfor %}</ul>{% endif %}
 <h2>Review images</h2>
 <p>Each batch shuffles poses, framing and outfits and includes younger and older variations. Choose a clear, front-facing image with open eyes as a training portrait to guide future batches without changing the main character image.</p>
