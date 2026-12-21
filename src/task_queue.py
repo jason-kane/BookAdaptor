@@ -46,7 +46,7 @@ RENDER_ACTIONS = frozenset({
     "chapter_missing_images", "chapter_missing_animations",
     "chapter_missing_characters", "chapter_missing_props", "chapter_add_all",
     "chapter_character_appearances", "chapter_assign_characters", "character_regenerate_audio",
-    "textoviva_one_shot", "textoviva_six_shooter", "textoviva_score", "timeline_redraw_extensions", "book_character_references",
+    "textoviva_one_shot", "textoviva_six_shooter", "textoviva_score", "timeline_redraw_extensions", "book_character_references", "book_cover",
 })
 TAG_QUEUE = "styler_image_tag_jobs"
 PRIORITY_QUEUE = "styler_image_tag_priority_jobs"

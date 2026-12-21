@@ -355,6 +355,7 @@ def run_video_job(client, task):
         "chapter_missing_audio": "Generating missing audio",
         "character_regenerate_audio": "Regenerating character audio",
         "book_character_references": "Preparing missing character references",
+        "book_cover": "Preparing book cover",
         "chapter_missing_props": "Finding missing props",
         "chapter_add_all": "Adding all missing chapter assets",
         "textoviva_one_shot": "Starting One Shot chapter workflow",
@@ -373,6 +374,14 @@ def run_video_job(client, task):
         from artifact_editor.author.author import Author
         from artifact_editor.chapter.chapter import Chapter
         from artifact_editor.video.video import book_to_video
+
+        if task.get("action") == "book_cover":
+            from artifact_editor.book.book import Book
+            from artifact_editor.book.cover_generation import run
+            message = run(Book(Author(task["author"]), task["title"]), task,
+                          lambda percent, detail: report_progress(client, job_id, percent, detail))
+            report_progress(client, job_id, 100, message, "complete")
+            return
 
         chapter = Chapter(
             author=Author(task["author"]),
@@ -811,6 +820,7 @@ def run_video_job(client, task):
             "timeline_image": "Image generation",
             "timeline_redraw_extensions": "Extension redraw",
             "character_image": "Character image generation",
+            "book_cover": "Book cover generation",
             "prop_image": "Prop image generation",
             "chapter_import": "Import phrases",
             "chapter_split_phrases": "Split into phrases",
@@ -2194,6 +2204,19 @@ def source_timings_websocket(ws):
     finally:
         pubsub.close()
         client.close()
+
+
+@sock.route('/book-cover-ws')
+def book_cover_updates(ws):
+    from flask import request
+    from bookadaptor_control import book
+    from artifact_editor.book import cover_generation
+    from artifact_editor.book.lora_live import stream
+    scope = book(request.args.get('author'), request.args.get('title'))
+    client = redis_connection()
+    stream(ws, client, scope.author.name, scope.title, lambda: {
+        'job': cover_generation.status(client, scope), 'draft': cover_generation.draft(scope),
+    })
 
 
 @sock.route('/lora-wizard-ws')

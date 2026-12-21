@@ -14,12 +14,15 @@ from filelock import FileLock
 from .pages import classify, sections_path
 
 
+def chapter_numbers(book):
+    directory = Path(book.bookdir) / 'chapter'
+    return sorted({int(p.name.split('_')[0]) for p in directory.iterdir()
+                      if p.is_dir() and p.name.split('_')[0].isdigit()}) if directory.is_dir() else []
+
+
 def chapters(book):
     from artifact_editor.chapter.chapter import Chapter
-    directory = Path(book.bookdir) / 'chapter'
-    numbers = sorted({int(p.name.split('_')[0]) for p in directory.iterdir()
-                      if p.is_dir() and p.name.split('_')[0].isdigit()}) if directory.is_dir() else []
-    return [Chapter(book.author, book.title, number, 'english') for number in numbers]
+    return [Chapter(book.author, book.title, number, 'english') for number in chapter_numbers(book)]
 
 
 def output_path(book):
