@@ -124,7 +124,7 @@ def headshot(character: Character, chapter, tag):
         "character_name": character.get("name"),
         "description": reference_description(character),
     }))
-    src = url_for("library.book.chapter.characters.headshot", **chapter.kwargs, character_tag=tag)
+    src = url_for("library.book.chapter.characters.reference_image", **chapter.kwargs, character_tag=tag)
     image = (f'<img src="{escape(src)}?v={job_id}" alt="Full-body character image" '
              'style="display:block;width:100%;max-height:600px;object-fit:contain;object-position:left top">'
              if image_path else '<span>No Image</span>')
@@ -789,7 +789,7 @@ def character_data(chapter, character, whole_book=False):
     headshot_fn = reference_image_file(os.path.join(const.LIBRARY_DIR, chapter.chapterdir), character.tag)
     if headshot_fn:
         image_url = url_for(
-            "library.book.chapter.characters.headshot", **chapter.kwargs, character_tag=character.tag,
+            "library.book.chapter.characters.reference_image", **chapter.kwargs, character_tag=character.tag,
         )
         panel_background = (
             "background-image: linear-gradient(rgba(0,0,0,.38), "

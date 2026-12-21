@@ -1,4 +1,5 @@
 import glob
+import hashlib
 from datetime import datetime, timezone
 from html import escape
 import io
@@ -1090,16 +1091,37 @@ def regenerate_headshot(character_tag):
     return htmx.headshot(character_dict, chapter, character_tag), 200
 
 
-# R.%20M.%20Kane/Nessie%20vs%20Navy/characters/Nessie vs Navy/characters/Jim.png
-@bp.route("<character_tag>/headshot.png")
-def headshot(character_tag):
+@bp.get("<character_tag>/reference.png")
+def reference_image(character_tag):
+    """Serve the original, including chapter-specific artwork, for editing."""
     from .references import reference_image_file
     path = reference_image_file(os.path.join(const.LIBRARY_DIR, g.chapter.chapterdir), character_tag)
     if path is None:
         abort(404)
-    return send_from_directory(
-        str(path.parent), path.name,
-    )
+    return send_from_directory(str(path.parent), path.name)
+
+
+@bp.get("<character_tag>/headshot.png")
+def headshot(character_tag):
+    """Use the same identity as the book's Characters tab in every timeline."""
+    from PIL import Image, ImageOps
+    from .portraits import portrait_crop
+    from .references import reference_image_file
+
+    # book.views.characters_panel resolves the book reference through chapter 1.
+    directory = os.path.join(const.LIBRARY_DIR, g.chapter.bookdir, "chapter", "0001")
+    path = reference_image_file(directory, character_tag)
+    if path is None:
+        abort(404)
+    try:
+        with Image.open(path) as original:
+            output = io.BytesIO()
+            thumbnail = ImageOps.fit(portrait_crop(original), (160, 160), Image.Resampling.LANCZOS)
+            thumbnail.save(output, format="PNG")
+    except OSError:
+        abort(404)
+    output.seek(0)
+    return send_file(output, mimetype="image/png", etag=hashlib.sha256(output.getbuffer()).hexdigest())
 
 
 @bp.route('/extract', methods=['POST'])

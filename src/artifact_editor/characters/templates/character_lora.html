@@ -39,7 +39,7 @@
 <p id="training-views-status" role="status">{{ 'Missing images fill automatically. Finished images appear below.' if dataset_configured else 'Choose a LoRA Size to save it for this character and fill the image slots.' }}</p>
 <div class="character-queues">{% include "job-queue.html" %}</div>
 <h2>Chosen identity reference</h2>
-<img src="{{ url_for('library.book.chapter.characters.headshot', character_tag=character_tag, **chapter.kwargs) }}" alt="Chosen character identity" style="max-width:240px;max-height:360px;object-fit:contain">
+<img src="{{ url_for('library.book.chapter.characters.reference_image', character_tag=character_tag, **chapter.kwargs) }}" alt="Chosen character identity" style="max-width:240px;max-height:360px;object-fit:contain">
 <h2>MiniMax reference sheets</h2>
 <p>After character LoRA training completes, a separate sheet is generated with full-body views above distinct close-ups, consistent clothing, even lighting and a neutral background. The single-image identity reference above stays in place.</p>
 <div id="minimax-sheet-preview">

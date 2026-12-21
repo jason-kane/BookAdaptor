@@ -452,7 +452,7 @@ def character_breakdown_old(chapter, image_xml):
             #             image="/{chapterurl}/characters/{character_name}/headshot.png"
             #             label="{character_name} avatar"></wa-avatar>
             headshot_url = url_for(
-                "library.book.chapter.characters.headshot",
+                "library.book.chapter.characters.reference_image",
                 **chapter.kwargs,
                 character_tag=character["tag"]
             )
@@ -542,7 +542,7 @@ def character_breakdown(chapter, image_xml):
             #             image="/{chapterurl}/characters/{character_name}/headshot.png"
             #             label="{character_name} avatar"></wa-avatar>
             headshot_url = url_for(
-                "library.book.chapter.characters.headshot",
+                "library.book.chapter.characters.reference_image",
                 **chapter.kwargs,
                 character_tag=character["tag"]
             )
