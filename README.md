@@ -62,6 +62,51 @@ from the repo directory:
 * TODO: Helper to get all the models ComfyUI needs
 * TODO: Helper to get all the custom nodes we actually use
 
+### Book covers and Krea 2
+
+In **Book → Cover**, select **Analyze book**. The local LLM measures the full
+prompt, reserving room for its answer. If the book fits, it reads the entire
+text in one pass. For longer books it proposes artwork for each chapter, explains
+each choice and combines the proposals into a single description. Expand
+**Why this cover?** to review the rationale and any chapter proposals.
+
+Edit the description and select **Generate artwork**. Krea 2 uses the book’s
+catalog style to create a square illustration without lettering. You can also
+upload artwork or select **Choose from Source** and then **Preview as cover**.
+
+Edit **Title** and **Author** independently, leaving either blank to omit it.
+**Add lettering** runs a separate Qwen Image 2.1 image-to-image pass on the
+artwork. Check the spelling in the preview. Each retry uses the original art
+and keeps previous versions in Source. Drag the vertical divider to compare
+the plain artwork on the left with the lettered cover on the right. The links
+below the preview open each version at full size.
+
+**Save cover** saves the pair together regardless of the divider position.
+The library and author pages use the lettered image in `cover.png` as the
+thumbnail. Krea 2 uses the linked plain artwork in Source for style guidance.
+When there is only plain artwork, it serves both purposes.
+Square images fit the library tile without cropping.
+
+The **Chapters** tab uses the saved cover with the chapter number added locally,
+such as “Chapter 12”. Custom thumbnails take priority. With **Meta → Vignette
+Chapters** enabled, use **Cover → Chapter covers** to illustrate one chapter
+or all missing covers. Krea 2 uses the original book artwork as a style reference
+and illustrates a scene or motif from that chapter’s text. The app typesets the
+chapter title separately, so renaming a chapter updates its label immediately.
+Until generation finishes, the title appears over available chapter or book art.
+Browsing the book never starts generation.
+
+**Use cover as Krea 2 style reference** starts on for newly selected images.
+For an existing cover, enable it and save to opt in. It applies to new Krea 2
+stills and character references alongside the text style and character LoRAs.
+Automatic thumbnails, style samples, training views and video workflows are excluded.
+
+For local style guidance, install
+[`krea2_style_reference.safetensors`](https://huggingface.co/Comfy-Org/Krea-2/blob/main/loras/krea2_style_reference.safetensors)
+in `comfy/ComfyUI/models/loras/`. Workflows use a copy of the cover named by
+its content in ComfyUI’s input directory so exported workflows retain their
+original artwork after a cover change.
+
 ## Building/Updating ComfyUI Frontend
 
 This kind of sucks.  Sorry.  The ComfyUI Frontend needs patching to behave nicely as a UI for modifying/running ComfyUI workflows.

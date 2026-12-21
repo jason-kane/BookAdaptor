@@ -91,6 +91,7 @@
                     <img loading="lazy" src="{{ url_for('library.book.source_file', author=author.name, title=title, file=image) }}" alt="{{ image }}" style="width: 100%; height: 180px; object-fit: contain; background: var(--wa-color-surface-lowered)">
                 </a>
                 <figcaption style="overflow-wrap: anywhere">{{ image }}</figcaption>
+                <wa-button size="small" type="button" data-cover-source="{{ image }}">Preview as cover</wa-button>
                 {% with citation_file=image, citation_values=citations[image] %}
                 {% include 'book_source_citation.html' %}
                 {% endwith %}

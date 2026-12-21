@@ -59,7 +59,7 @@ def test_book_tabs_load_chapters_metadata_and_character_panel(book_ui):
     response = ui.client.get(ui.url + '/')
     assert response.status_code == 200
     soup = BeautifulSoup(response.data, 'html.parser')
-    assert {tab['panel'] for tab in soup.select('wa-tab')} == {'meta', 'chapters', 'characters', 'title-page', 'chapter-page', 'textoviva', 'source'}
+    assert {tab['panel'] for tab in soup.select('wa-tab')} == {'meta', 'cover', 'chapters', 'characters', 'title-page', 'chapter-page', 'textoviva', 'source'}
     assert 'Chapter One' in response.text
     assert soup.select_one('[name="pretty_title"]')
     assert soup.select_one('[name="subtitle"]')

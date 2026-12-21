@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import re
 import json
 from html import escape
@@ -36,6 +37,41 @@ bp = Blueprint(
     __name__,
     template_folder=os.path.join(os.path.dirname(__file__), "templates"),
 )
+
+
+@bp.post('/cover/generate')
+def generate_cover(author, title):
+    from flask import jsonify
+    from cpu_queue import connection
+    from . import cover, cover_generation
+    if request.content_length and request.content_length > cover.MAX_BYTES + 65536:
+        return jsonify(error='Choose an image up to 20 MB.'), 413
+    book = Book(Author(author), title)
+    try:
+        with connection() as client:
+            return jsonify(cover_generation.enqueue(client, book, request.form, request.files.get('image'))), 202
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    except RuntimeError as error:
+        return jsonify(error=str(error)), 503
+
+
+@bp.post('/cover')
+def save_cover(author, title):
+    from flask import jsonify
+    from . import cover
+    book = Book(Author(author), title)
+    if request.content_length and request.content_length > cover.MAX_BYTES + 65536:
+        return jsonify(error='Choose an image up to 20 MB.'), 413
+    try:
+        result = cover.save(book, request.files.get('image'), request.form.get('source', ''),
+                            request.form.get('enabled') == 'true')
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    except OSError:
+        log.exception('Unable to save book cover')
+        return jsonify(error='Could not save the cover. Check the book directory and free space.'), 500
+    return jsonify(result)
 
 
 @bp.route('/source', methods=['GET', 'POST'])
@@ -694,6 +730,35 @@ def get_book_metadata(book):
     </div>"""
 
 
+def _cover_previews(book):
+    """Pair older Source selections as well as the most recent draft."""
+    from filecmp import cmp
+    from . import cover
+
+    directory = Path(book.bookdir)
+    images = directory / 'source' / 'images'
+    saved = directory / 'cover.png'
+    plain = cover.saved_artwork(directory, book.config)
+    saved_pair = {}
+    if plain != saved and plain.is_file() and not plain.is_symlink() and saved.is_file():
+        saved_pair = dict(plain='images/' + plain.name, lettered='')
+    pairs, latest = {}, {}
+    # Prefer the most recent lettering pass when selecting the original.
+    variants = (p for p in images.glob('cover-*-lettered-*.png') if p.is_file() and not p.is_symlink())
+    for image in sorted(variants, key=lambda p: p.stat().st_mtime_ns, reverse=True):
+        art = cover.original(image)
+        if art != image and art.is_file() and not art.is_symlink():
+            name, original = 'images/' + image.name, 'images/' + art.name
+            pairs[name] = original
+            latest.setdefault(original, name)
+    if not saved_pair and saved.is_file() and not saved.is_symlink():
+        for original, lettered in latest.items():
+            if cmp(saved, directory / 'source' / original, shallow=False):
+                saved_pair = dict(plain='', lettered=lettered)
+                break
+    return dict(saved=saved_pair, originals=pairs, latest=latest)
+
+
 @bp.route("/")
 def table_of_contents(author, title):
     """Display the table of contents for the selected layer."""
@@ -723,11 +788,14 @@ def table_of_contents(author, title):
         client.close()
     storage_conflict = len(book_locations) > 1
 
+    from . import cover
     from .pages import templates
     from .textoviva import availability, chapter_updates
     return render_template(
         "book.html",
         book=book,
+        cover=cover.state(book),
+        cover_previews=_cover_previews(book),
         page_templates=templates(book),
         textoviva_status=availability(book),
         textoviva_updates=chapter_updates(book),

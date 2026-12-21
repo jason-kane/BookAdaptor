@@ -5,6 +5,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script defer src="{{ url_for('static', filename='js/book-cover.js', v='10') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-source-upload.js', v='1') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-tabs.js', v='3') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-character-references.js', v='1') }}"></script>
@@ -17,6 +18,58 @@
 
 {% block styles %}
 <style>
+    #book-cover {
+        display: grid;
+        grid-template-columns: minmax(0, 24rem) minmax(0, 36rem);
+        gap: var(--wa-space-xl);
+        align-items: start;
+        padding-block: var(--wa-space-m);
+    }
+    #book-cover :is(figure, h3, h4, p) { margin: 0; }
+    #book-cover [hidden] { display: none !important; }
+    #book-cover details { max-height: 17rem; overflow: auto; overflow-wrap: anywhere; }
+    #book-cover details p { margin-block: var(--wa-space-xs); }
+    #book-cover summary { cursor: pointer; }
+    #book-cover [data-generation]:has(wa-progress-bar[hidden] + span:empty) { display: none; }
+    #book-cover .cover-byline {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+        gap: var(--wa-space-m);
+    }
+    #book-cover figure { text-align: center; }
+    #book-cover wa-comparison {
+        display: block;
+        overflow: hidden;
+        border-radius: var(--wa-border-radius-m);
+        --divider-width: 2px;
+    }
+    #book-cover wa-comparison::part(divider) { background: white; }
+    #book-cover wa-comparison img { border-radius: 0; }
+    #book-cover [data-cover-links] {
+        display: flex;
+        justify-content: space-between;
+    }
+    #book-cover img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 1;
+        object-fit: contain;
+        border-radius: var(--wa-border-radius-m);
+        background: var(--wa-color-surface-lowered);
+    }
+    #book-cover figcaption { margin-top: var(--wa-space-s); overflow-wrap: anywhere; }
+    #book-cover :is(small, figcaption) { color: var(--wa-color-text-quiet); font-size: .875rem; }
+    #book-cover [role="status"][data-error] { color: var(--wa-color-danger-on-quiet); }
+    @media (min-width: 48.01rem) and (min-height: 43rem) {
+        #book-cover > :first-child {
+            position: sticky;
+            top: var(--wa-space-m);
+        }
+    }
+    @media (max-width: 48rem) {
+        #book-cover { grid-template-columns: minmax(0, 1fr); gap: var(--wa-space-m); }
+        #book-cover figure { width: min(100%, 18rem); margin: auto; }
+    }
     #book-video-availability summary {
         cursor: pointer;
         width: fit-content;
@@ -108,6 +161,7 @@
         
 <wa-tab-group id="book-tabs" active="chapters" aria-label="Book sections">
     <wa-tab panel="meta">Meta</wa-tab>
+    <wa-tab panel="cover">Cover</wa-tab>
     <wa-tab panel="chapters">Chapters</wa-tab>
     <wa-tab panel="title-page">Title Page</wa-tab>
     <wa-tab panel="chapter-page">Chapter Template</wa-tab>
@@ -117,11 +171,17 @@
 
     <wa-tab-panel name="meta">
         <div class="wa-cluster">
-            <div>book cover img</div>
+            <a href="#tab=Cover" aria-label="Edit book cover">
+                <img id="book-meta-cover" alt="Cover of {{ pretty_title }}" loading="lazy" width="160"
+                     src="{{ url_for('library.book_cover', author=author.name, title=title, v=cover.version) }}">
+            </a>
             <div class="wa-stack">
                 {{ book_metadata|safe }}
             </div>
         </div>
+    </wa-tab-panel>
+    <wa-tab-panel name="cover">
+        {% include 'book_cover.html' %}
     </wa-tab-panel>
     <wa-tab-panel name="chapters">
         {% set missing = textoviva_status.missing or [] %}

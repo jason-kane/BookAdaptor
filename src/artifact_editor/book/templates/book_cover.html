@@ -1,0 +1,98 @@
+{% set cover_url = url_for('library.book_cover', author=author.name, title=title, v=cover.version) %}
+<form id="book-cover" action="{{ url_for('library.book.save_cover', author=author.name, title=title) }}"
+      method="post" enctype="multipart/form-data" data-version="{{ cover.version }}"
+      data-previews='{{ cover_previews|tojson }}'
+      data-generate="{{ url_for('library.book.generate_cover', author=author.name, title=title) }}"
+      data-source-url="{{ url_for('library.book.source_file', author=author.name, title=title) }}"
+      data-live="{{ websocket_url('/book-cover-ws') }}?author={{ author.name|urlencode }}&amp;title={{ title|urlencode }}">
+    <div class="wa-stack wa-gap-m">
+        <figure>
+            <a data-single-preview href="{{ cover_url }}" target="_blank" rel="noopener">
+                <img src="{{ cover_url }}" loading="lazy" alt="Cover preview for {{ pretty_title }}">
+            </a>
+            <wa-comparison position="50" hidden aria-label="Compare plain artwork and lettered cover">
+                <img slot="after" draggable="false" alt="Plain artwork for {{ pretty_title }}">
+                <img slot="before" draggable="false" alt="Lettered cover for {{ pretty_title }}">
+            </wa-comparison>
+            <figcaption>
+                <span data-single-label>{{ 'Saved cover' if cover.version else 'Automatic thumbnail' }}</span>
+                <div data-cover-links hidden>
+                    <a data-plain-link target="_blank" rel="noopener">Plain</a>
+                    <a data-lettered-link target="_blank" rel="noopener">Lettered</a>
+                </div>
+            </figcaption>
+        </figure>
+        <div role="status" aria-live="polite" data-generation data-task-timing-ignore>
+            <wa-progress-bar hidden label="Cover generation"></wa-progress-bar>
+            <span data-job-message></span>
+        </div>
+        <wa-switch id="cover-style" {% if cover.enabled %}checked{% endif %} {% if not cover.version %}disabled{% endif %}
+                   hint="Guide new illustrations and character references with the artwork before lettering.">
+            Use cover as Krea 2 style reference
+        </wa-switch>
+        <small data-pair-hint hidden>Save both versions together. The library uses the lettered cover. Krea 2 uses the plain artwork when style guidance is on.</small>
+        <div class="wa-cluster">
+            <wa-button type="submit" variant="brand" disabled>Save cover</wa-button>
+            <wa-button type="button" appearance="plain" data-discard disabled>Discard changes</wa-button>
+        </div>
+        <span role="status" aria-live="polite" data-save-status></span>
+        <wa-divider></wa-divider>
+        <div class="wa-stack wa-gap-s">
+            <h4>Chapter covers</h4>
+            <p data-numbered>Each chapter uses the saved book cover with its number, such as “Chapter 3”.</p>
+            <div class="wa-stack wa-gap-s" data-vignettes hidden>
+                <p>Krea 2 illustrates each story in the style of the saved cover. The chapter title is added automatically.</p>
+                <wa-select data-cover-chapter label="Chapters to illustrate" placeholder="Choose a chapter">
+                    <wa-option value="missing">All missing covers</wa-option>
+                </wa-select>
+                <wa-button type="button" data-draw-chapters disabled>Generate chapter covers</wa-button>
+                <small data-chapter-hint></small>
+            </div>
+            <small>Custom thumbnails are preserved. <a href="#tab=Chapters">View chapters</a></small>
+        </div>
+    </div>
+    <div class="wa-stack wa-gap-m">
+        <div class="wa-stack wa-gap-xs">
+            <h3>Generate a book cover</h3>
+            <p>Analyze the whole book to suggest artwork and explain the choice. For longer books, the model combines proposals from each chapter.</p>
+        </div>
+        <div class="wa-cluster">
+            <wa-button type="button" data-describe variant="brand">Analyze book</wa-button>
+            <small data-method></small>
+        </div>
+        <details data-reasoning hidden>
+            <summary>Why this cover?</summary>
+            <p data-why></p>
+            <div data-chapters></div>
+        </details>
+        <wa-textarea label="Cover description" data-description rows="6" resize="vertical" maxlength="6000"
+            placeholder="Analyze the book or enter your own description."></wa-textarea>
+        <div class="wa-cluster">
+            <wa-button type="button" data-render disabled>Generate artwork</wa-button>
+            <wa-button type="button" data-last-preview appearance="outlined" hidden>Preview last render</wa-button>
+        </div>
+        <wa-divider></wa-divider>
+        <div class="wa-stack wa-gap-xs">
+            <h4>Use an existing image</h4>
+            <div class="wa-cluster">
+                <input type="file" hidden name="image" accept="image/png,image/jpeg,image/webp">
+                <wa-button type="button" data-upload>Upload image</wa-button>
+                <wa-button type="button" data-choose-source appearance="outlined">Choose from Source</wa-button>
+            </div>
+            <small>PNG, JPEG or WebP up to 20 MB. Square artwork fits the library thumbnail.</small>
+        </div>
+        <wa-divider></wa-divider>
+        <div class="wa-stack wa-gap-xs">
+            <h4>Cover lettering</h4>
+            <p>Qwen Image 2.1 edits the artwork to integrate the lettering. Leave either field blank to omit it. Each retry starts from the original art.</p>
+        </div>
+        <div class="cover-byline">
+            <wa-input label="Title" data-cover-title maxlength="300" value="{{ pretty_title }}"></wa-input>
+            <wa-input label="Author" data-cover-author maxlength="300" value="{{ book.config.get('author') or author.pretty_name }}"></wa-input>
+        </div>
+        <div class="wa-cluster">
+            <wa-button type="button" data-letter disabled>Add lettering</wa-button>
+            <small data-letter-hint></small>
+        </div>
+    </div>
+</form>
