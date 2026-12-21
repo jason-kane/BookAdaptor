@@ -174,3 +174,17 @@ class ComfyProgressTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_execution_success_before_prompt_history(tmp_path):
+    import os
+    video = tmp_path / 'clip.mp4'
+    video.touch()
+    response = MagicMock()
+    response.json.side_effect = [{}, {'job': {'outputs': {'14': {'images': [{'filename': video.name}]}}}}]
+    namespace = dict(os=os, time=MagicMock(), WORKFLOW_HTTP_TIMEOUT=10,
+                     httpx=SimpleNamespace(get=MagicMock(return_value=response)),
+                     const=SimpleNamespace(COMFY_DIRS={'artifactserver': {'OUTPUT_DIR': str(tmp_path)}}))
+    load_definitions(ROOT / 'src/comfy.py', {'_workflow_output_paths', '_published_output_paths'}, namespace)
+    assert namespace['_workflow_output_paths']('http://comfy', 'job') == [str(video)]
+    namespace['time'].sleep.assert_called_once()

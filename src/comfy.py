@@ -465,6 +465,17 @@ def _report_workflow_event(event: dict[str, Any], prompt: dict[str, Any], active
 
 def _workflow_output_paths(api_url: str, job_id: str) -> list[str]:
     """Resolve the exact files ComfyUI recorded for a completed prompt."""
+    # execution_success can precede publication of the prompt history and files.
+    for delay in (0, .1, .25, .5, 1, 2, 4):
+        if delay:
+            time.sleep(delay)
+        paths = _published_output_paths(api_url, job_id)
+        if paths:
+            return paths
+    return []
+
+
+def _published_output_paths(api_url: str, job_id: str) -> list[str]:
     response = httpx.get(
         f"{api_url.rstrip('/')}/history/{job_id}",
         timeout=WORKFLOW_HTTP_TIMEOUT,
