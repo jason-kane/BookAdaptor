@@ -71,6 +71,12 @@ def apply_to_workflow(workflow, filenames, model="z-image-turbo", *, strength_sc
     if missing:
         raise ValueError('Unknown LoRAs: ' + ', '.join(sorted(missing)))
 
+    insert_model_loras(workflow, {name: weights[name] for name in filenames})
+
+
+def insert_model_loras(workflow, weights):
+    """Wire resolved model adapters in order, including built-in ComfyUI adapters."""
+    filenames = list(weights)
     if 'nodes' not in workflow:
         for source_id, source in list(workflow.items()):
             if source.get('class_type') not in ('UNETLoader', 'CheckpointLoaderSimple', 'CheckpointLoader'):

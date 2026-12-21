@@ -18,8 +18,12 @@ def character_prompt(chapter, prompt):
     if not isinstance(bookdir, str) or not bookdir:
         return prompt
     from artifact_editor import config
+    return styled_prompt(config.get_config(bookdir).get('default_style'), prompt, 'character')
+
+
+def styled_prompt(style_key, prompt, subject):
     from artifact_editor.images.style_selection import catalog_style
-    key = catalog_style(config.get_config(bookdir).get('default_style'))
+    key = catalog_style(style_key)
     if not key or key == 'none':
         return prompt
     from styler.styles import Style
@@ -29,7 +33,7 @@ def character_prompt(chapter, prompt):
     # Keep authored prefix/suffix instructions intact for richer templates.
     prefix, marker, suffix = template.partition('{prompt}')
     if marker and not prefix.strip() and suffix.strip() and suffix.strip() == style.name:
-        return f'Render the character in {suffix.strip()}. {prompt}'
+        return f'Render the {subject} in {suffix.strip()}. {prompt}'
     if '{prompt}' in template:
         return template.replace('{prompt}', prompt)
     return f'{prompt} {template}'.strip()
@@ -72,6 +76,9 @@ def reference_workflow(kind, description, *, chapter=None):
             node['inputs'].update(width=width, height=height)
         elif node.get('class_type') == 'KSampler':
             node['inputs']['seed'] = random.randrange(2**32)
+    if kind == 'characters' and chapter is not None:
+        from artifact_editor.book.cover_style import apply_cover_style
+        apply_cover_style(chapter, workflow)
     return workflow, {'PROMPT': prompt, 'FILENAME_PREFIX': kind + '/' + uuid.uuid4().hex}
 
 

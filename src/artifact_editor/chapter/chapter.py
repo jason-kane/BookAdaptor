@@ -2006,7 +2006,9 @@ class Chapter:
             from artifact_editor.loras import apply_to_workflow, image_selection
             if (reference_template or "krea2" in workflow_name.lower()) and image_xml.attrs.get("styler_sample") != "true":
                 from artifact_editor.characters.loras import apply_character_loras
+                from artifact_editor.book.cover_style import apply_cover_style
                 apply_character_loras(self, image_xml, workflow)
+                apply_cover_style(self, workflow)
                 self.save_image(image_xml)
             elif "zit" in workflow_name.lower():
                 apply_to_workflow(workflow, image_selection(self, image_xml))
