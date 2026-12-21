@@ -262,8 +262,6 @@ def generate_masterplan(chapter: Chapter, force: bool=False) -> Plan:
         
         frame_index = 0
         image_frame_index = 0
-        frames = 0
-        last_image = None
         # make sure the book.xml accumulated data (like durations) are properly calculated.
         for paragraph in chapter.paragraphs():
             # iterate contents once to measure image durations
@@ -274,7 +272,6 @@ def generate_masterplan(chapter: Chapter, force: bool=False) -> Plan:
                     if fragment.name in ("silence", "sound"):
                         silence_frames = round(as_float(fragment.attrs.get("duration", 0)) * const.FPS)
                         fragment.attrs["frames"] = str(silence_frames)
-                        frames += silence_frames
 
                     elif fragment.name == "phrase":
                         # accumulate phrase durations
@@ -306,20 +303,9 @@ def generate_masterplan(chapter: Chapter, force: bool=False) -> Plan:
                             fragment.attrs["frames"] = str(int(phrase_frames))
                                                     
                         log.debug('Accumulating frames=%s from phrase: %s', fragment.attrs.get("frames", 0), str(fragment))
-                        frames += int(phrase_frames)
 
-                    elif fragment.name in ["image", ]:
-                        if last_image is not None:
-                            log.debug('Assigning frames=%d to image: %s', frames, str(last_image))
-                            last_image.attrs["frames"] = str(frames)
-                        
-                        last_image = fragment
-                        frames = 0
-            
-        # there is a trailing image that needs to be capped off.
-        if last_image is not None:
-            log.debug('Assigning frames=%d to image: %s', frames, str(last_image))
-            last_image.attrs["frames"] = str(frames)
+        from artifact_editor.chapter.timeline import update_image_frames
+        update_image_frames(chapter.get_xml())
 
         phrase_index = 0
 
@@ -341,9 +327,9 @@ def generate_masterplan(chapter: Chapter, force: bool=False) -> Plan:
                             log.error("Image Framing Failed. Missing or invalid 'frames' attribute: %s", str(fragment))
                             frame_duration = 0
                         
-                        # # cap off the previous image
-                        # if frame_index > 0:
-                        #     images[-1]['end_frame'] = frame_index - 1
+                        # A pause between a cut marker and the next phrase
+                        # belongs to the preceding image, even across paragraphs.
+                        image_frame_index = max(image_frame_index, frame_index)
                         if frame_duration > 0:
 
                             tags = tags_to_dict(paragraph.attrs.get('tags'))
@@ -353,9 +339,9 @@ def generate_masterplan(chapter: Chapter, force: bool=False) -> Plan:
                                 # counts only images with a valid duration, so it
                                 # can drift when an earlier image is skipped.
                                 "index": as_int(fragment.attrs.get("index", image_index)),
-                                "start_frame": frame_index,
+                                "start_frame": image_frame_index,
                                 "frames": frame_duration,
-                                "end_frame": (frame_index + frame_duration) - 1,
+                                "end_frame": (image_frame_index + frame_duration) - 1,
                                 "image": src,
                                 "paragraph_dir": chapter.get_paragraph_dir(
                                     as_int(paragraph.attrs.get("index"))

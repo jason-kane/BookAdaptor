@@ -63,6 +63,35 @@ def recent_image_candidates(paths, current_path=None, limit=18):
     return [{"filename": path.name, "selected": path == current} for path in recent]
 
 
+def image_stream(soup):
+    """Cut at speech starts, keeping intervening pauses with the previous shot.
+
+    The opening image covers any lead-in. Illustration-only shots (including a
+    silent final shot) retain their own pauses even when there is no speech.
+    """
+    pending = []
+    seen_image = False
+    for item in soup.find_all(["phrase", "silence", "image", "sound"]):
+        if item.name == "image":
+            yield from pending
+            pending = []
+            if seen_image:
+                pending.append(item)
+            else:
+                yield item
+                seen_image = True
+        elif pending and item.name == "phrase":
+            yield from pending[1:]
+            yield pending[0]
+            pending = []
+            yield item
+        elif pending:
+            pending.append(item)
+        else:
+            yield item
+    yield from pending
+
+
 def phrase_timings(soup, item_type="phrase"):
     """Return chapter-relative audio times and inclusive, zero-based video frames."""
     seconds = Decimal(0)
@@ -91,7 +120,7 @@ def image_timings(soup):
     seconds, frame = Decimal(0), 0
     timings = {}
     current = None
-    for tag in soup.find_all(["image", "phrase", "silence", "sound"]):
+    for tag in image_stream(soup):
         if tag.name == "image":
             current = str(tag["index"])
             timings[current] = {
@@ -113,7 +142,7 @@ def image_timings(soup):
         timing["exceeds_animation_duration"] = (
             timing["duration"] > MAX_ANIMATION_DURATION_SECONDS
         )
-    return timings if phrases else {}
+    return timings if phrases or soup.find("silence", duration=True) else {}
 
 
 def add_image_below(chapter, phrase_index, position="below"):
@@ -229,7 +258,7 @@ def move_silence(chapter, silence_index, target_type, target_index, position):
 def update_image_frames(soup):
     last_image = None
     frames = 0
-    for tag in soup.find_all(["image", "phrase", "silence", "sound"]):
+    for tag in image_stream(soup):
         if tag.name == "image":
             if last_image is not None:
                 last_image["frames"] = str(frames)

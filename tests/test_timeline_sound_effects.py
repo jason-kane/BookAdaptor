@@ -206,3 +206,14 @@ def test_insert_route_returns_panel_at_selected_phrase(monkeypatch, kind, positi
 def stub_scene_insertion_description(monkeypatch):
     monkeypatch.setattr(scenes, 'generate_description',
                         lambda chapter, scene, persist=True: scene.__setitem__('description', 'Generated setting'))
+
+
+def test_image_cut_waits_for_phrase_across_silence_and_paragraphs():
+    soup = chapter('<chapter><paragraph><image index="1"/>'
+                   '<phrase index="0" duration="2" frames="50">First</phrase><image index="2"/>'
+                   '<silence index="0" duration="1" frames="25"/></paragraph>'
+                   '<paragraph><phrase index="1" duration="4" frames="100">Second</phrase>'
+                   '</paragraph></chapter>').get_xml()
+    timeline.update_image_frames(soup)
+    assert [i['frames'] for i in soup.find_all('image')] == ['75', '100']
+    assert timeline.image_timings(soup)['2']['start'] == timeline.phrase_timings(soup)['1']['start'] == 3

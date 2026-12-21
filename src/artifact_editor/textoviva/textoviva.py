@@ -336,31 +336,11 @@ class Textoviva:
 
         self.chapter.save_timeline()
 
-        # Derive each image slot's duration from the phrases and silence it covers.
-        # Stored frame counts can be stale, so recalculate them unconditionally.
+        # Use the same phrase boundaries as the editor and playback metadata.
+        from artifact_editor.chapter.timeline import update_image_frames
+        update_image_frames(self.chapter.get_xml())
         for image_xml in self.chapter.images():
-            duration_frames = 0
-            next_image_xml = image_xml.find_next("image")
-            for point in image_xml.next_elements:
-                if point == next_image_xml:
-                    break
-                if not isinstance(point, Tag) or point.name not in ("phrase", "silence", "sound"):
-                    continue
-
-                duration = float(point.attrs.get("duration", "0") or 0)
-                if duration <= 0 and point.name == "phrase":
-                    if point.attrs.get("src"):
-                        duration = phrases.get_wav_duration(point.attrs["src"])
-                        point.attrs["duration"] = str(duration)
-                    else:
-                        self.speak(self.chapter, point)
-                        duration = float(point.attrs.get("duration", "0") or 0)
-
-                phrase_frames = round(duration * const.FPS)
-                point.attrs["frames"] = str(phrase_frames)
-                duration_frames += phrase_frames
-
-            image_xml.attrs["frames"] = str(duration_frames)
+            duration_frames = int(image_xml['frames'])
             image_xml.attrs["duration"] = str(duration_frames / const.FPS)
             log.info(
                 "Set image duration from covered phrases and silence",

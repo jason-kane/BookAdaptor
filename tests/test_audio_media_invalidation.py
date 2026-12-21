@@ -33,7 +33,7 @@ def media(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules,'artifact_editor.chapter.workflow', SimpleNamespace(
         _path=lambda chapter: tmp_path/'workflow.json', _save=saved,
         completed_steps=lambda chapter:set(steps)))
-    timeline = functions('src/artifact_editor/chapter/timeline.py', {'phrase_timings','image_timings'},
+    timeline = functions('src/artifact_editor/chapter/timeline.py', {'phrase_timings','image_timings','image_stream'},
                          Decimal=Decimal, MAX_ANIMATION_DURATION_SECONDS=Decimal('8'))
     monkeypatch.setitem(sys.modules,'artifact_editor.chapter.timeline', SimpleNamespace(image_timings=timeline['image_timings']))
     monkeypatch.setitem(sys.modules,'artifact_editor.chapter.readiness',

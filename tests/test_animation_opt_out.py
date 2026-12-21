@@ -169,7 +169,7 @@ def test_render_plan_passes_opt_out_and_source_pan_despite_existing_animation(tm
     end = next(i for i, n in enumerate(block) if isinstance(n, ast.If) and "'recenter_x1'" in ast.unparse(n.test))
     chapter = SimpleNamespace(get_paragraph_dir=lambda _: '')
     scope = dict(os=os, const=SimpleNamespace(LIBRARY_DIR=str(tmp_path)), chapter=chapter,
-        fragment=image, paragraph=image.parent, tags={}, image_index=39, frame_index=100,
+        fragment=image, paragraph=image.parent, tags={}, image_index=39, image_frame_index=100,
         frame_duration=199, src='still.png', as_int=int, as_str=str)
     exec(compile(ast.Module(body=block[start:end], type_ignores=[]), '<render-plan>', 'exec'), scope)
     config = scope['image_config']

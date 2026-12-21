@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock
 
 from bs4 import BeautifulSoup, Tag
+from artifact_editor.chapter.timeline import update_image_frames
 
 ROOT = Path(__file__).parents[1] / 'src/artifact_editor'
 
@@ -29,6 +30,9 @@ class ImageSilenceDurationTests(unittest.TestCase):
                     and isinstance(node.target, ast.Name) and node.target.id == 'image_xml'
                     and any(isinstance(child, ast.Name) and child.id == 'duration_frames'
                             for child in ast.walk(node)))
+        for silence in self.soup.find_all('silence'):
+            silence['frames'] = str(round(float(silence['duration']) * 8))
+        update_image_frames(self.soup)
         engine = SimpleNamespace(chapter=self.chapter, speak=Mock())
         audio = SimpleNamespace(get_wav_duration=Mock())
         exec(compile(ast.Module(body=[loop], type_ignores=[]), 'textoviva.py', 'exec'),
@@ -36,7 +40,7 @@ class ImageSilenceDurationTests(unittest.TestCase):
               'phrases': audio, 'log': Mock()})
         images = self.soup.find_all('image')
         self.assertEqual([(image['frames'], image['duration']) for image in images],
-                         [('20', '2.5'), ('13', '1.625')])
+                         [('29', '3.625'), ('4', '0.5')])
         self.assertEqual(self.soup.find('silence')['frames'], '6')
         engine.speak.assert_not_called()
         audio.get_wav_duration.assert_not_called()
@@ -52,8 +56,8 @@ class ImageSilenceDurationTests(unittest.TestCase):
                  'as_int': int, 'as_float': float, 'log': Mock(), 'frames': 0,
                  'last_image': None}
         exec(compile(ast.Module(body=[loop], type_ignores=[]), 'masterplan.py', 'exec'), scope)
-        self.assertEqual(self.soup.find('image')['frames'], '20')
-        self.assertEqual(scope['frames'], 13)
+        update_image_frames(self.soup)
+        self.assertEqual([i['frames'] for i in self.chapter.images()], ['29', '4'])
         self.assertEqual(self.soup.find('silence')['frames'], '6')
 
     def test_highlight_timeline_covers_pauses_and_final_silence(self):

@@ -655,7 +655,8 @@ def playback_timeline():
     # Building a render masterplan here rejects unfinished slots and writes XML.
     phrases, images = [], []
     frame = 0
-    for tag in g.chapter.get_xml().find_all(["phrase", "image", "silence", "sound"]):
+    from artifact_editor.chapter.timeline import image_stream
+    for tag in image_stream(g.chapter.get_xml()):
         if tag.name == "image":
             if images:
                 images[-1]["end"] = frame - 1

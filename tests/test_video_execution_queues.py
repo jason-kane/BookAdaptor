@@ -231,7 +231,7 @@ def test_xml_image_starts_after_preceding_narration(tmp_path):
                          '<image index="3" src="red.png"/><phrase index="1" frames="8" duration="2">'
                          'Middle</phrase><image index="8" src="blue.png"/><phrase index="2" frames="4" duration="1">'
                          'Last</phrase></paragraph></chapter>', 'xml')
-    chapter = SimpleNamespace(chapterdir='chapter', paragraphs=lambda: soup.find_all('paragraph'),
+    chapter = SimpleNamespace(chapterdir='chapter', get_xml=lambda: soup, paragraphs=lambda: soup.find_all('paragraph'),
                               get_paragraph_dir=lambda _: 'chapter/0', save_timing=Mock(), save_phrase=Mock(), save_images=Mock(), save_timeline=Mock(), save_image=Mock())
     plan = ns['generate_masterplan'](chapter, force=True)
     assert [(image.index, image.start_frame, image.end_frame) for image in plan.images] == [(3, 4, 11), (8, 12, 15)]
@@ -433,7 +433,7 @@ def test_generate_video_accepts_stills_and_reuses_existing_animation(tmp_path, m
 def test_selected_animation_does_not_require_or_prompt_unselected_stills(tmp_path, monkeypatch):
     import sys
     timeline = load_functions(
-        "src/artifact_editor/chapter/timeline.py", {"phrase_timings", "image_timings"},
+        "src/artifact_editor/chapter/timeline.py", {"phrase_timings", "image_timings", "image_stream"},
         {"Decimal": Decimal, "MAX_ANIMATION_DURATION_SECONDS": Decimal("8")})
     monkeypatch.setitem(sys.modules, "artifact_editor.chapter.timeline",
                         SimpleNamespace(image_timings=timeline["image_timings"]))
