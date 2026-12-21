@@ -247,8 +247,10 @@ def chapter_list(author, title):
                     <a href="{url_for_text}">
                         <wa-card class="chapter-container{finished_class}">
                             {published}
-                            <img slot="media" loading="lazy" src="{chapter.cover_url}" alt="Cover of {title}" />
-                            {chapter.number}: {chapter_title}
+                            <img slot="media" loading="lazy" src="{chapter.cover_url}"
+                                 data-cover-number="{chapter.number}" data-cover-title="{escape(chapter_title)}"
+                                 alt="Cover of chapter {chapter.number}" />
+                            {chapter.number}: {escape(chapter_title)}
                         </wa-card>
                     </a>
                                     """)

@@ -2862,11 +2862,8 @@ class Chapter:
     # syntax sugar
     @property
     def cover_url(self):
-        cover_path = os.path.join(const.LIBRARY_DIR, self.chapterdir, "cover.png")
-        try:
-            version = os.stat(cover_path).st_mtime_ns
-        except OSError:
-            version = "default"
+        from artifact_editor.book.chapter_covers import version as cover_version
+        version = cover_version(Path(const.LIBRARY_DIR) / self.chapterdir, self.config)
         return url_for(
             "library.chapter_cover",
             author=self.author.name,

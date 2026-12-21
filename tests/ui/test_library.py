@@ -70,7 +70,8 @@ def test_chapter_cover_serves_existing_or_first_paragraph_image(library_ui, fall
     source.write_bytes(b'chapter cover')
     response = library_ui.client.get('/library/Writer/Book/0001/cover.png')
     assert response.status_code == 200 and response.data == b'chapter cover'
-    assert (folder / 'cover.png').read_bytes() == b'chapter cover'
+    assert source.read_bytes() == b'chapter cover'
+    assert (folder / 'cover.png').exists() is (not fallback)
 
 
 def test_missing_chapter_cover_directory_returns_404(library_ui):
@@ -116,3 +117,37 @@ def test_book_cover_without_images_keeps_placeholder(library_ui, monkeypatch):
     library_ui.scope['send_from_directory'] = lambda directory, filename: filename
     response = library_ui.client.get('/library/Writer/Book/cover.png')
     assert response.data == b'placeholder_cover.png'
+
+
+def test_chapter_cover_tracks_book_number_title_and_manual_thumbnail(library_ui, monkeypatch):
+    from artifact_editor import config
+    from artifact_editor.book import chapter_covers
+    from PIL import Image
+    book = library_ui.root / 'Writer/Book'
+    chapter = book / 'chapter/0012'
+    frames = chapter / 'paragraphs/000000'
+    frames.mkdir(parents=True)
+    cover = book / 'cover.png'
+    Image.new('RGB', (240, 240), 'green').save(cover)
+    original = cover.read_bytes()
+    frame = frames / 'img1.png'
+    Image.new('RGB', (240, 240), 'red').save(frame)
+    cached = chapter / 'cover.png'
+    cached.write_bytes(frame.read_bytes())
+    settings = {}
+    monkeypatch.setattr(config, 'get_config', lambda name:
+                        settings if name == 'Writer/Book' else {'chapter_title': 'Le château'})
+    url = '/library/Writer/Book/0012/cover.png'
+    response = library_ui.client.get(url)
+    assert response.data == chapter_covers.labelled_png(cover, 'Chapter 12')
+    assert response.data != chapter_covers.labelled_png(cover, 'Chapter 1')
+    assert library_ui.client.get(url, headers={'If-None-Match': response.headers['ETag']}).status_code == 304
+    settings['vignette_chapters'] = True
+    art = chapter / 'vignette.png'
+    Image.new('RGB', (240, 240), 'blue').save(art)
+    assert library_ui.client.get(url).data == chapter_covers.labelled_png(art, 'Le château')
+    settings['vignette_chapters'] = False
+    assert library_ui.client.get(url).data == response.data
+    assert cached.read_bytes() == frame.read_bytes() and cover.read_bytes() == original
+    cached.write_bytes(b'manual thumbnail')
+    assert library_ui.client.get(url).data == b'manual thumbnail'

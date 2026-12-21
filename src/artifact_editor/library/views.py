@@ -1,4 +1,3 @@
-import glob
 import os
 import shutil
 
@@ -13,10 +12,7 @@ from flask import (
 
 import const
 import logger
-from artifact_editor import (
-    config,
-    tools,
-)
+from artifact_editor import tools
 from artifact_editor.author.author import Author
 from artifact_editor.author.profile import bibliography, bibliography_groups
 
@@ -414,56 +410,31 @@ def add_author():
 @bp.route("/<author>/<title>/<chapter_number>/video/cover.png")
 @bp.route("/<author>/<title>/<chapter_number>/cover.png")
 def chapter_cover(author, title, chapter_number):
-    """if we have a cover image, use it."""
-    log.info(f"Request for chapter cover: {author}/{title}/{chapter_number}")
-    chapter = int(chapter_number.lstrip("0"))
-    chapterdir = tools.get_chapterdir(author, title, chapter)
-    
-    if not chapterdir:
-        log.info(f"Chapter directory not found for {author}/{title}/{chapter_number}")
+    from .storage import placements
+    from artifact_editor.book import chapter_covers
+
+    if not chapter_number.isdecimal():
         return render_template("404.html"), 404
-
-    cover_path = os.path.join(
-        const.LIBRARY_DIR, chapterdir, "cover.png"
-    )
-    
-    if not os.path.exists(cover_path):
-        log.info(f"Cover image not found for {chapterdir}, generating from first paragraph.")
-        first_paragraph_dir = os.path.join(
-            const.LIBRARY_DIR,
-            chapterdir,
-            "paragraphs", 
-            "000000"
-        )
-        
-        try:
-            first_frame = glob.glob(
-                os.path.join(
-                    first_paragraph_dir,
-                    "img*.png"
-                )
-            )[0]
-        except IndexError:
-            log.error(f"No images found in {first_paragraph_dir} to use as cover.")
-            return send_from_directory(
-                os.path.join(
-                    os.path.dirname(__file__), 
-                    "static"
-                ),
-                "placeholder_cover.png"
-            )
-
-        # copy the first image as the cover image   
-        shutil.copyfile(
-            os.path.join(first_paragraph_dir, first_frame),
-            cover_path
-        )
-    
-    return send_from_directory(
-        os.path.join(const.LIBRARY_DIR, chapterdir),
-        "cover.png"
-    )
-
+    number = int(chapter_number)
+    directory = tools.get_chapterdir(author, title, number)
+    book = next(iter(placements(author, title).values()), None)
+    if not directory or not book:
+        return render_template("404.html"), 404
+    if (book / 'chapter' / f'{number:04d}').is_dir():
+        from artifact_editor import config
+        settings = config.get_config(os.path.join(author, title))
+        chapter_title = ''
+        if settings.get('vignette_chapters') is True:
+            chapter_title = config.get_config(directory).get('chapter_title')
+        path, label = chapter_covers.selection(book, number, settings, chapter_title)
+        if path and label:
+            response = Response(chapter_covers.labelled_png(path, label), mimetype='image/png')
+            response.add_etag()
+            response.cache_control.no_cache = True
+            return response.make_conditional(request)
+        if path:
+            return send_from_directory(path.parent, path.name)
+    return send_from_directory(os.path.join(os.path.dirname(__file__), 'static'), 'placeholder_cover.png')
 
 
 @bp.route("/sounds/<src>")
