@@ -34,7 +34,9 @@ its data would be lost. Use `docker compose restart <service>`, or
 ## When something fails
 
 1. See what is running: `docker compose ps -a`.
-2. Read recent logs: `docker compose logs --since 30m --tail 200 <service>`.
+2. Read recent logs with the MCP tool `get_service_logs`; set `errors_only` to
+   see just tracebacks and errors. Without MCP, use
+   `docker compose logs --since 30m --tail 200 <service>`.
    For a failed job, also use the MCP tool `get_queue_jobs` with state `failed`
    and queue `cpu` or `gpu` (`gpu` includes render jobs); `debug_details` holds
    the traceback when one was saved.

@@ -1,6 +1,6 @@
 # BookAdaptor MCP
 
-Codex can call BookAdaptor functions through the local stdio MCP server in
+Codex and Claude Code can call BookAdaptor functions through the local stdio MCP server in
 `integrations/mcp`. It launches on demand and exposes no network port. The
 adapter submits structured JSON to the fixed `bookadaptor_control` command
 inside the running artifactserver container. Application dependencies, database
@@ -18,7 +18,12 @@ codex mcp add bookadaptor -- uv --directory /absolute/path/BookAdaptor/integrati
 The server needs Docker access, Docker Compose, and a running artifactserver.
 Use an absolute checkout path when registering it. Codex reads MCP configuration
 on connection; open a new chat or reconnect MCP after adding the server.
-No provider keys are copied into Codex configuration. Dependencies are pinned
+
+Claude Code finds the same server through `.mcp.json` at the repository root.
+Start `claude` in the checkout and approve the `bookadaptor` project server when
+asked. `uv` must be on the `PATH`.
+
+No provider keys are copied into Codex or Claude configuration. Dependencies are pinned
 in `pyproject.toml` and `uv.lock`, separate from the main application image.
 
 ## Available tools
@@ -34,6 +39,7 @@ in `pyproject.toml` and `uv.lock`, separate from the main application image.
 | `get_source_clip` | Validate live text and audio identity; return file/range without extraction |
 | `get_queue_status` | Queue counts and worker readiness |
 | `get_queue_jobs` | Paginated CPU/GPU task records, including retained failure messages and debug details; GPU includes render coordination |
+| `get_service_logs` | Recent logs for one Compose service, or only its tracebacks and errors; reads Docker directly, so it works while artifactserver is down |
 | `get_job_status` | Latest status for a job UUID |
 | `align_source_audio` | Queue regeneration or focused retries through Source submission |
 | `set_character_voice` | Same provider validation/persistence as the character selector |
