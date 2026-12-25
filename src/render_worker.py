@@ -5,12 +5,16 @@ import multiprocessing as mp
 import signal
 import time
 import threading
+import traceback
 
 from filelock import FileLock
 
+import logger
 from cpu_queue import (RENDER_RUNNING, connection, cancellation_requested,
                        cancel_dependents, finish_cancelled_render)
 from task_queue import RENDER_QUEUE
+
+log = logger.log(__name__)
 
 PROCESSING = "chapter_render_jobs:processing"
 
@@ -56,8 +60,10 @@ def run_job(client, task):
         with FileLock(os.path.join(const.LIBRARY_DIR, chapter.chapterdir, ".render.lock")):
             run_video_job(client, task)
     except Exception as exc:
+        log.exception("Chapter job failed", job_id=task["job_id"], action=task["action"])
         from websocket.server import publish_progress
-        publish_progress(client, task["job_id"], 0, str(exc), "failed", task["action"])
+        publish_progress(client, task["job_id"], 0, str(exc), "failed", task["action"],
+                         debug_details=traceback.format_exc())
     finally:
         render_context.reset(token)
         gpu_task_priority.reset(priority_token)
@@ -113,7 +119,9 @@ def main():
                                  ))
                 client.delete(RENDER_RUNNING)
         except Exception as exc:
-            publish_progress(client, task["job_id"], 0, str(exc), "failed", task.get("action"))
+            log.exception("Render coordinator failed", job_id=task["job_id"], action=task.get("action"))
+            publish_progress(client, task["job_id"], 0, str(exc), "failed", task.get("action"),
+                             debug_details=traceback.format_exc())
         finally:
             client.lrem(PROCESSING, 1, payload)
 
