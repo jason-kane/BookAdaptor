@@ -370,7 +370,9 @@
         }
         const renders = Number(plan.render_count) || 0;
         const count = document.getElementById('cpu-queue-count');
-        count.textContent = plan.running_count + plan.queued_count + renders || '';
+        const total = plan.running_count + plan.queued_count + renders;
+        count.textContent = total || '';
+        count.dataset.queueTotal = total;
         count.title = `${count.textContent || 0} active or queued tasks`;
         const summary = document.getElementById('cpu-queue-summary');
         summary.textContent = plan.workers
@@ -414,10 +416,12 @@
             label: ['textoviva_one_shot', 'textoviva_six_shooter', 'textoviva_score'].includes(task.action) ? `${task.action === 'textoviva_score' ? 'Score' : task.action === 'textoviva_six_shooter' ? 'Six Shooter' : 'One Shot'} · ${task.title} · Chapter ${task.chapter_number}` : task.label,
             state: 'submitting', message: 'Submitting…'});
         renderPlan(lastPlan);
-        panel.classList.remove('is-minimized');
-        toggle.setAttribute('aria-expanded', 'true');
-        toggle.setAttribute('aria-label', 'Minimize CPU queue');
-        toggle.title = 'Minimize CPU queue';
+        if (toggle) {
+            panel.classList.remove('is-minimized');
+            toggle.setAttribute('aria-expanded', 'true');
+            toggle.setAttribute('aria-label', 'Minimize CPU queue');
+            toggle.title = 'Minimize CPU queue';
+        }
     });
     document.addEventListener('htmx:wsAfterMessage', () => {
         let changed = false;

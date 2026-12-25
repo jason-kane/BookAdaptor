@@ -137,6 +137,8 @@ def test_training_queue_reports_waiting_running_progress_and_outcome(training_dr
     row = training.queue_entries(root)[0]
     assert row['state'] == 'running'
     assert row['percent'] == 50
+    assert row['current_step'] == total // 2
+    assert row['total_steps'] == total
     assert f'{total // 2:,}/{total:,}' in row['message']
     queued.update(status='failed', error='Out of VRAM', failed_at=100)
     wizard.save(book, queued)

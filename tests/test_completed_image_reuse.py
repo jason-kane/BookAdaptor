@@ -116,7 +116,7 @@ def test_image_progress_finishes_only_after_base_and_injections(monkeypatch, tmp
     assert generated == [0]  # One coordinator rebuilds both dependent shots and their animations.
     assert events[-1][0] == 100
     assert [p for p, _ in events] == sorted(p for p, _ in events)
-    assert 'Sequence 1 of 1' in events[-1][1]
+    assert '[1/1] Sequence' in events[-1][1]
 
 
 def image_reuser(monkeypatch, candidates):
@@ -278,7 +278,7 @@ def test_image_progress_counts_actual_completions_out_of_order(monkeypatch, tmp_
     error = RuntimeError('GPU failed')
     def batch(requests, on_complete, **kwargs):
         on_complete(2, None)
-        assert report.call_args.args == (100 / 3, 'Generated 1 of 3 images · Image 66 complete')
+        assert report.call_args.args == (100 / 3, '[1/3] Generating images · Image 66 complete')
         on_complete(0, error if failed else None)
         on_complete(1, None)
         return [error if failed else None, None, None]
@@ -290,9 +290,9 @@ def test_image_progress_counts_actual_completions_out_of_order(monkeypatch, tmp_
     if failed:
         with pytest.raises(RuntimeError, match='Could not generate 1 of 3'):
             function(SimpleNamespace(chapter=chapter, prepare_missing_image_prompts=Mock()), progress=report)
-        assert report.call_args.args[1] == 'Generated 2 of 3 images · 1 failed · Image 9 complete'
+        assert report.call_args.args[1] == '[2/3] Generating images · 1 failed · Image 9 complete'
     else:
         function(SimpleNamespace(chapter=chapter, prepare_missing_image_prompts=Mock()), progress=report)
-        assert report.call_args.args == (100, 'Generated 3 of 3 images · Image 9 complete')
+        assert report.call_args.args == (100, '[3/3] Generating images · Image 9 complete')
     percentages = [call.args[0] for call in report.call_args_list]
     assert percentages == sorted(percentages)

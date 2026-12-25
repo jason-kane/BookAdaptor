@@ -301,7 +301,7 @@ class Textoviva:
                 speaker = phrase_xml.attrs.get("speaker", "Narrator")
                 report(
                     5,
-                    f"Creating speech audio for line {phrase_position}/{len(chapter_phrases)} · {speaker}",
+                    f"[{phrase_position}/{len(chapter_phrases)}] Creating speech audio for line · {speaker}",
                 )
                 phrase_xml = self.speak(
                     chapter=self.chapter,
@@ -356,10 +356,10 @@ class Textoviva:
             from artifact_editor.images.source_motion import active_motion
             metadata_images = [image for image in self.chapter.images() if not active_motion(image)]
             for position, image_xml in enumerate(metadata_images):
-                image_label = f"Image {position + 1}/{len(metadata_images)}"
+                image_label = f"[{position + 1}/{len(metadata_images)}]"
 
                 def report_metadata(percent, message):
-                    report(10, f"{image_label} · {message}")
+                    report(10, f"{image_label} {message}")
 
                 report_metadata(0, "Preparing metadata")
                 images.generate_metadata_from_text(
@@ -428,7 +428,8 @@ class Textoviva:
 
         # generate text scrolling rate
         report(65, "Preparing camera movement")
-        self.chapter.build_frame_to_camera(aspect=self.chapter.get_aspect())
+        if getattr(self.chapter, 'config', {}).get('action_captions') is not True:
+            self.chapter.build_frame_to_camera(aspect=self.chapter.get_aspect())
 
         # if everything is where it belongs, this should assemble it into a
         # video.
@@ -586,7 +587,7 @@ class Textoviva:
         if pending:
             completed_count = 0
             failed_count = 0
-            report(0, f"Generated 0 of {total_pending} images")
+            report(0, f"[0/{total_pending}] Generating images")
 
             def collect_image(position, result):
                 nonlocal completed_count, failed_count
@@ -596,7 +597,7 @@ class Textoviva:
                     failed_count += 1
                     report(
                         100 * completed_count / total_work,
-                        f"Generated {completed_count} of {total_pending} images · {failed_count} failed · Image {image_index} failed",
+                        f"[{completed_count}/{total_pending}] Generating images · {failed_count} failed · Image {image_index} failed",
                     )
                     return
                 candidates = selector_htmx.gather_candidate_images(image_xml, self.chapter)
@@ -622,7 +623,7 @@ class Textoviva:
                 failure_detail = f" · {failed_count} failed" if failed_count else ""
                 report(
                     100 * completed_count / total_work,
-                    f"Generated {completed_count} of {total_pending} images{failure_detail} · Image {image_index} complete",
+                    f"[{completed_count}/{total_pending}] Generating images{failure_detail} · Image {image_index} complete",
                 )
 
             results = comfy.run_workflow_fn_batch(
@@ -650,9 +651,9 @@ class Textoviva:
         for position, root_index in enumerate(extensions):
             redraw_extensions(self.chapter, root_index, progress=lambda percent, message:
                 report(100 * (total_pending + position + percent / 100) / total_work,
-                       f'Sequence {position + 1} of {len(extensions)} · {message}'))
+                       f'[{position + 1}/{len(extensions)}] Sequence · {message}'))
             report(100 * (total_pending + position + 1) / total_work,
-                   f'Sequence {position + 1} of {len(extensions)} · Images and animations complete')
+                   f'[{position + 1}/{len(extensions)}] Sequence · Images and animations complete')
 
         # Animation preparation must use current selections and timeline
         # structure, including edits made while these stills were generating.
@@ -713,13 +714,13 @@ class Textoviva:
                 image = self.chapter.get_image(start_index)
                 if image is None or not is_stale(self.chapter, image):
                     continue  # A preceding branch repair already handled it.
-                report(0, f'Rebuilding stale extension sequence from image {start_index} '
-                       f'({position + 1} of {len(stale_starts)})')
+                report(0, f'[{position + 1}/{len(stale_starts)}] Rebuilding stale extension '
+                       f'sequence from image {start_index}')
                 redraw_extensions(
                     self.chapter, start_index,
                     progress=lambda percent, message: report(
-                        int(percent * 0.35), f'Extension sequence {position + 1} of '
-                        f'{len(stale_starts)} · {message}'),
+                        int(percent * 0.35), f'[{position + 1}/{len(stale_starts)}] '
+                        f'Extension sequence · {message}'),
                 )
             if stale_starts:
                 self.chapter.load_xml(force=True)
@@ -809,8 +810,8 @@ class Textoviva:
                 start = int(100 * position / len(work_items))
                 end = int(100 * (position + 1) / len(work_items))
                 image_label = (
-                    f"Preparing animation description for Image {image_xml.attrs['index']} "
-                    f"({position + 1}/{len(work_items)})"
+                    f"[{position + 1}/{len(work_items)}] "
+                    f"Preparing animation description for Image {image_xml.attrs['index']}"
                 )
                 report(start, image_label)
                 if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml, self.chapter, draft=True):
@@ -825,7 +826,7 @@ class Textoviva:
         for animation_position, (image_xml, force) in enumerate(work_items):
             chunk_start = int(100 * animation_position / len(work_items))
             chunk_end = int(100 * (animation_position + 1) / len(work_items))
-            image_label = f"Animating Image {image_xml.attrs['index']} ({animation_position + 1}/{len(work_items)})"
+            image_label = f"[{animation_position + 1}/{len(work_items)}] Animating Image {image_xml.attrs['index']}"
             report(chunk_start, image_label)
 
             if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml, self.chapter):
@@ -1007,6 +1008,7 @@ class Textoviva:
                 )
                 try:
                     from comfy import workflow_progress
+                    from progress_labels import prefix_label
 
                     parent_progress = workflow_progress.get()
 
@@ -1018,8 +1020,8 @@ class Textoviva:
                         )
                         report(
                             overall,
-                            f"{workflow_label} · {image_label} · "
-                            f"{message.removeprefix('ComfyUI: ')}",
+                            f"{prefix_label(workflow_label, image_label)} · "
+                            f"{message.replace('ComfyUI: ', '', 1)}",
                         )
 
                     progress_token = workflow_progress.set(report_workflow_progress)

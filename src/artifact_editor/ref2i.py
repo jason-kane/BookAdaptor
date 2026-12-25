@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import shutil
 
+from artifact_editor.images.script_shots import called
+
 
 def reference_inputs(scene_image, chapter_directory, image_xml, allow_narrator=False, *, character_catalog=None, generation_chapter=None,
                      excluded_portraits=(), draft=False):
@@ -51,7 +53,7 @@ def reference_inputs(scene_image, chapter_directory, image_xml, allow_narrator=F
                 raise ValueError(f'ref2i reference image is missing for {kind}: {records[tag].get("name", tag)} ({path}).')
             number = len(result) + 1
             result.append({'slot': f'IMAGE_{number}', 'image': f'<image{number}>',
-                           'kind': kind, 'tag': tag, 'name': records[tag].get('name', tag),
+                           'kind': kind, 'tag': tag, 'name': called(image_xml, records[tag].get('name', tag)),
                            'aliases': records[tag].get('alias', []),
                            'description': records[tag].get('description', ''), 'path': path})
     if len(result) > 10:

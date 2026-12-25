@@ -8,6 +8,15 @@ def metadata_filename(frame_filename):
     return os.path.splitext(frame_filename)[0] + ".json"
 
 
+def has_action_captions(frames):
+    """Legacy renders have no caption metadata, including on silent frames."""
+    try:
+        with open(os.path.join(frames, 'frame_000000.json')) as source:
+            return 'caption' in json.load(source)
+    except (OSError, ValueError):
+        return False
+
+
 def frame_is_current(frame_filename, inputs):
     if not os.path.isfile(frame_filename):
         return False

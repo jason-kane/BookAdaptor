@@ -9,7 +9,9 @@
 <script defer src="{{ url_for('static', filename='js/book-source-upload.js', v='1') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-tabs.js', v='3') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-character-references.js', v='1') }}"></script>
-<script src="{{ url_for('static', filename='js/characters.js', v='8') }}"></script>
+<script src="{{ url_for('static', filename='js/characters.js', v='10') }}"></script>
+<script defer src="{{ url_for('static', filename='js/character-lora.js', v='25') }}"></script>
+<script defer src="{{ url_for('static', filename='js/book-character-queues.js', v='2') }}"></script>
 <script defer src="{{ url_for('static', filename='js/library-storage.js', v='5') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-lora-training.js', v='websocket-1') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-source-timings.js', v='websocket-3') }}"></script>
@@ -17,6 +19,7 @@
 {% endblock %}
 
 {% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='styles/book-character-queues.css', v='2') }}">
 <style>
     #book-cover {
         display: grid;
@@ -138,9 +141,19 @@
 {% endblock %}
 
 {% block body %}
+<div id="book-character-queues-home" hidden>
+    <div id="book-character-queues" aria-label="Character training output">
+        <section class="character-training-output" aria-label="Train task output">
+            <h3>Train output</h3>
+            <p data-training-output-status role="status">No training run yet.</p>
+            <pre data-training-output tabindex="0" aria-label="Training log" hidden></pre>
+        </section>
+    </div>
+</div>
 
 <h2>{{ pretty_title }}</h2>
 <h3>By <i>{{author.pretty_name}}</i></h3>
+{% if book.config.get('story_id') %}<p><a href="/story-builder/{{ book.config.get('story_id')|urlencode }}/">Open in StoryBuilder</a></p>{% endif %}
 <section id="book-storage" aria-label="Book location" data-storage-available="{{ 'true' if storage_available else 'false' }}" data-shelf-available="{{ 'true' if shelf_available else 'false' }}" data-transfer-websocket="{{ websocket_url('/library-transfers-ws') }}" data-transfer-complete-url="{{ url_for('library.library') }}">
     <div class="library-book" data-author="{{ author.name }}" data-title="{{ title }}" data-location="{{ book_location }}" data-transfer-state="{{ storage_transfer.get('state', '') }}" data-location-url="{{ url_for('library.move_book', author=author.name, title=title) }}">
         <p>Location: {{ book_location|title }}{% if book_location == 'shelf' %} · Read/write{% endif %}</p>
@@ -231,7 +244,9 @@
     <wa-tab-panel name="characters">
         <div id="book-characters-loader"
             hx-get="{{ url_for('library.book.characters_panel', author=author.name, title=title) }}"
-            hx-trigger="book-characters:load queue:none" hx-swap="outerHTML">
+            hx-trigger="book-characters:load, intersect once" hx-sync="this:drop" hx-swap="outerHTML"
+            hx-on::response-error="this.querySelector('[role=status]').textContent = 'Characters failed to load (HTTP ' + event.detail.xhr.status + '). Reload to try again.'"
+            hx-on::send-error="this.querySelector('[role=status]').textContent = 'Characters failed to load: connection error. Reload to try again.'">
             <p role="status">Loading characters…</p>
         </div>
     </wa-tab-panel>

@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, pool
 
 from artifact_editor.db import Base, database_url
 from artifact_editor.db import models  # Register every mapped table.
+import story_builder.models  # noqa: F401  Registers the StoryBuilder tables.
 
 config = context.config
 if config.config_file_name:

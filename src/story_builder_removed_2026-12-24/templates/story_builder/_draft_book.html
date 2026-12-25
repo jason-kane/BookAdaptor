@@ -1,0 +1,6 @@
+{% if there %}
+<div class="wa-stack wa-gap-2xs">
+  <a href="/library/{{ link.author|urlencode }}/{{ link.title|urlencode }}/{{ state.number }}/english/">Open chapter {{ state.number }} in the book</a>
+  {% if edited %}<span class="wa-caption-m">{{ 'The text in the book was edited after it was put there.' if state.in_book != 'no' else 'The book already has text for this chapter that didn’t come from here.' }} You’ll be asked before it’s replaced.</span>{% endif %}
+</div>
+{% endif %}

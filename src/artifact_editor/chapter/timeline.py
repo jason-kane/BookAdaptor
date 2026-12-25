@@ -68,6 +68,8 @@ def image_stream(soup):
 
     The opening image covers any lead-in. Illustration-only shots (including a
     silent final shot) retain their own pauses even when there is no speech.
+    A pause from a film script (``script_pause``) was written for the shot it
+    follows, so it cuts to that shot instead of holding the one before.
     """
     pending = []
     seen_image = False
@@ -83,6 +85,10 @@ def image_stream(soup):
         elif pending and item.name == "phrase":
             yield from pending[1:]
             yield pending[0]
+            pending = []
+            yield item
+        elif pending and item.get("script_pause"):
+            yield from pending
             pending = []
             yield item
         elif pending:
@@ -411,7 +417,7 @@ def phrase_requires_audio(phrase):
             or bool(tokens(phrase.get_text(' '))))
 
 
-def chapter_audio_tracks(chapter, library_dir, make_silence):
+def chapter_audio_tracks(chapter, library_dir, make_silence, *, caption_tracks=None):
     """Collect narration and generated silence WAVs in XML document order."""
     import wave
     from contextlib import closing
@@ -442,6 +448,8 @@ def chapter_audio_tracks(chapter, library_dir, make_silence):
             if not tag.get("src") or not phrase_path(tag).is_file():
                 raise ValueError(f"Phrase {tag.get('index', '?')} is missing narration audio")
             tracks.append(str(phrase_path(tag)))
+            if caption_tracks is not None:
+                caption_tracks.append((tag, tracks[-1]))
             continue
         duration = (Decimal(tag.get("duration", "0")) if tag.name == "sound"
                     else silence_duration(tag.get("duration", "0")))
@@ -455,6 +463,8 @@ def chapter_audio_tracks(chapter, library_dir, make_silence):
             target.writeframes(b"")
         make_silence(str(filename), float(duration), outfile=None)
         tracks.append(str(filename))
+        if caption_tracks is not None:
+            caption_tracks.append((None, tracks[-1]))
     if soup.find("sound") is not None:
         import const
         from .sound_effects import mix_sound_tracks
@@ -568,6 +578,19 @@ def place_image_slots(chapter, *, long_phrases_only=False):
     chapter.save_timeline()
 
 
+def _script_cuts(starts, left, right):
+    """Cut a script's shot at its phrases so that no picture outlasts a clip, where the phrases allow it."""
+    cuts, shortest = [], 2
+    while right - left > MAX_ANIMATION_DURATION_SECONDS:
+        later = [item for item in starts if item[0] - left >= shortest and right - item[0] >= shortest]
+        if not later:
+            break
+        fits = [item for item in later if item[0] - left <= MAX_ANIMATION_DURATION_SECONDS]
+        cuts.append(fits[-1] if fits else later[0])
+        left = cuts[-1][0]
+    return cuts
+
+
 def add_import_images(soup, *, long_phrases_only=False):
     """Place timed slots, isolating long phrases after at least two seconds."""
     # Chapter.get_xml() can return either a document or its <chapter> tag.
@@ -596,11 +619,17 @@ def add_import_images(soup, *, long_phrases_only=False):
         # so a generated slot cannot crowd the upcoming illustration.
         selected = []
         occupied = [time for time, _ in anchors]
-        if starts and starts[0][0] not in occupied:
+        # A script already says what is on screen when the first line is spoken.
+        opened = starts and starts[0][1].get("script_mode") and occupied[0] <= starts[0][0]
+        if starts and starts[0][0] not in occupied and not opened:
             selected.append(starts[0])
             occupied.append(starts[0][0])
         boundaries = sorted(set([*occupied, elapsed]))
         for left, right in zip(boundaries, boundaries[1:]):
+            inside = [(time, tag) for time, tag in starts if left <= time < right]
+            if inside and all(tag.get("script_mode") for _, tag in inside):
+                selected += _script_cuts(inside, left, right)
+                continue
             count = max(1, int(((right - left) / MAX_ANIMATION_DURATION_SECONDS).to_integral_value()))
             for step in range(1, count):
                 target = left + (right - left) * step / count

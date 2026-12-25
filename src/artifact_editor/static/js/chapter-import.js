@@ -94,7 +94,14 @@
         workflowSocket.addEventListener('message', event => {
             try {
                 const message = JSON.parse(event.data);
-                if (message.type === 'workflow_prerequisites') applyPrerequisites(message.prerequisites || {});
+                if (message.type === 'workflow_prerequisites') {
+                    applyPrerequisites(message.prerequisites || {});
+                    if (Object.hasOwn(message, 'timeline_revision')) {
+                        document.dispatchEvent(new CustomEvent('chapter:timeline-revision', {
+                            detail: {revision: message.timeline_revision},
+                        }));
+                    }
+                }
             } catch (error) { console.error('Invalid workflow prerequisite update', error); }
         });
         workflowSocket.addEventListener('close', () => {
@@ -278,8 +285,10 @@
                 }
             }
             if (state === 'complete') {
-                // Reload the typeset text, phrase audio, and image timeline together.
-                window.location.reload();
+                if (!container.dataset.timelineUpdated) {
+                    container.dataset.timelineUpdated = 'true';
+                    document.dispatchEvent(new Event('chapter:timeline-update'));
+                }
             } else if (state === 'failed' || state === 'cancelled') {
                 const button = container.querySelector('wa-button');
                 button.dataset.workflowBusy = 'false';

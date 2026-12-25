@@ -43,7 +43,7 @@ def output_size(chapter, image):
     tags = (paragraph.get("tags") or "").split(",") if paragraph else []
     textless = any(tag.partition("=")[0] == "has-text" and tag.partition("=")[2].lower() == "false" for tag in tags)
     fullscreen = str(image.get("fullscreen", "false")).lower() == "true" or textless
-    if fullscreen or image.get("render_profile") == "theater":
+    if fullscreen or image.get("render_profile") == "theater" or getattr(chapter, 'config', {}).get('action_captions') is True:
         return tuple(const.GEOMETRY[chapter.get_aspect()]["SIZE"])
     return const.IMG_TARGET_WIDTH, const.IMG_TARGET_HEIGHT
 

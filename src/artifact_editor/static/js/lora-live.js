@@ -27,7 +27,7 @@
         if (captionStatus && data.caption_state) {
             const saved = data.images.filter(image => image.ready).length;
             captionStatus.textContent = data.caption_state === 'failed' ? data.caption_error
-                : `${data.caption_state === 'complete' ? 'Captions saved' : data.caption_state === 'queued' ? 'Queued for local captioning' : 'Generating captions'} · ${saved}/${data.images.length}`;
+                : `[${saved}/${data.images.length}] ${data.caption_state === 'complete' ? 'Captions saved' : data.caption_state === 'queued' ? 'Queued for local captioning' : 'Generating captions'}`;
         }
         const locked = ['queued', 'waiting_for_gpu', 'training', 'complete'].includes(data.status);
         const captioning = ['queued','running'].includes(data.caption_state);

@@ -1,0 +1,19 @@
+<a class="story-card" data-state="{{ card.state }}" id="{{ card.id }}-link" href="{{ base }}/items/{{ card.ref }}"
+   hx-get="{{ base }}/items/{{ card.ref }}" hx-target="#story-editor-body" data-story-edit>
+  <span class="wa-split wa-gap-xs">
+    <strong>{{ card.label }}</strong>
+    <wa-tag size="s" variant="{{ card.variant }}" appearance="{{ 'outlined' if card.state == 'missing' else 'filled' }}">{{ card.state_label }}</wa-tag>
+  </span>
+  {% if card.name %}<span class="wa-heading-s">{{ card.name }}</span>{% endif %}
+  {% if card.value %}<span class="story-card-text">{{ card.value }}</span>
+  {% elif card.waiting %}<span class="wa-caption-m">Left to the AI</span>
+  {% elif not card.name %}<span class="wa-caption-m">Select to write this yourself</span>{% endif %}
+  {% if card.linked %}<span class="wa-caption-s">With {{ card.linked|join(', ') }}</span>{% endif %}
+  {% if card.words or card.by_ai %}
+  <span class="wa-caption-s">
+    {%- if card.words %}{{ '{:,}'.format(card.words) }} words · {{ minutes(card.words) }} min{% if card.inside %} (within Set-Up){% endif %}{% endif %}
+    {%- if card.words and card.by_ai %} · {% endif %}
+    {%- if card.by_ai %}AI wrote it, you kept it{% endif -%}
+  </span>
+  {% endif %}
+</a>

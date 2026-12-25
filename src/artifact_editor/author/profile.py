@@ -81,7 +81,8 @@ def bibliography(directory):
             continue
         config = read_json(path / 'config.json')
         publication_year = str(config.get('publication_year') or '')
-        entries.append(dict(title=path.name, publication_year=publication_year,
+        entries.append(dict(title=path.name, shown_title=config.get('pretty_title') or path.name,
+                            publication_year=publication_year,
                             source_url=config.get('bibliography_source', ''),
                             series=config.get('series', '').strip(), series_source=config.get('series_source', ''),
                             publication_date=config.get('publication_date', ''), processed=has_chapters(path),

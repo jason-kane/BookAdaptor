@@ -169,7 +169,7 @@ def progress_html(event):
     job_id = escape(str(event['job_id']), quote=True)
     state = escape(str(event['state']), quote=True)
     message = escape(re.sub(r"\(?\b\d+(?:\.\d+)?\s*%\)?\s*[—·-]?\s*", "", str(event.get('message', ''))))
-    status = 'success' if state == 'complete' else 'danger' if state == 'failed' else 'neutral' if state == 'cancelled' else 'brand'
+    status = 'success' if state == 'complete' else 'danger' if state == 'failed' else 'neutral' if state in ('cancelled', 'paused') else 'brand'
     payload = {key: event[key] for key in ('job_id', 'state', 'action', 'image_index', 'timing', 'queue_started_at', 'duration_seconds') if key in event}
     metadata = escape(json.dumps(payload), quote=True)
     completed_images = event.get('completed_image_indices', '[]')
@@ -177,7 +177,7 @@ def progress_html(event):
         completed_images = json.dumps(json.loads(completed_images))
     except (TypeError, ValueError):
         completed_images = '[]'
-    bar = 'value="100"' if state == 'complete' else 'value="0"' if state == 'cancelled' else 'indeterminate'
+    bar = 'value="100"' if state == 'complete' else 'value="0"' if state in ('cancelled', 'paused') else 'indeterminate'
     detail = escape(str(event.get('comfy_message', '')))
     error_details = ''
     message_html = f'<div>{message}</div>'
@@ -229,7 +229,7 @@ def pending_video_progress(pubsub, client):
 
 
 def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None, checkpoint=None,
-                        include_director=True, include_media=True, complete_all=True):
+                        include_director=True, include_media=True, complete_all=True, include_cast=False):
     """Generate every missing chapter asset and report aggregate progress."""
     from artifact_editor.characters.characters import (
         extract_characters, assign_phrase_speakers, extract_all_description_timelines,
@@ -265,6 +265,9 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None, c
         ('chapter_missing_images', "Generating missing images", lambda report: generate_missing_media(chapter, 'image', progress=report)),
         ('chapter_missing_animations', "Generating missing animations", lambda report: generate_missing_media(chapter, 'animation', progress=report)),
     ]
+    if include_cast:
+        from artifact_editor.chapter.cast import prepare
+        stages.insert(-2, ('cast', 'Cast · Character LoRAs and sheets', lambda report: prepare(chapter, report)))
     if not include_director:
         stages = [stage for stage in stages if stage[0] is not None]
     if not include_media:
@@ -272,16 +275,16 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None, c
             'chapter_missing_images', 'chapter_missing_animations')]
     stage_width = 100 / len(stages)
     for position, (action, label, operation) in enumerate(stages):
-        label = f"Step {position + 1 + step_offset}/{total_steps or len(stages)}: {label}"
+        label = f"[{position + 1 + step_offset}/{total_steps or len(stages)}] {label}"
         progress(position * stage_width, label)
         stage_lock = Lock()
         stage_percent = position * stage_width
 
         def stage_progress(percent, detail):
             nonlocal stage_percent
-            scaled = (position + max(0, min(100, int(percent))) / 100) * stage_width
+            scaled = min(100, (position + max(0, min(100, percent)) / 100) * stage_width)
             with stage_lock:
-                if scaled <= stage_percent:
+                if scaled < stage_percent or (scaled == stage_percent and action != 'cast'):
                     return
                 stage_percent = scaled
                 progress(scaled, f"{label} — {detail}")
@@ -291,9 +294,9 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None, c
                 operation(stage_progress)
             else:
                 checkpoint(action, lambda: operation(stage_progress))
-        if action is not None:
+        if action not in (None, 'cast'):
             complete_step(chapter, action)
-        progress((position + 1) * stage_width, f"{label} complete")
+        progress(min(100, (position + 1) * stage_width), f"{label} complete")
     if not complete_all:
         return
 
@@ -669,57 +672,11 @@ def run_video_job(client, task):
             report_progress(client, job_id, 100, f"{label} complete; chapter video generated", "complete", action)
             return
         if task.get("action") == "textoviva_one_shot":
-            from artifact_editor.chapter.workflow import begin_step, complete_step
-            from artifact_editor.chapter.views import import_chapter_content
-            from artifact_editor.textoviva.jobs import rerender_chapter
-
-            def report_phase(start, width):
-                return lambda percent, detail: report_progress(
-                    client, job_id,
-                    start + width * max(0, min(100, int(percent))) / 100,
-                    f"Step 1/12: Importing chapter text — {detail}", action="textoviva_one_shot",
-                )
-
-            begin_step(chapter, "chapter_import")
-            report_progress(client, job_id, 0, "Step 1/12: Importing chapter text", action="textoviva_one_shot")
-            import_chapter_content(
-                chapter,
-                sections_json=task.get("sections"),
-                progress=report_phase(0, 8),
-            )
-            complete_step(chapter, "chapter_import")
-
-            # Refresh the chapter's LaTeX/PDF as part of the import workflow so
-            # the chapter preview reflects the text One Shot just imported.
-            from artifact_editor.chapter.typesetting import enqueue_typesetting
-            report_progress(client, job_id, 1, "Typesetting chapter LaTeX", action="textoviva_one_shot")
-            enqueue_typesetting(chapter, wait=True)
-            report_progress(
-                client, job_id, 8, "Step 1/12: Import chapter complete", action="textoviva_one_shot",
-            )
-
-            begin_step(chapter, "chapter_add_all")
-            report_progress(client, job_id, 8, "Adding all missing assets", action="textoviva_one_shot")
-            run_chapter_add_all(
-                chapter, lambda percent, detail: report_progress(
-                    client, job_id, 8 + 0.72 * percent, detail, action="textoviva_one_shot",
-                ), step_offset=1, total_steps=12,
-            )
-
-            # One Shot uses the automatic assignments already used for audio;
-            # it does not require the separate human-review checkbox.
-            begin_step(chapter, "textoviva_rerender", require_verified_speakers=False)
-            report_progress(client, job_id, 80, "Step 12/12: Generating chapter video", action="textoviva_one_shot")
-            rerender_chapter(
-                chapter,
-                progress=lambda percent, detail: report_progress(
-                    client, job_id,
-                    80 + 0.2 * max(0, min(100, int(percent))),
-                    f"Step 12/12: Generating chapter video — {detail}", action="textoviva_one_shot",
-                ),
-            )
-            complete_step(chapter, "textoviva_rerender")
-            report_progress(client, job_id, 100, "One Shot complete; chapter video generated", "complete", "textoviva_one_shot")
+            from artifact_editor.chapter.one_shot import run
+            run(chapter, task, run_chapter_add_all, lambda percent, message: report_progress(
+                client, job_id, percent, message, action="textoviva_one_shot"))
+            report_progress(client, job_id, 100, "One Shot complete; chapter video generated",
+                            "complete", "textoviva_one_shot")
             return
         if task.get("action") in ("chapter_import", "chapter_split_phrases"):
             from artifact_editor.chapter.views import import_chapter_content
@@ -757,6 +714,13 @@ def run_video_job(client, task):
         if task.get("action") == "textoviva_regenerate_animation":
             chapter.load_xml(force=True)
             image_index = int(task["image_index"])
+            if task.get("repair_next"):
+                from artifact_editor.images.h3_repair import repair_animation
+                repair_animation(chapter, image_index, task.get("animation_prompt", ""),
+                                 progress=lambda percent, message: report_progress(
+                                     client, job_id, percent, message))
+                report_progress(client, job_id, 100, f"Image {image_index} animation repair complete", "complete")
+                return
             image = chapter.get_image(index=image_index)
             if image is None:
                 raise ValueError(f"Image {image_index} not found")
@@ -867,28 +831,28 @@ def _pop_priority_task_for_provider(client, *, allow_background=True):
     """Pop eligible priority work, including a provider change after drain."""
     from styler.image_tags import pop_tag_job
 
-    switch_task = pop_gpu_service_switch(client, PRIORITY_QUEUE)
+    switch_task = pop_gpu_service_switch(client, PRIORITY_QUEUE, manual_only=True)
     if switch_task:
         return switch_task
     # Explicit user work must not wait for background tasks on the loaded
     # provider to drain. Dispatch it so run_tracked_task can switch providers.
-    interactive = pop_tag_job(client, PRIORITY_QUEUE, allow_background=False)
+    interactive = pop_tag_job(client, PRIORITY_QUEUE, allow_background=False, oldest_first=True)
     if interactive:
         return interactive
     provider = _active_task_provider(client)
     if provider is None:
         return pop_tag_job(
-            client, PRIORITY_QUEUE, allow_background=allow_background
+            client, PRIORITY_QUEUE, allow_background=allow_background, oldest_first=True
         )
     control = pop_tag_job(
         client, PRIORITY_QUEUE, provider="none",
-        allow_background=allow_background,
+        allow_background=allow_background, oldest_first=True,
     )
     if control:
         return control
     task = pop_tag_job(
         client, PRIORITY_QUEUE, provider=provider,
-        allow_background=allow_background,
+        allow_background=allow_background, oldest_first=True,
     )
     if task:
         return task
@@ -896,7 +860,7 @@ def _pop_priority_task_for_provider(client, *, allow_background=True):
         # Let run_tracked_task requeue this task and perform the provider
         # transition once work for the active provider has drained.
         return pop_tag_job(
-            client, PRIORITY_QUEUE, allow_background=allow_background
+            client, PRIORITY_QUEUE, allow_background=allow_background, oldest_first=True
         )
     return None
 
@@ -962,6 +926,12 @@ def video_worker():
     from gpu_service import initialize_active_service
 
     initialize_active_service(client)
+    try:
+        from story_builder.jobs import announce_worker as announce_story_builder
+        announce_story_builder(client)
+    except Exception:
+        # StoryBuilder keeps its AI buttons off; every other job still runs.
+        log.exception("StoryBuilder could not announce the GPU worker")
     log.info("Video render worker started; waiting on Redis queue %s", VIDEO_QUEUE)
     reset_job_id = client.get("styler:worker-reset-ready")
     if reset_job_id:
@@ -1301,6 +1271,12 @@ def video_worker():
                 styler_engine = None
                 client.delete("styler:worker-model")
                 run_tracked_task(client, run_topic_llm_job, client, task)
+            elif task.get("action") == "story_builder_llm":
+                from story_builder.jobs import run_job as run_story_builder_job
+
+                styler_engine = None
+                client.delete("styler:worker-model")
+                run_tracked_task(client, run_story_builder_job, client, task)
             else:
                 styler_engine = None
                 client.delete("styler:worker-model")
@@ -1414,6 +1390,9 @@ def run_priority_task(client, task):
         run_tracked_task(client, run_taxonomy_rebuild, client, task)
     elif action == "lora_captions":
         from artifact_editor.book.lora_captioning import run_job
+        run_tracked_task(client, run_job, client, task)
+    elif action == "story_builder_llm":
+        from story_builder.jobs import run_job
         run_tracked_task(client, run_job, client, task)
     elif action == "worker_rpc":
         run_tracked_task(client, run_worker_rpc, client, task)
@@ -1543,19 +1522,18 @@ def run_tracked_task(client, callback, *args):
                         queue, front = IDLE_QUEUE, False
                     else:
                         queue, front = VIDEO_QUEUE, True
-                elif priority and task.get("action") == "styler_style_description":
-                    # Keep the prerequisite ahead of the image tags waiting for it.
-                    queue, front = PRIORITY_QUEUE, True
+                elif priority:
+                    # Priority jobs are read from the tail. Return this
+                    # dispatched job to the head of that FIFO after switching.
+                    queue, front = PRIORITY_QUEUE, False
                 elif provider == "llama" and task.get("action") in (
                     "styler_tag_sample",
                     "styler_tag_group",
                 ):
-                    queue = PRIORITY_QUEUE if priority else TAG_QUEUE
+                    queue = TAG_QUEUE
                     front = True
                 elif provider in ("llama", "llama_context"):
                     queue, front = VIDEO_QUEUE, False
-                elif priority:
-                    queue, front = PRIORITY_QUEUE, True
                 elif task.get("idle_maintenance"):
                     queue, front = IDLE_QUEUE, True
                 else:
@@ -1943,6 +1921,9 @@ def clear_removed_task_markers(client, task):
             client.delete("styler:topic-tree:pending")
     elif action == "stockpile_image_metadata":
         client.delete(f"stockpile:pending:{job_id}")
+    elif action == "story_builder_llm":
+        from story_builder.jobs import removed_from_queue
+        removed_from_queue(client, job_id)
     elif action == "worker_reset":
         key = "styler:worker-reset-pending"
         if client.get(key) in (job_id, job_id.encode()):
@@ -2071,6 +2052,21 @@ def chapter_workflow_prerequisites(author, title, chapter_number, language):
     return prerequisites
 
 
+def chapter_workflow_snapshot(identity):
+    from artifact_editor.author.author import Author
+    from artifact_editor.chapter.chapter import Chapter
+    from artifact_editor.chapter.import_state import split_revision, timeline_revision
+
+    author, title, chapter_number, language = identity
+    chapter = Chapter(Author(author), title, int(chapter_number), language)
+    return {
+        'type': 'workflow_prerequisites',
+        'prerequisites': chapter_workflow_prerequisites(*identity),
+        'split_revision': split_revision(chapter),
+        'timeline_revision': timeline_revision(chapter),
+    }
+
+
 @sock.route('/chapter-workflow-ws')
 def chapter_workflow_websocket(ws):
     from simple_websocket import ConnectionClosed
@@ -2088,10 +2084,7 @@ def chapter_workflow_websocket(ws):
     identity = (author, title, str(chapter_number), language)
     try:
         pubsub.subscribe(VIDEO_EVENTS)
-        ws.send(json.dumps({
-            'type': 'workflow_prerequisites',
-            'prerequisites': chapter_workflow_prerequisites(*identity),
-        }))
+        ws.send(json.dumps(chapter_workflow_snapshot(identity)))
         while True:
             ws.receive(timeout=0.1)
             event = pubsub.get_message(ignore_subscribe_messages=True, timeout=0.1)
@@ -2105,10 +2098,12 @@ def chapter_workflow_websocket(ws):
                                    ('author', 'title', 'chapter_number', 'language'))
             if event_identity != identity:
                 continue
-            ws.send(json.dumps({
-                'type': 'workflow_prerequisites',
-                'prerequisites': chapter_workflow_prerequisites(*identity),
-            }))
+            # One snapshot covers every event already waiting, so a burst of
+            # progress cannot leave the page falling behind.
+            for _ in range(1000):
+                if pubsub.get_message(ignore_subscribe_messages=True, timeout=0) is None:
+                    break
+            ws.send(json.dumps(chapter_workflow_snapshot(identity)))
     except ConnectionClosed as error:
         log.debug('Chapter workflow WebSocket disconnected', reason=error.reason)
     except Exception:
@@ -2219,6 +2214,18 @@ def book_cover_updates(ws):
     })
 
 
+@sock.route('/story-builder-ws')
+def story_builder_updates(ws):
+    from flask import request
+    from uuid import UUID
+    from story_builder.live import stream
+    try:
+        story_id = UUID(request.args.get('story', ''))
+    except ValueError:
+        return
+    stream(ws, redis_connection(), story_id)
+
+
 @sock.route('/lora-wizard-ws')
 def lora_wizard_updates(ws):
     from flask import request
@@ -2238,11 +2245,13 @@ def lora_wizard_updates(ws):
 def character_lora_updates(ws):
     from flask import request
     from bookadaptor_control import chapter_identity, component
-    from artifact_editor.book.lora_live import character_snapshot, stream
+    from artifact_editor.book.lora_live import character_snapshot, training_output, stream
     author, title = request.args.get('author', ''), request.args.get('title', '')
     chapter = chapter_identity(author, title, int(request.args.get('chapter', '0')), request.args.get('language', 'english'))
     tag = component(request.args.get('character', ''))
-    stream(ws, redis_connection(), author, title, lambda: character_snapshot(chapter, tag))
+    snapshot = training_output if request.args.get('output_only') == '1' else character_snapshot
+    stream(ws, redis_connection(), author, title, lambda: snapshot(chapter, tag),
+           refresh_interval=2 if snapshot is training_output else None)
 
 
 @sock.route('/lora-training-ws')
@@ -2472,7 +2481,7 @@ def styler_websocket(ws):
 
     client = redis_connection()
     pubsub = client.pubsub()
-    pubsub.subscribe(EVENTS, VIDEO_EVENTS, CHAPTER_IMAGE_EVENTS, FRAME_EVENTS)
+    pubsub.subscribe(EVENTS, VIDEO_EVENTS, CHAPTER_IMAGE_EVENTS, FRAME_EVENTS, "lora_training_events")
     watched_chapter = None
     watched_frame_chapter = None
     requested = set()
@@ -2626,6 +2635,10 @@ def styler_websocket(ws):
                         response = cancel_task(client, message.get("job_id"),
                                                allow_running=message.get("allow_running") is True)
                         ws.send(json.dumps(response))
+                        queue_dirty = True
+                    elif message.get("action") == "pause_render_job":
+                        from render_pause import request_pause
+                        ws.send(json.dumps(request_pause(client, message.get("job_id"))))
                         queue_dirty = True
                     elif message.get("action") == "gpu_service_switch":
                         target_provider = message.get("provider")
@@ -2906,6 +2919,10 @@ def styler_websocket(ws):
                     break
                 if event["type"] != "message":
                     continue
+                if event["channel"] in ("lora_training_events", b"lora_training_events"):
+                    # The dedicated trainer publishes progress outside the GPU worker queues.
+                    queue_dirty = True
+                    continue
                 try:
                     payload = json.loads(event["data"])
                 except (ValueError, TypeError):
@@ -3047,6 +3064,7 @@ def styler_queue_entry(task, priority=False):
         "gpu_service_switch": "GPU service switch",
         "worker_reset": "Worker reset",
         "stockpile_image_metadata": "Stockpile tags",
+        "story_builder_llm": "StoryBuilder",
         "chapter_import": "Import phrases",
         "chapter_split_phrases": "Split into phrases",
         "chapter_missing_scenes": "Scene detection",
@@ -3116,6 +3134,7 @@ def styler_queue_entry(task, priority=False):
             "service_from",
             "service_to",
             "target_provider",
+            "manual_override",
             "provider",
         )
         if key in task
@@ -3256,7 +3275,7 @@ def styler_queue_snapshot(client, priority_queue, tag_queue, capacity=10):
     if not service_switching_enabled():
         active_provider = "*"
     sources = (
-        (priority_queue, False, True),
+        (priority_queue, True, True),
         (VIDEO_QUEUE, True, False),
         (tag_queue, False, False),
         (IDLE_QUEUE, False, False),
@@ -3298,8 +3317,12 @@ def styler_queue_snapshot(client, priority_queue, tag_queue, capacity=10):
             gpu_switch_pending_to = pending_switch.get("target_provider")
 
     def rank(job):
-        if job["action"] == "gpu_service_switch":
+        if job["action"] == "gpu_service_switch" and job.get("manual_override"):
             return -1
+        if job["priority"] and (job.get("promoted") or (
+            not job.get("idle_maintenance") and job.get("background_category") is None
+        )):
+            return 0
         if active_provider is None and job["provider"] == "none":
             return -1
         if active_provider != "*" and active_provider and job["provider"] not in (
@@ -3429,6 +3452,10 @@ def handle_websocket(ws):
             if incoming:
                 try:
                     task = json.loads(incoming)
+                    if task.get('action') == 'pause_render_job':
+                        from render_pause import request_pause
+                        ws.send(json.dumps(request_pause(client, task.get('job_id'))))
+                        continue
                     from artifact_editor.library.storage import guard_task, StorageError
                     try:
                         guard_task(task)
@@ -3678,20 +3705,13 @@ def handle_websocket(ws):
                         author, title, chapter_number, language = json.loads(
                             chapter_key
                         )
-                        img_url = os.path.join(
-                            "library",
-                            author,
-                            title,
-                            str(chapter_number),
-                            language,
-                            "images",
-                            "512",
-                            f"{image_index}.png",
-                        )
+                        from artifact_editor.images.completions import image_url
+
+                        img_url = image_url(author, title, chapter_number, language, 512, image_index)
                         ws.send(
                             f'<img hx-swap-oob="outerHTML:.image_{image_index}" '
                             f'class="image_{image_index}" style="height: 50%; width: 50%; '
-                            f'align-self: center;" src="/{img_url}"/>'
+                            f'align-self: center;" src="{img_url}"/>'
                         )
                 except (ValueError, TypeError, redis.RedisError):
                     log.exception("Invalid legacy WebSocket queue entry %s", key)

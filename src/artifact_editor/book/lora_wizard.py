@@ -106,8 +106,14 @@ def update(book, draft, step, form, character_catalog=None):
         draft.update(name=name, concept=concept, trigger=trigger)
     elif step == 2:
         from artifact_editor.images.source import source_image_path, source_images
-        selected = list(dict.fromkeys(form.getlist('source_images')))
+        if draft.get('character_tag'):
+            # Character datasets are fixed when prepared on the character page.
+            selected = list(draft.get('selected_source_images') or available_sources(book, draft))
+        else:
+            selected = list(dict.fromkeys(form.getlist('source_images')))
         if not minimum_images(draft) <= len(selected) <= MAX_TRAINING_IMAGES:
+            if draft.get('character_tag'):
+                raise ValueError('Character training requires 5–50 images.')
             raise ValueError(f'Select between {minimum_images(draft)} and 50 source images for training.')
         available = set(available_sources(book, draft))
         if any(filename not in available for filename in selected):
@@ -168,8 +174,9 @@ def update(book, draft, step, form, character_catalog=None):
 
 
 def save_source_selection(book, draft, form, character_catalog=None):
-    """Persist step 2 checkbox changes without advancing the wizard."""
-    from artifact_editor.images.source import source_images
+    """Persist book source checkbox changes without advancing the wizard."""
+    if draft.get('character_tag'):
+        raise ValueError('All character training images are included.')
 
     selected = list(dict.fromkeys(form.getlist('source_images')))
     available = set(available_sources(book, draft))
@@ -182,6 +189,8 @@ def save_source_selection(book, draft, form, character_catalog=None):
 
 def remove_image(book, draft, image_id, form, character_catalog):
     """Remove a training copy while preserving other unsaved caption edits."""
+    if draft.get('character_tag'):
+        raise ValueError('All character training images are included. Delete unwanted source images before creating a new draft.')
     target = next((item for item in draft['images'] if item['id'] == image_id), None)
     if target is None:
         raise ValueError('Image is no longer in this dataset.')

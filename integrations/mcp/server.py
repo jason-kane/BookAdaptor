@@ -104,6 +104,18 @@ async def get_queue_status() -> dict[str, Any]:
     return await call('get_queue_status', {})
 
 
+
+@mcp.tool(annotations=READ)
+async def get_queue_jobs(queue: Literal['cpu', 'gpu'],
+                         state: Literal['all', 'queued', 'running', 'failed', 'complete', 'cancelled'] = 'all',
+                         offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    """Read CPU or GPU task records, including retained failures, messages and debug details.
+
+    GPU view also includes render coordinator work. History is limited to records
+    retained by the application. Use state='failed' to focus on failures.
+    """
+    return await call('get_queue_jobs', locals())
+
 @mcp.tool(annotations=REPLACE)
 async def align_source_audio(author: str, title: str, voice: str, chapter: int | None = None,
                              retry_only: bool = False) -> dict[str, Any]:

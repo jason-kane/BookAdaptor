@@ -306,6 +306,9 @@ def set_book_metadata(author, title):
     if 'vignette_chapters' in request.form and request.form['vignette_chapters'] not in {'true', 'false'}:
         return "Invalid vignette chapters setting", 400
 
+    if 'action_captions' in request.form and request.form['action_captions'] not in {'true', 'false'}:
+        return "Invalid action captions setting", 400
+
     if 'auto_chapter_title_pan' in request.form:
         if request.form['auto_chapter_title_pan'] not in {'true', 'false'}:
             return "Invalid chapter opening illustration setting", 400
@@ -327,7 +330,7 @@ def set_book_metadata(author, title):
         if name in {"default_loras", "genres"}:
             continue
         match name:
-            case "auto_chapter_title_pan" | "vignette_chapters":
+            case "auto_chapter_title_pan" | "vignette_chapters" | "action_captions":
                 book.config[name] = value == 'true'
             case "style":
                 log.info('Setting book config "default_style" to "%s"', value)
@@ -396,6 +399,8 @@ def lora_creation_wizard(author, title):
                 with lora_training.locked(book, draft_id):
                     draft = lora_wizard.load(book, draft_id)
                     if step == 3 and request.form.get('remove_image'):
+                        if draft.get('character_tag'):
+                            raise ValueError('All character training images are included.')
                         if draft['status'] in (*lora_training.ACTIVE, 'complete'):
                             return "This dataset is locked because training has been submitted.", 409
                         draft = lora_wizard.remove_image(book, draft, request.form['remove_image'],
@@ -415,6 +420,8 @@ def lora_creation_wizard(author, title):
             error = str(exc)
     from artifact_editor.images.source import source_images
     references = source_images(book) if step == 2 else []
+    if step == 2 and draft and draft.get('character_tag'):
+        references = list(draft.get('selected_source_images') or lora_wizard.available_sources(book, draft))
     return render_template("lora_creation_wizard.html", book=book, draft=draft,
                            training_progress=training_progress(lora_wizard.directory(book, draft['id'])) if draft and draft.get('status') == 'training' else {},
                            training_steps=training_steps(len(draft['images'])) if draft else 0,
@@ -702,6 +709,14 @@ def get_book_metadata(book):
                 book.config.get("aspect_ratio", ""),
                 htmx.get_aspect_ratio_choices(),
             ),
+            f'''<wa-checkbox name="action_captions"
+                {'checked' if book.config.get('action_captions') is True else ''}
+                hint="Fill the video with artwork and show captions over it as the narrator speaks. Re-render existing chapters before assembling the book."
+                hx-put="{book.set_book_metadata_url}" hx-trigger="change"
+                hx-target="#book_metadata" hx-swap="outerHTML"
+                hx-vals='js:{{action_captions: this.checked ? "true" : "false"}}'>
+                Action captions
+            </wa-checkbox>''',
             body_font_field(),
             book.choice_field(
                 "Body font size:", "default_body_font_size",
@@ -828,7 +843,7 @@ def characters_panel(author, title, message=""):
     from artifact_editor.characters.appearance_counts import sort_character_tabs
     catalog = sort_character_tabs(chapter, catalog, whole_book=True)
     character_cards = {
-        tag: character_htmx.character_data(chapter, character, whole_book=True)
+        tag: character_htmx.character_data(chapter, character, whole_book=True, active="image")
         for tag, character in catalog.items()
     }
     from cpu_queue import connection

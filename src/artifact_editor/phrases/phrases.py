@@ -1334,7 +1334,7 @@ def generate_all_audio(chapter, force=True, progress=None, batch=False, speaker_
         queued = False
         if progress:
             progress(position / max(1, len(phrase_list)) * 100,
-                     f"Generating audio: phrase {position + 1} of {len(phrase_list)}")
+                     f"[{position + 1}/{len(phrase_list)}] Generating audio")
         if phrase_xml.attrs.get("type", "") == "dinkus":
             # dinkus phrases are not spoken.
             paragraph_xml = phrase_xml.find_parent("paragraph")
@@ -1464,7 +1464,7 @@ def generate_all_audio(chapter, force=True, progress=None, batch=False, speaker_
             if progress:
                 progress(
                     75 + completed[0] / len(pending) * 20,
-                    f"Generated audio for {completed[0]} of {len(pending)} phrases",
+                    f"[{completed[0]}/{len(pending)}] Generated audio",
                 )
 
         results = comfy.run_workflow_fn_batch(

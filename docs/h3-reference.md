@@ -12,14 +12,15 @@ prompts are rewritten automatically when rendering with this workflow. The
 workflow is registered as `i2v.h3ref` so it works with the existing animation
 selector and render queue; its generation node is reference-to-video.
 
-In **Book → Characters**, **Extract Text Description** reviews the book in bounded
+In **Book → Characters → Design**, the wand beside **Description** reviews the book in bounded
 source windows, including passages without an exact name match. It saves a factual
 appearance description, verifiable quotations under **Book evidence**, and a
 separate **Proposed visual design** for the adaptation. Context such as family
 roles can inform the proposal without becoming a claimed physical fact. The UI
 lists unspecified traits chosen for the design. Existing design edits are kept.
 
-Review or edit the proposal, then enable **Use this design for reference images**
+Use the wand beside **Proposed visual design** to generate a new proposal from the
+current description and story setting. Review or edit the proposal, then enable **Use this design for reference images**
 to use it alongside the appearance description. Single-character generation,
 ComfyUI export, and **Generate Missing Character References** respect this setting.
 A design is never copied into the factual description. With no attributable source

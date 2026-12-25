@@ -17,6 +17,10 @@ from artifact_editor.genres import load_book_genres
 VERSION = 2
 
 
+class DirectorInputsChanged(ValueError):
+    """Character or prop inputs changed while a Director step was in flight."""
+
+
 def path(chapter):
     import const
     return Path(const.LIBRARY_DIR) / chapter.chapterdir / chapter.language / 'director-progress.json'
@@ -180,7 +184,7 @@ def legacy_checkpoint(chapter, config):
             continue
         if visual_supports_quote(' '.join(shot['metadata'].get(field, '') for field in fields),
                                  finding.get('existing_motion_quote')):
-            complete(f'coverage:{index}', f'Plot coverage · Image {positions[index]}/{len(plan["shots"])} (ID {index})')
+            complete(f'coverage:{index}', f'[{positions[index]}/{len(plan["shots"])}] Plot coverage · Image ID {index}')
             finding['application_status'] = 'coverage_verified'
             retained.append(review)
     if finished:
@@ -192,7 +196,7 @@ def legacy_checkpoint(chapter, config):
                 if finding.get('application_status') in {'requires_manual_change', 'selected'}:
                     key = f'coverage:{finding["index"]}'
                     if not done.get(key) and not any(step['key'] == key for step in steps):
-                        steps.append(dict(key=key, label=f'Plot coverage · Image {positions.get(str(finding["index"]), "?")}/{len(plan["shots"])} (ID {finding["index"]})', status='failed'))
+                        steps.append(dict(key=key, label=f'[{positions.get(str(finding["index"]), "?")}/{len(plan["shots"])}] Plot coverage · Image ID {finding["index"]}', status='failed'))
     report['steps'] = steps
     return dict(version=VERSION, config=config, inputs=digest(inputs(chapter)),
                 live_identity=xml_identity(chapter.get_xml()), original=str(chapter.get_xml()),
@@ -219,7 +223,7 @@ def summary(chapter):
         parts = step.get('key', '').split(':')
         if len(parts) >= 2 and parts[0] == 'coverage':
             title = 'Correct plot coverage' if 'correction' in parts else 'Plot coverage'
-            step['label'] = f'{title} · Image {positions.get(parts[1], "?")}/{total_images} (ID {parts[1]})'
+            step['label'] = f'[{positions.get(parts[1], "?")}/{total_images}] {title} · Image ID {parts[1]}'
     return dict(current=current, steps=steps,
                 complete=bool(record.get('done', {}).get('complete')),
                 resumed=record.get('resumed', False))
@@ -318,9 +322,10 @@ class DirectorProgress:
 
         for key in current:
             if key not in allow_updates and current[key] != self.expected_inputs[key]:
-                raise ValueError('Director character/prop data changed during preparation; run the review again'
-                                 if key in ('characters', 'props') else
-                                 f'{key} data changed during preparation; run the review again')
+                if key in ('characters', 'props'):
+                    raise DirectorInputsChanged(
+                        f'Director character/prop data changed during preparation ({key}); review the updated inputs again')
+                raise ValueError(f'{key} data changed during preparation; run the review again')
 
         self.expected_inputs = current
         self.record.update(inputs=digest(current), live_identity=xml_identity(original),

@@ -165,6 +165,10 @@
 </script>
 {% endblock %}
 
+{% block navigation_slot %}
+{% if not g.chapter.config.get('action_captions') %}{{ super() }}{% endif %}
+{% endblock %}
+
 {% block navigation %}
 <div class="wa-stack">
     <wa-accordion id="phrase_accordion" mode="multiple" style="width: 20em">

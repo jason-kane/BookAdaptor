@@ -219,6 +219,7 @@ def _run(chapter, identity, progress=None):
                 chapter._director_fresh_review = True
                 report = direct_chapter(
                     chapter, prepare_only=True, resume=bool(state.get('resume_preparation')),
+                    retry_input_changes=True,
                     progress=lambda p, m: advance(p * .5, f'Round {number}: {m}'))
                 if not active():
                     break

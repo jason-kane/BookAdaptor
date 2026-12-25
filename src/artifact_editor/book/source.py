@@ -345,7 +345,7 @@ def timing_status(client, book, selected_voice=None):
                     count = len(list(alignment.glob('[0-9][0-9][0-9][0-9]/transcript.json')))
                     if (job.get('state') not in {'running', 'queued'}
                             or job.get('message', '').startswith('Waiting for the current timing pass')):
-                        job = {'state': 'running', 'message': f'Processing recordings · {count} / {len(files)} speech maps prepared.'}
+                        job = {'state': 'running', 'message': f'[{count}/{len(files)}] Preparing speech maps'}
         chapters = []
         for item in files:
             number = item['chapter']

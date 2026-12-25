@@ -1,0 +1,78 @@
+/* Keep task details inside the queue's scroll area. */
+.styler-queue-expand {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.styler-queue-expand:hover { background: transparent; }
+.styler-queue-task:focus-within .styler-queue-expand:focus-visible {
+    outline: 2px solid var(--wa-color-brand-fill-loud, #f89b7f);
+    outline-offset: -2px;
+}
+.styler-queue-task-content, .styler-queue-task-type, .styler-queue-task-state { pointer-events: none; }
+.styler-queue-task-label[data-queue-expand] {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.styler-queue-task-label[data-queue-expand]:focus-visible,
+.styler-queue-task-details button:focus-visible {
+    outline: 2px solid var(--wa-color-brand-fill-loud, #f89b7f);
+    outline-offset: 2px;
+}
+.styler-queue-task.is-expanded {
+    height: auto;
+    min-height: 2.25rem;
+    grid-template-rows: 1.35rem 0.35rem auto;
+    align-items: center;
+    padding-bottom: 0.5rem;
+}
+.styler-queue-task.is-expanded wa-progress-bar { grid-row: 2; }
+.styler-queue-task-details[hidden] { display: none; }
+.styler-queue-task-details {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    min-width: 0;
+    padding: 0.45rem 0.2rem 0;
+    border-top: 1px solid var(--wa-color-surface-border, #555);
+    line-height: 1.4;
+}
+.styler-queue-task-details, .styler-queue-task-details * { position: relative; z-index: 3; pointer-events: auto; }
+.styler-queue-task-details dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.25rem 0.6rem;
+    margin: 0 0 0.4rem;
+}
+.styler-queue-task-details dt { color: var(--wa-color-text-quiet, #aaa); }
+.styler-queue-task-details dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.styler-queue-task-details button {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--wa-color-surface-border, #555);
+    border-radius: 0.3rem;
+    background: var(--wa-color-surface-raised, #333);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.styler-queue-body-inner:has(.styler-queue-task.is-expanded) { overflow-y: auto; }
+.styler-queue-body-inner:has(.styler-queue-task.is-expanded) #styler-queue-current,
+.styler-queue-body-inner:has(.styler-queue-task.is-expanded) #styler-queue-near {
+    overflow: visible;
+    flex: none;
+}

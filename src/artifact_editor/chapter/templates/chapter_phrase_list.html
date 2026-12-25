@@ -31,8 +31,9 @@
         title="Drag onto an adjacent image or extension to adjust its phrase range. Spoken order stays unchanged.">⠿</button> Phrase {{ phrase.index }}</legend>
     {% set timing = entry.timing %}
     {% include "chapter_phrase_timing.html" %}
+    {% with item_type='phrase', item_index=phrase.index, phrase_text=phrase.phrase_xml.get_text() %}{% include "chapter_timeline_delete.html" %}{% endwith %}
     <div class="chapter-phrase-content">
-        {% with phrase_xml=phrase.phrase_xml %}{% include "chapter_phrase_speaker.html" %}{% endwith %}
+        {% with phrase_xml=phrase.phrase_xml, speaker_summary=true %}{% include "chapter_phrase_speaker.html" %}{% endwith %}
     <div id="phrase_{{ phrase.index }}_ta" class="chapter-phrase-words" aria-label="Phrase {{ phrase.index }} words">
         {% for word in phrase.phrase_xml.get_text().split() %}<span class="chapter-phrase-word" role="button" tabindex="0" data-word-cut="{{ loop.index }}" data-word-count="{{ loop.length }}" aria-label="Select boundary after {{ word }}">{{ word }}</span> {% endfor %}
     </div>
@@ -40,7 +41,7 @@
     <div id="chapter-audio-controls-{{ phrase.index }}" class="wa-stack wa-gap-xs">
         <div id="chapter-pronunciation-tools-{{ phrase.index }}"></div>
     </div>
-    {% include 'chapter_extend_image.html' %}
+    <div id="chapter-extend-controls-{{ phrase.index }}"></div>
 </fieldset>
 {% endif %}
 {% endfor %}

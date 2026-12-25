@@ -33,7 +33,12 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
     total_frames = mplan.words[-1].end_frame + 1
     # Validate and assemble narration before submitting expensive frame work.
     # Missing tracks must fail the render rather than silently omit phrases.
-    audio_tracks = chapter.get_all_audio_tracks()
+    action_captions = getattr(chapter, 'config', {}).get('action_captions') is True
+    caption_tracks = []
+    if action_captions:
+        audio_tracks = chapter.get_all_audio_tracks(caption_tracks=caption_tracks)
+    else:
+        audio_tracks = chapter.get_all_audio_tracks()
     audio_fn = str(Path(const.LIBRARY_DIR) / chapter.chapterdir / "audio.wav")
     phrases.assemble(audio_tracks, audio_fn)
     audio_duration = phrases.get_wav_duration(audio_fn)
@@ -46,13 +51,18 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
 
     if progress:
         progress(5, "Preparing frame timeline")
-    chapter.build_frame_to_camera(aspect=aspect, force=True)
+    if action_captions:
+        from artifact_editor.video.action_captions import caption_frames
+        changes = caption_frames(chapter, caption_tracks, const.FPS, progress)
+    else:
+        chapter.build_frame_to_camera(aspect=aspect, force=True)
     identity = {"author": chapter.author.name, "title": chapter.title,
                 "chapter_number": chapter.number, "language": chapter.language, "aspect": aspect}
     parent_id = render_context.get().get("parent_job_id")
     fallback = framedir / "blank.png"
     Image.new("RGB", const.GEOMETRY[aspect]["SIZE"], "black").save(fallback)
     def frame_timeline():
+        cue = None
         previous_image = None
         image_cursor = -1
         word_cursor = 0
@@ -80,12 +90,15 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
                               "end_frame": total_frames - 1, "image": str(fallback),
                               "image_pfn": str(fallback), "paragraph_dir": chapter.chapterdir,
                               "fullscreen": False, "mode": "scale"}
-            image_dict["fullscreen"] = bool(image_dict.get("fullscreen") or word.fullscreen)
+            image_dict["fullscreen"] = action_captions or bool(image_dict.get("fullscreen") or word.fullscreen)
+            if action_captions:
+                cue = changes.get(frame_index, cue)
+                image_dict["action_caption"] = list(cue) if cue else None
             image_dict["paragraph_tags"] = word.paragraph_tags
             yield {
                 "chapterdir": chapter.chapterdir, "aspect": aspect,
                 "frame_fn": str(framedir / f"frame_{frame_index:06}.png"),
-                "scroll_lock": camera.frame_to_camera(frame_index),
+                "scroll_lock": None if action_captions else camera.frame_to_camera(frame_index),
                 "first_frame_index": image_dict["start_frame"],
                 "frame_index": frame_index, "max_frame_index": image_dict["end_frame"],
                 "image_dict": image_dict, "previous_image_dict": previous_image,
@@ -113,14 +126,14 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
     preparation = Batch(parent_job_id=parent_id, chapter=identity)
     try:
         if progress:
-            progress(5, f"Preparing text segments (0/{len(segments)})")
+            progress(5, f"[0/{len(segments)}] Preparing text segments")
         for phrase_id, top in sorted(segments, key=lambda item: (str(item[0]), item[1])):
             preparation.submit("prepare_text_segment", {
                 "phrase_id": phrase_id, "segment_top": top, "force": force,
             }, f"Text segment for phrase {phrase_id} at {top}px")
         preparation.wait(progress=(lambda completed: progress(
             5 + int(15 * completed / max(1, len(segments))),
-            f"Preparing text segments ({completed}/{len(segments)})")) if progress else None)
+            f"[{completed}/{len(segments)}] Preparing text segments")) if progress else None)
     except Exception:
         preparation.client.hset(preparation.key, "cancelled", "1")
         raise
@@ -128,13 +141,17 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
         preparation.client.close()
 
     batch = Batch(parent_job_id=parent_id, chapter=identity)
+    # A cancelled render can leave the first frame in a different presentation
+    # from the rest of the sequence. Keep those frames out of book assembly.
+    pending = framedir / '.render-in-progress'
     try:
+        pending.touch()
         for frame_index, arguments in enumerate(frame_timeline()):
-            batch.submit("draw_frame", arguments, f"Frame {frame_index + 1} of {total_frames}")
+            batch.submit("draw_frame", arguments, f"[{frame_index + 1}/{total_frames}] Rendering frame")
 
         batch.wait(progress=(lambda completed: progress(
             20 + int(55 * completed / total_frames),
-            f"Rendering frames ({completed}/{total_frames})")) if progress else None)
+            f"[{completed}/{total_frames}] Rendering frames")) if progress else None)
     except Exception:
         batch.client.hset(batch.key, "cancelled", "1")
         raise
@@ -155,6 +172,7 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
             "start_number": 0, "max_frames": total_frames,
         }, "Encode chapter MP4")
         encoding.wait()
+        pending.unlink(missing_ok=True)
     finally:
         encoding.client.close()
     if progress:

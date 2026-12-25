@@ -50,6 +50,13 @@ def main():
         if not payload:
             continue
         job = json.loads(payload)
+        if 'caption_request' in job:
+            from artifact_editor.tts.caption_alignment import handle_request
+            try:
+                handle_request(client, job)
+            finally:
+                client.lrem(PROCESSING, 1, payload)
+            continue
         started_at = time.time()
         key = job_key(job['author'], job['title'], job['voice'])
         def update(state, message):

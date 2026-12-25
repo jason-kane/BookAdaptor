@@ -660,7 +660,8 @@ def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, a
         prompt = re.sub(pattern, lambda match: (match.group() if match.group() in protected_names
                                                 else display_names[match.group()]), prompt)
 
-    image_xml.attrs["prompt"] = prompt
+    from artifact_editor.images.script_shots import plain
+    image_xml.attrs["prompt"] = plain(image_xml, prompt)
 
 
 def OBSOLETE_generate_metadata_scene_characters(mybook, image_xml, chapterdir, force=False):
@@ -1224,12 +1225,12 @@ def generate_missing_metadata(chapter, progress=None, skip_existing_images=False
                 raise ValueError(f"Image {image_index} disappeared during metadata generation")
             original_attrs = dict(local_image.attrs)
             image_position = image_positions[image_index]
-            image_label = f"Image {image_position + 1}/{len(image_list)}"
+            image_label = f"[{image_position + 1}/{len(image_list)}]"
 
             def report_image(percent, message):
                 from gpu_tasks import gpu_label
 
-                detail = f"{image_label} · {message}"
+                detail = f"{image_label} {message}"
                 gpu_label.set(detail)
                 value = (image_position + percent / 100) * 100 / len(image_list)
                 report_monotonic(value, detail)
@@ -1274,7 +1275,7 @@ def generate_missing_metadata(chapter, progress=None, skip_existing_images=False
                     position = image_positions[image_index]
                     report_monotonic(
                         (position + 1) * 100 / len(image_list),
-                        f"Image {position + 1}/{len(image_list)} · Metadata complete",
+                        f"[{position + 1}/{len(image_list)}] Metadata complete",
                     )
         if errors:
             raise errors[0]
@@ -1455,6 +1456,7 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
     surrounding_text = get_image_narration_context(image_xml)
 
     from artifact_editor.images import h3_reference
+    from artifact_editor.images.script_shots import plain, voice_note
     if h3_reference.selected(image_xml, chapter):
         from artifact_editor.images.source import describe_animation_source
 
@@ -1468,7 +1470,7 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
             visual,
         )
         generate = (lambda prompt: llm.str_prompt(prompt, force=force, max_output_tokens=4096)) if prompt_generator is None else prompt_generator
-        result = h3_reference.rewrite_prompt(instruction, plan, generate)
+        result = plain(image_xml, h3_reference.rewrite_prompt(plain(image_xml, instruction), plan, generate))
         image_xml['animation_prompt'] = result
         return result
 
@@ -1514,7 +1516,7 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
     if is_h3_base:
         prompt = h3_prompt.instruction(text, surrounding_text, duration)
         from artifact_editor.images.extensions import segment_animation_prompt
-        segment_dialogue = segment_animation_prompt(image_xml, '')
+        segment_dialogue = segment_animation_prompt(image_xml, '').removesuffix(voice_note(image_xml))
         if segment_dialogue:
             prompt += '\n\nEXACT SEGMENT DIALOGUE (source data):\n' + segment_dialogue
 
@@ -1582,6 +1584,7 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
 
     from artifact_editor.chapter.plot_outline import ensure_plot_outline, shot_plot_context
     prompt += shot_plot_context(chapter, image_xml, outline=ensure_plot_outline(chapter), animation=True)
+    prompt = plain(image_xml, prompt + voice_note(image_xml))
     if is_h3_base:
         generate = (lambda request: llm.str_prompt(request, force=force, max_output_tokens=2048)) if prompt_generator is None else prompt_generator
         animation_prompt = h3_prompt.rewrite_prompt(prompt, generate)
@@ -1589,6 +1592,7 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
         animation_prompt = llm.str_prompt(prompt, force=force)
     else:
         animation_prompt = prompt_generator(prompt)
+    animation_prompt = plain(image_xml, animation_prompt)
     image_xml.attrs["animation_prompt"] = animation_prompt.strip()
     return animation_prompt.strip()
 

@@ -161,6 +161,76 @@ def get_queue_status():
                 'timing_worker_ready': bool(redis.exists('source_audio:worker'))}
 
 
+
+def get_queue_jobs(queue, state='all', offset=0, limit=100):
+    """Read public queue records without exposing task arguments or changing state."""
+    from cpu_queue import CPU_QUEUE, PROCESSING, RUNNING, FAILURES, FAILED_TASKS, RECENT, RENDER_RUNNING
+    from task_queue import RENDER_QUEUE, VIDEO_QUEUE, PRIORITY_QUEUE, TAG_QUEUE, IDLE_QUEUE
+    from styler.queue_history import recent_failures, recent_completions
+    if queue not in ('cpu', 'gpu') or state not in ('all', 'queued', 'running', 'failed', 'complete', 'cancelled'):
+        raise ValueError('Use cpu or gpu and a supported task state.')
+    # Validate pagination before reading Redis.
+    page([], offset, limit)
+    def decode(raw):
+        try:
+            value = json.loads(raw)
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+    fields = ('job_id', 'parent_job_id', 'action', 'label', 'job_type', 'provider', 'state',
+              'message', 'debug_details', 'error', 'percent', 'author', 'title', 'chapter',
+              'chapter_number', 'language', 'image_index', 'started_at', 'queue_started_at',
+              'completed_at', 'duration_seconds', 'worker_id', 'priority')
+    records = {}
+    def add(task, default_state, source):
+        identity = task.get('job_id')
+        if not isinstance(identity, str) or not identity:
+            return
+        item = {key: task[key] for key in fields if key in task}
+        item.setdefault('state', default_state)
+        item['queue'] = source
+        records[identity] = item
+    with client() as redis:
+        if queue == 'cpu':
+            for raw in redis.lrange(RECENT, 0, -1):
+                add(decode(raw), 'complete', 'cpu')
+            for raw in [*redis.lrange(FAILURES, 0, -1), *redis.hvals(FAILED_TASKS)]:
+                task = decode(raw)
+                if task.get('state') == 'failed' and (
+                    task.get('batch_id') or task.get('worker_id')
+                ):
+                    add(task, 'failed', 'cpu')
+            for raw in redis.lrange(CPU_QUEUE, 0, -1)[::-1]:
+                add(decode(raw), 'queued', 'cpu')
+            for raw in redis.lrange(PROCESSING, 0, -1):
+                add(decode(raw), 'running', 'cpu')
+            for raw in redis.hvals(RUNNING):
+                add(decode(raw), 'running', 'cpu')
+        else:
+            for task in recent_completions(redis):
+                add(task, 'complete', 'gpu')
+            for task in recent_failures(redis):
+                add(task, 'failed', 'gpu')
+            # Coordinator failures are retained in the shared failure hash too.
+            for raw in redis.hvals(FAILED_TASKS):
+                task = decode(raw)
+                if task.get('state') == 'failed' and not (task.get('batch_id') or task.get('worker_id')):
+                    add(task, 'failed', 'render' if task.get('execution_queue') == 'render' else 'gpu')
+            for key in (IDLE_QUEUE, TAG_QUEUE, VIDEO_QUEUE, PRIORITY_QUEUE, RENDER_QUEUE):
+                for raw in redis.lrange(key, 0, -1)[::-1]:
+                    add(decode(raw), 'queued', 'render' if key == RENDER_QUEUE else 'gpu')
+            for key, source in (('styler:worker-running', 'gpu'), ('gpu:service-transition', 'gpu'),
+                                (RENDER_RUNNING, 'render')):
+                add(decode(redis.get(key)), 'running', source)
+        # Resolve progress and failure messages written after the original submission.
+        for identity, item in records.items():
+            if item['queue'] in ('gpu', 'render'):
+                status = redis.hgetall('video_job:' + identity)
+                if status:
+                    item.update({key: status[key] for key in fields if key in status})
+    items = [item for item in records.values() if state == 'all' or item['state'] == state]
+    return page(items, offset, limit)
+
 def align_source_audio(author, title, voice, chapter=None, retry_only=False):
     from artifact_editor.book.source import enqueue
     b = book(author, title)
@@ -223,7 +293,7 @@ def queue_chapter_job(author, title, chapter, action, language='english', reques
 
 READ_OPERATIONS = {fn.__name__: fn for fn in (list_books, list_characters, get_source_status,
     get_alignment_review, inspect_source_passage, get_chapter_phrases, get_source_clip,
-    get_job_status, get_queue_status)}
+    get_job_status, get_queue_status, get_queue_jobs)}
 WRITE_OPERATIONS = {fn.__name__: fn for fn in (align_source_audio, regenerate_character_audio,
                                               set_character_voice, queue_chapter_job)}
 

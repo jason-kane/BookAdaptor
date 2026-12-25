@@ -125,3 +125,38 @@ def notify(chapter, tag):
     from artifact_editor.cache import r
     r.publish('character_lora_events', json.dumps({'author': chapter.author.name,
         'title': chapter.title, 'character_tag': tag}))
+
+
+def captions(chapter, tag, character):
+    """Captions per training image: saved on the character, else from earlier training drafts.
+
+    Older datasets were captioned inside the training wizard; those captions keep
+    applying to the same source images until a new caption is saved here.
+    """
+    import const
+    found = {}
+    drafts = []
+    for path in (Path(const.LIBRARY_DIR) / chapter.bookdir / 'lora_training').glob('*/draft.json'):
+        try:
+            draft = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if draft.get('character_tag') == tag:
+            drafts.append((path.stat().st_mtime_ns, draft))
+    for _, draft in sorted(drafts, key=lambda pair: pair[0]):  # Newer drafts win.
+        trigger = draft.get('trigger', '')
+        for item in draft.get('images', []):
+            source = item.get('source_path')
+            if not source or not (item.get('caption_generated') or item.get('caption_edited')):
+                continue
+            text = str(item.get('caption') or '')
+            for token in [trigger, *(f'[{name}]' for name in item.get('characters', []))]:
+                if token:
+                    text = text.replace(token, '')
+            text = text.strip(' ,\n\t')
+            if text:
+                found[source] = text
+    for filename, caption in (character.get('krea2_lora_captions') or {}).items():
+        if str(caption or '').strip():
+            found[filename] = str(caption).strip()
+    return found

@@ -105,6 +105,84 @@ def test_complete_script_pass_is_independent_of_incomplete_draft(story):
     assert 'Prioritize the action' in prompt
 
 
+def test_forty_phrases_fit_one_guardian_request(story):
+    guardian = load('plot_guardian')
+    _, result = story
+    rows = [dict(phrase=str(n), text=f'Event {n}') for n in range(1, 41)]
+    model = SimpleNamespace(json_prompt=Mock(return_value=result))
+    guardian.analyze(model, rows, [], lambda _: True)
+    model.json_prompt.assert_called_once()
+    assert model.json_prompt.call_args.kwargs['label'] == 'Plot guardian checking the complete script'
+
+
+def test_queue_labels_follow_source_sections_through_repair_and_linking(story):
+    guardian = load('plot_guardian')
+    _, template = story
+    rows = [dict(phrase=str(n), text=f'Event {n}') for n in range(3, 44)]
+    first = dict(template['beats'][0], causes=[], phrase='3')
+    last = dict(first, phrase='43', characters=[])
+    profile = dict(template['characters'][0], evidence_phrases=['3'], inventory=[])
+    del profile['name']
+    model = SimpleNamespace(json_prompt=Mock(side_effect=[
+        dict(beats=[dict(first, phrase='missing')], characters=[]),
+        dict(beats=[first], characters=[]),
+        {'Ada': profile},
+        dict(beats=[last], characters=[]),
+        {'links': []}, {'links': []}, {'Ada': profile},
+    ]))
+    guardian.analyze(model, rows, [], lambda _: True)
+    assert [call.kwargs['label'] for call in model.json_prompt.call_args_list] == [
+        '[1/2] Plot guardian checking script · Phrases 3–42',
+        '[1/2] Plot guardian repairing analysis · Phrases 3–42',
+        '[1/2] Plot guardian completing character references · Phrases 3–42',
+        '[2/2] Plot guardian checking script · Phrase 43',
+        '[1/2] Plot guardian linking events · Phrases 3–42',
+        '[2/2] Plot guardian linking events · Phrase 43',
+        'Plot guardian completing character references',
+    ]
+
+
+def test_long_scripts_use_bounded_spans_and_keep_cross_span_links(monkeypatch, story):
+    guardian = load('plot_guardian')
+    _, template = story
+    rows = [dict(phrase=str(i), text=f'Event {i}') for i in range(1, 44)]
+    calls = []
+
+    def analyze_span(llm, span, draft, fits, guidance, **kwargs):
+        calls.append((span, kwargs['context']))
+        return {'beats': [dict(template['beats'][0], id=f'e{i}', phrase=row['phrase'],
+                               causes=[], characters=[])
+                          for i, row in enumerate(span, 1)]}
+
+    monkeypatch.setattr(guardian, '_analyze_span', analyze_span)
+    def link(prompt, **kwargs):
+        if '"target_ids": ["e1",' in prompt:
+            return {'links': [{'target': 'e1', 'cause': 'e41', 'reason': 'Later reveal'},
+                              {'target': 'e2', 'cause': 'e1', 'reason': 'Redundant'},
+                              {'target': 'e3', 'cause': 'unknown', 'reason': 'Unknown'}]}
+        return {'links': [{'target': 'e41', 'cause': 'e1', 'reason': 'Would form a cycle'}]}
+
+    result = guardian.analyze(SimpleNamespace(json_prompt=link), rows, [], lambda _: True)
+    assert [len(span) for span, _ in calls] == [40, 3]
+    assert all(context == rows for _, context in calls)
+    assert result['beats'][0]['causes'] == [{'event_id': 'e41', 'reason': 'Later reveal'}]
+    assert result['beats'][1]['causes'] == []
+    assert result['beats'][40]['causes'] == []
+    guardian.validate(result, rows)
+
+
+def test_analysis_removes_cycle_closing_links_without_losing_events(story):
+    guardian = load('plot_guardian')
+    rows, result = deepcopy(story)
+    result['beats'][1]['causes'] = [{'event_id': 'e1', 'reason': 'Conflicting link'},
+                                  {'event_id': 'e2', 'reason': 'Self link'}]
+    model = SimpleNamespace(json_prompt=Mock(return_value=result))
+    analyzed = guardian.analyze(model, rows, [], lambda _: True)
+    guardian.validate(analyzed, rows)
+    assert [b['id'] for b in analyzed['beats']] == ['e1', 'e2']
+    assert sum(len(b['causes']) for b in analyzed['beats']) == 1
+
+
 def test_director_view_renders_graph_evidence_and_escapes_text(story):
     from jinja2 import Environment, FileSystemLoader, select_autoescape
     guardian = load('plot_guardian')

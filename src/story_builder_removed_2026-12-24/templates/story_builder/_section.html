@@ -1,0 +1,19 @@
+<section class="wa-stack wa-gap-s">
+  <div class="wa-split">
+    <h2 class="wa-heading-m">{{ title }}</h2>
+    {% if section != 'story' %}
+    <wa-button size="s" appearance="outlined"
+               hx-get="{{ base }}/entries/new?section={{ section }}" hx-target="#story-editor-body" data-story-edit>
+      <wa-icon slot="start" name="plus"></wa-icon>
+      Add {{ {'character': 'a character', 'world': 'a world note', 'thread': 'a subplot'}[section] }}
+    </wa-button>
+    {% endif %}
+  </div>
+  {% if entries %}
+  <div class="wa-grid wa-gap-s story-entries">
+    {% for card in entries %}{% include 'story_builder/_card.html' %}{% endfor %}
+  </div>
+  {% else %}
+  <p class="wa-caption-m">Nothing here yet.</p>
+  {% endif %}
+</section>

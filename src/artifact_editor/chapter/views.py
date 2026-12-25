@@ -646,17 +646,20 @@ def timeline_image_editor(image_index):
         })
 
     from artifact_editor.images.extensions import sequence_outline, is_stale, source_choices, branch_segments
-    from artifact_editor.images.import_sequences import PREFERRED_EXTENSIONS
+    from artifact_editor.images.h3_repair import next_extension_image
     from artifact_editor.images.recent_frames import recent_frame_choices
 
     from .sound_effects import missing_sounds
+    repair_next = next_extension_image(image)
+    repair_next_path = g.chapter.get_image_filename(repair_next) if repair_next is not None else None
     return render_template(
         "chapter_timeline_image_editor.html",
         chapter=g.chapter,
         image=image,
+        repair_next_image=repair_next,
+        repair_next_ready=bool(repair_next_path and Path(repair_next_path).is_file()),
         missing_sound_effects=missing_sounds(g.chapter, image),
         sequence_segments=sequence_outline(g.chapter, image),
-        preferred_extensions=PREFERRED_EXTENSIONS,
         injection_source_choices=(source_choices(g.chapter, image) if image.has_attr('sequence_parent') else []),
         extension_stale=is_stale(g.chapter, image),
         redraw_extensions_required=len(branch_segments(g.chapter, image)) > 1,
@@ -1038,6 +1041,14 @@ def add_timeline_silence(target_type, target_index):
     ) + chapter_timing_updates(g.chapter)
 
 
+@bp.get("/timeline/silence/<int:silence_index>/controls")
+def timeline_silence_controls(silence_index):
+    silence = g.chapter.get_xml().find("silence", index=str(silence_index))
+    if silence is None:
+        return "Silence no longer exists; reload the chapter", 404
+    return render_template("chapter_timeline_silence_controls.html", chapter=g.chapter, silence=silence)
+
+
 @bp.post("/timeline/silence/<int:silence_index>")
 def update_timeline_silence(silence_index):
     from .timeline import save_silence
@@ -1254,6 +1265,14 @@ def delete_timeline_item(item_type, item_index):
     from .timeline import delete_timeline_item as delete_item
     from artifact_editor.phrases.htmx import chapter_timing_updates
 
+    if item_type == 'phrase' and 'expected_text' in request.form:
+        from .phrase_boundaries import delete_phrase_from_text
+
+        try:
+            delete_phrase_from_text(g.chapter, item_index, request.form['expected_text'])
+        except ValueError as error:
+            return str(error), 409
+        return '', 200, {'HX-Refresh': 'true'}
     try:
         delete_item(g.chapter, item_type, item_index)
     except ValueError as error:
@@ -1410,10 +1429,15 @@ def update_timeline_dinkus(phrase_index):
 
 @bp.get("/timeline")
 def timeline_panel():
+    from .import_state import split_revision, timeline_revision
+    # Read before rendering, so a change made meanwhile still looks newer.
+    revision = timeline_revision(g.chapter)
     return render_template(
         "chapter_timeline_panel.html",
         chapter=g.chapter,
         speakers=g.chapter.speakers(),
+        split_revision=split_revision(g.chapter),
+        timeline_revision=revision,
     )
 
 
@@ -2220,7 +2244,11 @@ def phrase_editor(phrase_index: int):
         out += f'<div id="chapter-audio-controls-{int(previous)}" class="wa-stack wa-gap-xs" hx-swap-oob="true"></div>'
     if request.args.get('collapse') == '1':
         return f'<div id="chapter-audio-controls-{int(phrase_index)}" class="wa-stack wa-gap-xs" hx-swap-oob="true"></div>', 200
-    return out + chapter_audio_controls(g.chapter, phrase_xml, oob=True), 200
+    speaker = render_template("chapter_phrase_speaker.html", chapter=g.chapter,
+                              phrase_xml=phrase_xml, speakers=g.chapter.speakers(), speaker_oob=True)
+    extension = render_template("chapter_extend_image.html", chapter=g.chapter, phrase_xml=phrase_xml)
+    return (out + speaker + chapter_audio_controls(g.chapter, phrase_xml, oob=True)
+            + f'<div id="chapter-extend-controls-{int(phrase_index)}" hx-swap-oob="true">{extension}</div>'), 200
 
 
 @bp.post('/timeline/phrase/<int:phrase_index>/words')

@@ -700,6 +700,14 @@
         <p>Listen to and edit the shared sound collection, descriptions, and source credits.</p>
       {% endcall %}
 
+      {# A Home process started before this panel was added has no services for it. #}
+      {% if service_table_rows|selectattr('panel', 'equalto', 'story_builder')|list %}
+      {% call service_panel('story_builder', 'StoryBuilder', 'story-builder.svg', status='Beta', version_service='artifactserver') %}
+        <a href="/story-builder/" data-service-port="8082"><p>Open StoryBuilder</p></a>
+        <p>Turn an idea into a three-chapter story, one question at a time.</p>
+      {% endcall %}
+      {% endif %}
+
       {% call service_panel('glances', 'Glances', 'glances.png') %}
         <div class="wa-stack">
           <a href="{{ url_for('home.program_page', service_name='glances') }}" target="_blank" rel="noopener">

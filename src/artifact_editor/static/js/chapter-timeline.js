@@ -221,14 +221,22 @@ function chooseTimelineWord(panel, word) {
     if (hint) hint.textContent = `Selected boundary after “${word.textContent.trim()}”.`;
 }
 
-function initializeChapterTimeline() {
+function initializeChapterTimeline(event) {
     const list = document.getElementById('chapter-phrase-list');
     if (!list) return;
-    updateTimelineSegmentOwnership(list);
+    const target = event?.detail?.elt;
+    if (list.dataset.initialized && target !== list && !target?.contains(list) && !list.contains(target)) return;
+    if (!list.dataset.initialized || target === list || target?.parentElement === list) {
+        updateTimelineSegmentOwnership(list);
+    }
     initializeTimelineCompletionFilter(list);
     initializeTimelineImageNavigation(list);
     initializeTimelineStreams(list);
-    list.querySelectorAll('[data-timeline-type="phrase"]').forEach(panel => {
+    const phraseSelector = '[data-timeline-type="phrase"]';
+    const activePhrase = target?.closest(phraseSelector);
+    const phrases = activePhrase ? [activePhrase] : target && target !== list && list.contains(target)
+        ? [] : list.querySelectorAll(phraseSelector);
+    phrases.forEach(panel => {
         const word = panel.querySelector('.is-word-cut');
         if (word) chooseTimelineWord(panel, word);
         else updateInsertionTarget(panel);
@@ -276,6 +284,13 @@ function initializeChapterTimeline() {
             if (item !== panel) item.classList.remove('selected');
         });
         if (!panel.matches('details')) panel.classList.toggle('selected', !deselect);
+        const editor = panel.querySelector('[data-silence-editor-url]');
+        if (editor && panel.classList.contains('selected') && !editor.firstElementChild && !editor.dataset.loading) {
+            editor.dataset.loading = 'true';
+            htmx.ajax('GET', editor.dataset.silenceEditorUrl, {target: editor, swap: 'innerHTML'})
+                .catch(error => { editor.textContent = 'Could not load the silence editor. Select the panel to retry.'; })
+                .finally(() => { delete editor.dataset.loading; });
+        }
         // Image labels live inside summary, whose default click toggles open.
     };
     list.addEventListener('change', async event => {
@@ -467,17 +482,23 @@ function initializeChapterTimeline() {
 }
 document.addEventListener('DOMContentLoaded', initializeChapterTimeline);
 document.addEventListener('htmx:confirm', event => {
-    if (!event.detail.elt?.closest('[data-phrase-word-tools]') || !window.saveChapterSectionsNow) return;
+    const deletePhrase = event.detail.elt?.closest('[data-delete-phrase-text]');
+    if (!deletePhrase && !event.detail.elt?.closest('[data-phrase-word-tools]')) return;
+    if (!window.saveChapterSectionsNow) return;
     event.preventDefault();
+    if (deletePhrase && !window.confirm(event.detail.question)) return;
     window.saveChapterSectionsNow().then(() => event.detail.issueRequest(true)).catch(error => {
         const status = document.getElementById('chapter-timeline-status');
-        if (status) status.textContent = `Could not save Text sections: ${error.message}`;
+        if (status) { status.hidden = false; status.textContent = `Could not save Text sections: ${error.message}`; }
     });
 });
 document.addEventListener('htmx:responseError', event => {
-    if (!event.detail.elt?.closest('[data-phrase-word-tools]')) return;
+    if (!event.detail.elt?.closest('[data-phrase-word-tools], [data-delete-phrase-text]')) return;
     const status = document.getElementById('chapter-timeline-status');
-    if (status) status.textContent = event.detail.xhr.responseText || 'Could not save phrase boundary.';
+    if (status) {
+        status.hidden = false;
+        status.textContent = event.detail.xhr.responseText || 'Could not save the phrase change.';
+    }
 });
 document.addEventListener('htmx:afterSettle', initializeChapterTimeline);
 function openChangedTimelineImage(event) {
@@ -789,6 +810,24 @@ function layoutTimelineStreams(list, scale) {
         sound.lane = lane;
         sound.lanes = lanes;
     }
+    // Merge occupied intervals so each panel can find a possible overlap
+    // without walking every sound cue. Keep the individual lanes above.
+    const occupied = [];
+    for (const {start, end} of sounds) {
+        const last = occupied.at(-1);
+        if (last && start <= last.end) last.end = Math.max(last.end, end);
+        else occupied.push({start, end});
+    }
+    const overlapsSound = (start, end) => {
+        let first = 0;
+        let last = occupied.length;
+        while (first < last) {
+            const middle = (first + last) >>> 1;
+            if (occupied[middle].end <= start) first = middle + 1;
+            else last = middle;
+        }
+        return first < occupied.length && occupied[first].start < end;
+    };
     const lines = new Map();
     const line = seconds => {
         const key = Math.round(seconds * 1e6);
@@ -831,11 +870,12 @@ function layoutTimelineStreams(list, scale) {
         }
         panel.toggleAttribute('data-short', (end-start)*scale < 72);
         panel.toggleAttribute('data-tiny', (end-start)*scale < 45);
-        const overlap = !cause && !expanded && end > start && sounds.some(s => s.start < end && s.end > start);
+        const overlap = !cause && !expanded && end > start && overlapsSound(start, end);
         const width = overlap ? (type === 'image' ? 58 : 42 / item.lanes.length) : 100;
         panel.style.width = width + '%';
         panel.style.marginInlineStart = (overlap && type === 'sound' ? 58 + width * item.lane : 0) + '%';
     }
+    list.dispatchEvent(new list.ownerDocument.defaultView.Event('timeline-layout'));
 }
 
 function initializeTimelineStreams(list) {
@@ -843,19 +883,33 @@ function initializeTimelineStreams(list) {
     list.dataset.streamsReady = 'true';
     const scale = document.getElementById('timeline-scale');
     const layout = () => layoutTimelineStreams(list, Number(scale.value));
+    let layoutFrame = 0;
+    const scheduleLayout = () => {
+        if (layoutFrame) return;
+        layoutFrame = requestAnimationFrame(() => {
+            layoutFrame = 0;
+            layout();
+        });
+    };
     const observer = new MutationObserver(records => {
         if (records.some(r => r.target === list ||
-            (r.type === 'attributes' && r.target.parentElement === list && r.target.hasAttribute('data-timeline-type')) ||
+            (r.type === 'attributes' && r.target.parentElement === list && r.target.hasAttribute('data-timeline-type')
+                && (r.attributeName !== 'class' ||
+                    (r.oldValue || '').split(/\s+/).includes('selected') !== r.target.classList.contains('selected'))) ||
+            (r.type === 'childList' && r.target.closest?.('[data-timeline-type]')
+                ?.matches('.selected, details[open]')) ||
             (r.type === 'childList' && [...r.addedNodes].some(node =>
-                node.matches?.('.chapter-timeline-timing, [data-timeline-background-marker]'))))) layout();
+                node.matches?.('.chapter-timeline-timing, [data-timeline-background-marker]'))))) scheduleLayout();
     });
     observer.observe(list, {childList: true, subtree: true, attributes: true,
-        attributeFilter: ['class','open','hidden']});
+        attributeOldValue: true, attributeFilter: ['class','open','hidden']});
     const zoom = () => {
         const viewport = list.closest('[data-scroll-viewport]');
         const anchor = [...list.querySelectorAll(':scope > [data-timeline-type]')].find(panel =>
             !panel.hidden && panel.getBoundingClientRect().bottom > viewport.getBoundingClientRect().top);
         const top = anchor?.getBoundingClientRect().top;
+        cancelAnimationFrame(layoutFrame);
+        layoutFrame = 0;
         layout();
         if (anchor) viewport.scrollTop += anchor.getBoundingClientRect().top - top;
     };
@@ -863,6 +917,7 @@ function initializeTimelineStreams(list) {
     document.addEventListener('htmx:beforeCleanupElement', function cleanup(event) {
         if (event.detail.elt !== list && !event.detail.elt.contains?.(list)) return;
         observer.disconnect();
+        cancelAnimationFrame(layoutFrame);
         scale.removeEventListener('change', zoom);
         document.removeEventListener('htmx:beforeCleanupElement', cleanup);
     });
@@ -1144,6 +1199,9 @@ function initializeTimelineImageNavigation(list) {
     const options = {signal: listeners.signal};
     let signature = '';
     let images = [];
+    let buttons = new Map();
+    let selected;
+    let positions = null;
     let frame = 0;
     let pausedUntil = 0;
     let resumeTimer;
@@ -1152,26 +1210,32 @@ function initializeTimelineImageNavigation(list) {
         if (!images.length || !viewport.clientHeight || !nav.clientHeight) return;
         const bounds = viewport.getBoundingClientRect();
         const middle = Math.max(bounds.top, Math.min(bounds.bottom, window.innerHeight / 2));
-        let current = images[0];
-        for (const image of images) {
-            if (image.getBoundingClientRect().top > middle) break;
-            current = image;
+        if (positions === null) {
+            const offset = viewport.scrollTop - bounds.top;
+            positions = images.map(image => ({image, top: image.getBoundingClientRect().top + offset}))
+                .sort((a, b) => a.top - b.top);
         }
+        const position = viewport.scrollTop + middle - bounds.top;
+        let first = 0;
+        let last = positions.length;
+        while (first < last) {
+            const index = (first + last) >>> 1;
+            if (positions[index].top <= position) first = index + 1;
+            else last = index;
+        }
+        const current = positions[Math.max(0, first - 1)].image;
         const index = current.dataset.timelineIndex;
-        let selected;
-        nav.querySelectorAll('[data-jump-image]').forEach(button => {
-            if (button.dataset.jumpImage === index && button.dataset.jumpType === current.dataset.timelineType) {
-                button.setAttribute('aria-current', 'true');
-                selected = button;
-            } else {
-                button.removeAttribute('aria-current');
-            }
-        });
+        const next = buttons.get(`${current.dataset.timelineType}:${index}`);
+        if (next !== selected) {
+            selected?.removeAttribute('aria-current');
+            next?.setAttribute('aria-current', 'true');
+            selected = next;
+        }
         // Highlight follows the timeline even while the user browses the strip.
         if (!selected || performance.now() < pausedUntil) return;
-        const first = nav.querySelector('[data-jump-image]');
-        const padding = Math.max(4, (nav.clientHeight - first.getBoundingClientRect().height) / 2);
-        nav.style.paddingBlock = `${padding}px`;
+        const firstButton = nav.querySelector('[data-jump-image]');
+        const padding = Math.max(4, (nav.clientHeight - firstButton.getBoundingClientRect().height) / 2);
+        if (nav.style.paddingBlock !== `${padding}px`) nav.style.paddingBlock = `${padding}px`;
         const thumbnail = selected.getBoundingClientRect();
         const strip = nav.getBoundingClientRect();
         const top = nav.scrollTop + thumbnail.top + thumbnail.height / 2 - strip.top - nav.clientHeight / 2;
@@ -1179,6 +1243,10 @@ function initializeTimelineImageNavigation(list) {
     };
     const schedule = () => {
         if (!frame) frame = requestAnimationFrame(synchronize);
+    };
+    const positionsChanged = () => {
+        positions = null;
+        schedule();
     };
     const pauseCentering = () => {
         pausedUntil = performance.now() + 60_000;
@@ -1196,7 +1264,8 @@ function initializeTimelineImageNavigation(list) {
         if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) pauseCentering();
     }, options);
     viewport.addEventListener('scroll', schedule, {...options, passive: true});
-    window.addEventListener('resize', schedule, options);
+    window.addEventListener('resize', positionsChanged, options);
+    list.addEventListener('timeline-layout', positionsChanged, options);
     const rebuild = () => {
         images = Array.from(list.querySelectorAll(':scope > [data-timeline-type="image"], :scope > [data-timeline-type="scene"]')).filter(panel => !panel.hidden);
         const items = images.map(panel => {
@@ -1215,6 +1284,8 @@ function initializeTimelineImageNavigation(list) {
             signature = nextSignature;
             const position = nav.scrollTop;
             const groups = [];
+            buttons = new Map();
+            selected = undefined;
             let group;
             for (const {type, index, root, url} of items) {
                 if (!group || group.dataset.sequenceRoot !== root || type === 'scene' || group.dataset.timelineType !== type) {
@@ -1232,6 +1303,7 @@ function initializeTimelineImageNavigation(list) {
                 button.dataset.jumpType = type;
                 button.title = `Jump to ${type} ${index}`;
                 button.setAttribute('aria-label', button.title);
+                buttons.set(`${type}:${index}`, button);
                 const image = document.createElement('img');
                 image.src = url;
                 image.alt = '';
@@ -1245,7 +1317,7 @@ function initializeTimelineImageNavigation(list) {
             nav.replaceChildren(...groups);
             nav.scrollTop = position;
         }
-        schedule();
+        positionsChanged();
     };
     nav.addEventListener('click', event => {
         const button = event.target.closest('[data-jump-image]');
@@ -1261,7 +1333,7 @@ function initializeTimelineImageNavigation(list) {
     const observer = new MutationObserver(rebuild);
     observer.observe(list, {childList: true, subtree: true, attributes: true,
         attributeFilter: ['data-timeline-thumbnail-url', 'data-background-url', 'data-sequence-root', 'src', 'hidden']});
-    const sizes = new ResizeObserver(schedule);
+    const sizes = new ResizeObserver(positionsChanged);
     sizes.observe(viewport);
     sizes.observe(nav);
     sizes.observe(list);

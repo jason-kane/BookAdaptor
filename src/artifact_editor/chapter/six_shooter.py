@@ -99,7 +99,9 @@ def run(chapter, task, add_assets, progress):
 
         try:
             progress(0, f'{label}: importing chapter text')
-            checkpoint('import', lambda: import_chapter_content(chapter, sections_json=state.get('sections')))
+            checkpoint('import', lambda: import_chapter_content(
+                chapter, sections_json=state.get('sections'),
+                progress=lambda p, m: progress(4 * p / 100, f'{label}: importing chapter text — {m}')))
             # Import also establishes the workflow prerequisite consumed by
             # chapter_add_all and the downstream render. Restore this marker
             # when recovering a run checkpoint written before a failure.

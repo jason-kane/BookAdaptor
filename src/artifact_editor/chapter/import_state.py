@@ -50,6 +50,43 @@ def split_fingerprint(chapter):
     return data.get('sections_sha256') if isinstance(data, dict) and data.get('version') == 1 else None
 
 
+def split_revision(chapter):
+    """Identify the persisted phrase split for live timeline updates."""
+    try:
+        return str(split_path(chapter).stat().st_mtime_ns)
+    except FileNotFoundError:
+        return None
+
+
+def timeline_revision(chapter):
+    """Identify everything the rendered timeline shows, for live updates.
+
+    Covers the stored timeline, the media beside each paragraph (which decides
+    the missing audio, image and animation badges) and the speaker names.
+    """
+    import const
+    from artifact_editor.characters.characters import get_book_catalog
+
+    digest = sha256(_timeline_hash(chapter).encode())
+    media = []
+    try:
+        paragraphs = [entry.path for entry in os.scandir(
+            Path(const.LIBRARY_DIR) / chapter.chapterdir / 'paragraphs') if entry.is_dir()]
+    except FileNotFoundError:
+        paragraphs = []
+    for directory in paragraphs:
+        for entry in os.scandir(directory):
+            if entry.name.lower().endswith(('.wav', '.png', '.jpg', '.jpeg', '.webp', '.mp4')):
+                try:
+                    media.append((os.path.basename(directory), entry.name, entry.stat().st_mtime_ns))
+                except FileNotFoundError:
+                    pass  # Replaced while a worker was writing it.
+    speakers = sorted((tag, str(character.get('name', tag)))
+                      for tag, character in get_book_catalog(chapter).items())
+    digest.update(json.dumps([sorted(media), speakers]).encode())
+    return digest.hexdigest()
+
+
 def remember_split(chapter, fingerprint):
     path = split_path(chapter)
     path.parent.mkdir(parents=True, exist_ok=True)

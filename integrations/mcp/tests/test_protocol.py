@@ -32,7 +32,9 @@ else:
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-            assert len(tools) == 13
+            assert len(tools) == 14
+            assert tools['get_queue_jobs'].annotations.readOnlyHint
+            assert tools['get_queue_jobs'].inputSchema['properties']['queue']['enum'] == ['cpu', 'gpu']
             assert tools['list_books'].annotations.readOnlyHint
             assert tools['regenerate_character_audio'].annotations.destructiveHint
             assert tools['set_character_voice'].annotations.idempotentHint

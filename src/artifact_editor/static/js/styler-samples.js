@@ -158,6 +158,10 @@
     function updateGPUMetrics(metrics) {
         clearTimeout(gpuMetricsTimer);
         gpuMetricsTimer = null;
+        const utilization = metrics?.gpu_percent;
+        document.dispatchEvent(new CustomEvent('task:gpu-utilization', {
+            detail: Number.isFinite(utilization) && utilization >= 0 && utilization <= 100 ? utilization : null,
+        }));
         const used = metrics?.vram_used_mib;
         const total = metrics?.vram_total_mib;
         const memoryAvailable = Number.isFinite(used) && used >= 0
@@ -175,7 +179,7 @@
             }
             document.getElementById('styler-job-queue')?.setAttribute('aria-label', `${model} ${capacity} queue`.replace(/\s+/g, ' '));
         }
-        for (const [name, value] of [['gpu', metrics?.gpu_percent], ['vram', memoryPercent]]) {
+        for (const [name, value] of [['gpu', utilization], ['vram', memoryPercent]]) {
             const container = document.querySelector(`.styler-queue-metric[data-metric="${name}"]`);
             if (!container) continue;
             const available = Number.isFinite(value) && value >= 0 && value <= 100;
@@ -325,10 +329,11 @@
             return `Generating animation${chapter} · Image ${job.image_index}`;
         }
         if (job.action !== 'worker_rpc' || job.operation !== 'sentences') return null;
+        if (job.text_block != null && job.text_blocks != null) {
+            return `[${job.text_block}/${job.text_blocks}] Per sentence...`;
+        }
         const chapter = job.chapter_number != null ? `chapter ${job.chapter_number}` : 'chapter text';
-        const progress = job.text_block != null && job.text_blocks != null
-            ? ` · block ${job.text_block} of ${job.text_blocks}` : '';
-        return `Splitting ${chapter} into sentences${progress}`;
+        return `Splitting ${chapter} into sentences`;
     }
 
     // Build a readable label for an incoming job event.
@@ -430,6 +435,8 @@
     }
 
     // Queue task labels and rows
+    let expandedQueueJobId = null;
+    let queueDetailsSequence = 0;
     // Update a style card with generated history text or its failure.
     function updateStyleHistoryDescription(event) {
         if (event.action !== 'styler_style_description'
@@ -480,7 +487,7 @@
             const progress = document.createElement('wa-progress-bar');
             progress.setAttribute('aria-label', `${event.label} progress`);
             progress.setAttribute('indeterminate', '');
-            content.append(progress);
+            row.append(progress);
         }
         const state = document.createElement('span');
         state.className = 'styler-queue-task-state';
@@ -491,7 +498,18 @@
         targetSlot.className = 'styler-queue-target-slot';
         const otherSlot = document.createElement('span');
         otherSlot.className = 'styler-queue-other-slot';
-        row.append(type, content, state, targetSlot, otherSlot);
+        const details = document.createElement('div');
+        details.className = 'styler-queue-task-details';
+        details.hidden = true;
+        details.id = `gpu-task-details-${++queueDetailsSequence}`;
+        const expand = document.createElement('button');
+        expand.type = 'button';
+        expand.className = 'styler-queue-expand';
+        expand.setAttribute('data-queue-expand', '');
+        expand.setAttribute('aria-expanded', 'false');
+        expand.setAttribute('aria-controls', details.id);
+        expand.setAttribute('aria-label', `Show details for ${event.label}`);
+        row.append(expand, type, content, state, targetSlot, otherSlot, details);
         window.TaskTiming?.bind(row.querySelector('wa-progress-bar'), event, state, {compact: true});
         return row;
     }
@@ -602,6 +620,7 @@
         const focusTarget = target => {
             observer?.disconnect();
             observer = null;
+            document.querySelector('.navbar-queue-popup:popover-open')?.hidePopover();
             target.scrollIntoView({behavior: 'smooth', block: 'center', inline: 'nearest'});
             target.classList.remove('styler-queue-destination-focus');
             void target.offsetWidth;
@@ -637,19 +656,90 @@
         if (fallback) requestAnimationFrame(() => focusTarget(fallback));
     }
 
-    // Promote or demote a queued job when its row is activated.
+    // Show only task fields supplied by the queue, without exposing arbitrary payloads.
+    function updateQueueDetails(row, job) {
+        const details = row.querySelector('.styler-queue-task-details');
+        const expanded = expandedQueueJobId === job.job_id;
+        row.classList.toggle('is-expanded', expanded);
+        const expand = row.querySelector('[data-queue-expand]');
+        expand.setAttribute('aria-expanded', String(expanded));
+        expand.setAttribute('aria-label', `${expanded ? 'Hide' : 'Show'} details for ${job.label || queueTaskName(job)}`);
+        details.hidden = !expanded;
+        if (!expanded) return;
+        const fields = [
+            ['Task', queueTaskType(job)],
+            ['Status', queueStatusDescription(job)],
+            ['Provider', ({comfyui: 'ComfyUI', llama: 'Llama Vision', llama_context: 'Llama Context',
+                python: 'Python', training: 'Training', none: 'No API provider'})[job.provider] || job.provider],
+            ['Engine', Array.isArray(job.engines) ? job.engines.join(', ') : job.engine],
+            ['Chapter', job.chapter_number],
+            ['Image', job.image_index],
+            ['File', job.filename],
+            ['Style', job.style_tag],
+            ['Operation', job.operation],
+            ['Text block', job.text_block != null && job.text_blocks != null
+                ? `${job.text_block} of ${job.text_blocks}` : null],
+            ['Topic', job.topic_parent || job.topic_level],
+            ['Priority', job.priority || job.promoted ? 'High' : job.state === 'queued' ? 'Normal' : null],
+            ['Progress', job.percent != null && Number.isFinite(Number(job.percent)) && job.state === 'running'
+                ? `${Math.round(Number(job.percent))}%` : null],
+            ['Message', job.message],
+            ['Duration', formatQueueDuration(job.duration_seconds)],
+            ['Timing', window.TaskTiming?.describe(job).label],
+            ['Previous runs', job.timing?.count ? window.TaskTiming?.describe(job).stats : null],
+            ['Parent task', job.parent_job_id],
+            ['Task ID', job.job_id],
+        ].filter(([, value]) => value !== null && value !== undefined && value !== '');
+        const signature = JSON.stringify([fields, job.state, Boolean(job.priority || job.promoted)]);
+        if (details.dataset.contentSignature === signature) return;
+        details.dataset.contentSignature = signature;
+        const list = document.createElement('dl');
+        for (const [name, value] of fields) {
+            const term = document.createElement('dt');
+            const description = document.createElement('dd');
+            term.textContent = name;
+            description.textContent = String(value);
+            list.append(term, description);
+        }
+        const oldList = details.querySelector('dl');
+        if (oldList) oldList.replaceWith(list);
+        else details.prepend(list);
+        let priority = details.querySelector('[data-queue-priority]');
+        if (job.state === 'queued') {
+            if (!priority) {
+                priority = document.createElement('button');
+                priority.type = 'button';
+                priority.dataset.queuePriority = '';
+                details.append(priority);
+            }
+            const text = job.priority || job.promoted ? 'Restore normal priority' : 'Raise priority';
+            if (priority.textContent !== text) priority.textContent = text;
+        } else priority?.remove();
+    }
+
+    function toggleQueueDetails(row) {
+        const id = row.dataset.jobId;
+        const previous = expandedQueueJobId;
+        expandedQueueJobId = previous === id ? null : id;
+        for (const item of document.querySelectorAll('.styler-queue-task[data-job-id]')) {
+            if (item.dataset.jobId !== previous && item.dataset.jobId !== id) continue;
+            const job = queueJobs.get(item.dataset.jobId) || completedQueueJobs.get(item.dataset.jobId)
+                || failedQueueJobs.get(item.dataset.jobId);
+            if (job) updateQueueDetails(item, job);
+        }
+        if (expandedQueueJobId) row.scrollIntoView?.({block: 'nearest'});
+    }
+
+    // Priority changes remain explicit and use the existing queue command.
     function activateQueueRow(row) {
         const job = queueJobs.get(row.dataset.jobId);
-        if (job?.state === 'queued') {
-            if (socket?.readyState !== WebSocket.OPEN) return;
-            const priority = !(job.priority || job.promoted);
-            job.promoted = priority;
-            job.priority = priority;
-            if (!priority) job.isNext = false;
-            updateQueueRow(row, job);
-            socket.send(JSON.stringify({action: 'queue_promote', job_id: job.job_id, priority}));
-            return;
-        }
+        if (job?.state !== 'queued' || socket?.readyState !== WebSocket.OPEN) return;
+        const priority = !(job.priority || job.promoted);
+        job.promoted = priority;
+        job.priority = priority;
+        if (!priority) job.isNext = false;
+        updateQueueRow(row, job);
+        socket.send(JSON.stringify({action: 'queue_promote', job_id: job.job_id, priority}));
     }
 
     document.addEventListener('click', event => {
@@ -658,6 +748,11 @@
         const job = queueJobs.get(row.dataset.jobId)
             || completedQueueJobs.get(row.dataset.jobId)
             || failedQueueJobs.get(row.dataset.jobId);
+        if (event.target.closest('[data-queue-priority]')) {
+            activateQueueRow(row);
+            return;
+        }
+        if (event.target.closest('.styler-queue-task-details')) return;
         if (event.target.closest('[data-queue-retry]')) {
             if (socket?.readyState !== WebSocket.OPEN) return;
             const button = row.querySelector('[data-queue-retry]');
@@ -685,15 +780,7 @@
             focusQueueDestination(row);
             return;
         }
-        activateQueueRow(row);
-    });
-    document.addEventListener('keydown', event => {
-        if (event.target.closest?.('[data-queue-find]')) return;
-        const row = event.target.closest?.('.styler-queue-task[data-job-id]');
-        if (row && (event.key === 'Enter' || event.key === ' ')) {
-            event.preventDefault();
-            activateQueueRow(row);
-        }
+        toggleQueueDetails(row);
     });
     // Queue row actions and updates
     // Refresh the queue count badge from server state.
@@ -702,6 +789,7 @@
         if (!count) return;
         count.textContent = serverQueueCount > 0 ? String(serverQueueCount) : '';
         count.hidden = serverQueueCount === 0;
+        if (queueHasInitialPlan) count.dataset.queueTotal = serverQueueCount;
     }
 
     // Create, update, or remove a row’s find-target button.
@@ -858,7 +946,7 @@
         row.dataset.promoted = String(Boolean(job.promoted));
         row.title = job.message || (job.state === 'failed' ? 'Task failed' : '');
         row.setAttribute('aria-label', job.label);
-        row.tabIndex = job.state === 'queued' ? 0 : -1;
+        updateQueueDetails(row, job);
         updateQueueFindButton(row, job);
         updateQueueDeleteButton(row, job);
         updateQueueRetryButton(row, job);
@@ -877,7 +965,7 @@
         if (['preparing', 'clearing_vram', 'running', 'complete'].includes(job.state)) {
             if (!progress) {
                 progress = document.createElement('wa-progress-bar');
-                row.querySelector('.styler-queue-task-content').append(progress);
+                row.append(progress);
             }
             progress.setAttribute('label', `${job.label} progress`);
             progress.setAttribute('indeterminate', '');
@@ -963,7 +1051,8 @@
         const probe = getRow(running || pending[0] || history.at(-1) || {job_id: '__measure', label: '', state: 'queued'});
         if (!probe.isConnected) nearHost.append(probe);
         probe.hidden = false;
-        const rowHeight = probe.getBoundingClientRect().height + (parseFloat(getComputedStyle(probe).marginBottom) || 0);
+        const rowHeight = (probe.classList.contains('is-expanded') ? settings.queue.fallbackRowHeight
+            : probe.getBoundingClientRect().height) + (parseFloat(getComputedStyle(probe).marginBottom) || 0);
         const height = currentHost.parentElement.clientHeight;
         // TODO(MONITOR): measure history length and queue panel geometry to check
         // whether the five-item layout measurement cap matches real queue sizes.
@@ -1556,6 +1645,7 @@
 
     // Scan and retag controls
     let stopped = false;
+    let reconnectTimer;
     let stockpile = null;
     // Update stockpile scan buttons and status text.
     function stockpileStatus(text, busy) {
@@ -1939,7 +2029,7 @@
             if (stylesScan?.pending.delete(event.job_id)) {
                 if (event.state === 'styles_scan_image_failed') stylesScan.failed++;
                 const done = stylesScan.total - stylesScan.pending.size;
-                stylesStatus(`Scan version ${stylesScan.version}: ${done}/${stylesScan.total} processed${stylesScan.failed ? `, ${stylesScan.failed} failed` : ''}.`, stylesScan.pending.size > 0);
+                stylesStatus(`[${done}/${stylesScan.total}] Scan version ${stylesScan.version} processed${stylesScan.failed ? `, ${stylesScan.failed} failed` : ''}.`, stylesScan.pending.size > 0);
             }
             if (event.state === 'styles_scan_image_complete') {
                 // TODO(MONITOR): observe curated tag counts and render cost;
@@ -1958,7 +2048,7 @@
             if (!stockpile?.pending.delete(event.job_id)) return true;
             if (event.state === 'stockpile_failed') stockpile.failed++;
             const done = stockpile.total - stockpile.pending.size;
-            stockpileStatus(`Stockpile: ${done}/${stockpile.total} processed${stockpile.failed ? `, ${stockpile.failed} failed` : ''}.`, stockpile.pending.size > 0);
+            stockpileStatus(`[${done}/${stockpile.total}] Stockpile processed${stockpile.failed ? `, ${stockpile.failed} failed` : ''}.`, stockpile.pending.size > 0);
             if (!stockpile.pending.size) document.body.dispatchEvent(new CustomEvent('stockpile-refresh'));
             return true;
         }
@@ -1977,7 +2067,7 @@
                     && (box.dataset.baseStylePrompt || 'classic') === (event.base_style_prompt || 'classic'));
             const imageTags = Array.isArray(event.image_tags) ? event.image_tags
                 : [...(tagBox?.querySelectorAll('wa-tag') || [])].map(tag => tag.textContent.trim());
-            if (details?.open && imageTags.length === 0) {
+            if (!event.tagging_requested && details?.open && imageTags.length === 0) {
                 requestRetag(event.style_tag, event.engine, event.base_style_prompt || 'classic');
             }
         }
@@ -2229,6 +2319,10 @@
 
     // Reset transient controls and schedule a reconnect after the socket closes.
     function handleSocketClose() {
+        queueHasInitialPlan = false;
+        for (const count of document.querySelectorAll('.navbar-queue-popup [data-queue-total]')) {
+            delete count.dataset.queueTotal;
+        }
         updateGPUMetrics(null);
         pendingMaintenanceMode = null;
         showMaintenanceMode(false);
@@ -2240,7 +2334,7 @@
                 false, pending.base_style_prompt || 'classic');
         }
         retagging.clear();
-        if (!stopped) setTimeout(connect, settings.samples.reconnectDelayMs);
+        if (!stopped) reconnectTimer = setTimeout(connect, settings.samples.reconnectDelayMs);
     }
 
     // Create the websocket and connect its lifecycle to named handlers.
@@ -2248,7 +2342,9 @@
         socket = new WebSocket(endpoint);
         socket.addEventListener('open', handleSocketOpen);
         socket.addEventListener('message', ({data}) => handleSocketMessage(data));
-        socket.addEventListener('close', handleSocketClose);
+        socket.addEventListener('close', event => {
+            if (event.currentTarget === socket) handleSocketClose();
+        });
     }
 
     // Keep dynamic cards and queue destinations in sync with the DOM.
@@ -2288,6 +2384,17 @@
         }
         for (const card of cards) highlightImageTags(card);
     }).observe(document.body, {childList: true, subtree: true});
-    window.addEventListener('pagehide', () => { stopped = true; updateGPUMetrics(null); socket.close(); });
+    window.addEventListener('pagehide', () => {
+        stopped = true;
+        clearTimeout(reconnectTimer);
+        updateGPUMetrics(null);
+        socket.close();
+    });
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) {
+            stopped = false;
+            connect();
+        }
+    });
     connect();
 })();

@@ -16,7 +16,7 @@
                     <select id="timeline-sound-picker" aria-label="Jump to sound" hidden></select>
                 </span>
             </div>
-            <div id="chapter-phrase-list" data-streams data-move-url="{{ url_for('library.book.chapter.move_timeline_image', **chapter.kwargs) }}"
+            <div id="chapter-phrase-list" data-streams data-split-revision="{{ split_revision or '' }}" data-timeline-revision="{{ timeline_revision or '' }}" data-move-url="{{ url_for('library.book.chapter.move_timeline_image', **chapter.kwargs) }}"
                 data-assign-phrase-url="{{ url_for('library.book.chapter.assign_timeline_phrase', **chapter.kwargs) }}">
                 {% include "chapter_phrase_list.html" %}
             </div>

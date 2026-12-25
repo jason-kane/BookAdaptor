@@ -19,7 +19,7 @@
 
     const jobs = new Map();
     const bindings = new Map();
-    const terminal = new Set(['complete', 'loaded', 'failed', 'cancelled']);
+    const terminal = new Set(['complete', 'loaded', 'failed', 'cancelled', 'paused']);
     const numeric = value => value === null || value === undefined || value === '' ? null
         : Number.isFinite(Number(value)) ? Number(value) : null;
 
@@ -65,6 +65,18 @@
                 : state === 'complete' ? 'Done' : 'Waiting for byte count';
             return {value, label, title: `${label}\n${job.message || ''}`, stats: '', remaining: null};
         }
+        if (job.action === 'lora_training' && state === 'running') {
+            const step = numeric(job.current_step);
+            const total = numeric(job.total_steps);
+            const message = String(job.message || '');
+            if (step !== null && total > 0 && /^(?:\[[\d,]+\/[\d,]+\] )?(Training LoRA|Finishing training)\b/.test(message)) {
+                return {value: Math.min(99, Math.max(0, step / total * 100)), label: message,
+                    compactLabel: `${step.toLocaleString('en-US')}/${total.toLocaleString('en-US')} steps`,
+                    title: message, stats: '', remaining: null};
+            }
+            return {value: null, label: message || 'Preparing training', compactLabel: 'Preparing',
+                title: message || 'Preparing training', stats: '', remaining: null};
+        }
         const elapsed = numeric(timing.elapsed_seconds);
         const seconds = elapsed === null ? null : elapsed + (stopped || state === 'queued' ? 0 : age);
         const average = numeric(timing.avg_seconds);
@@ -73,10 +85,10 @@
         let value = null;
         let label;
         if (stopped) {
-            label = state === 'cancelled' ? 'Cancelled' : state === 'failed' ? 'Failed' : 'Done';
+            label = state === 'cancelled' ? 'Cancelled' : state === 'failed' ? 'Failed' : state === 'paused' ? 'Paused' : 'Done';
             const measured = numeric(job.duration_seconds) ?? seconds;
             if (measured !== null) label += ` · ${duration(measured)}`;
-            value = ['failed', 'cancelled'].includes(state) ? null : 100;
+            value = ['failed', 'cancelled', 'paused'].includes(state) ? null : 100;
         } else if (state === 'queued') {
             const finish = numeric(timing.eta_seconds);
             remaining = finish === null ? null : finish - age;
@@ -95,7 +107,9 @@
         } else {
             label = compact ? 'Learning' : `Learning duration${seconds === null ? '' : ` · ${duration(seconds)} elapsed`}`;
         }
-        const frameProgress = String(job.message || '').match(/Rendering frames\s*\((\d+)\/(\d+)\)/i);
+        // Workers started before the [step/max] wording still send the older forms.
+        const frameProgress = String(job.message || '').match(/\[(\d+)\/(\d+)\]\s+Rendering frames/i)
+            || String(job.message || '').match(/Rendering frames\s*\((\d+)\/(\d+)\)/i);
         if (!stopped && state !== 'queued' && frameProgress) {
             const completed = Number(frameProgress[1]);
             const total = Number(frameProgress[2]);
@@ -108,7 +122,8 @@
             }
         }
         const message = String(job.message || '');
-        const imageProgress = message.match(/Generated\s+(\d+)\s+of\s+(\d+)\s+images?/i);
+        const imageProgress = message.match(/\[(\d+)\/(\d+)\]\s+Generating images/i)
+            || message.match(/Generated\s+(\d+)\s+of\s+(\d+)\s+images?/i);
         if (!stopped && state !== 'queued' && imageProgress) {
             const completed = Number(imageProgress[1]);
             const total = Number(imageProgress[2]);
@@ -116,9 +131,10 @@
             value = total > 0 ? Math.max(0, Math.min(100, completed / total * 100)) : null;
             // One Shot reports a percentage across the whole pipeline.
             if (['textoviva_one_shot', 'textoviva_six_shooter', 'textoviva_score'].includes(job.action) && reported !== null) value = reported;
-            label = `${completed} of ${total} images complete`;
+            label = `[${completed}/${total}] Images complete`;
         }
-        const audioProgress = message.match(/Generated audio for\s+(\d+)\s+of\s+(\d+)\s+phrases?/i)
+        const audioProgress = message.match(/\[(\d+)\/(\d+)\]\s+Generat(?:ing|ed) audio/i)
+            || message.match(/Generated audio for\s+(\d+)\s+of\s+(\d+)\s+phrases?/i)
             || message.match(/Generating audio:\s*phrase\s+(\d+)\s+of\s+(\d+)/i);
         if (!stopped && state !== 'queued' && audioProgress) {
             const reportedPercent = numeric(job.percent);
@@ -158,7 +174,7 @@
             bar.title = info.title;
         }
         if (label) {
-            label.textContent = `${options.prefix ? cleanMessage(options.prefix) + ' · ' : ''}${info.label}`;
+            label.textContent = `${options.prefix ? cleanMessage(options.prefix) + ' · ' : ''}${options.compact && info.compactLabel ? info.compactLabel : info.label}`;
             label.setAttribute('aria-label', label.textContent);
             label.title = info.title;
         }

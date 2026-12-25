@@ -1,11 +1,21 @@
-<label data-source-image="{{ filename }}" style="display:grid;gap:.5rem;border:1px solid #888;padding:.75rem">
-<img {% if image_url %}src="{{ image_url }}"{% endif %} alt="{{ filename }}" loading="lazy" style="width:100%;height:220px;object-fit:contain">
-<span><input type="checkbox" name="source_images" value="{{ filename }}"> Include in training</span>
-<span><input type="radio" name="reference" value="{{ filename }}"> Identity reference</span>
-<small>{{ 'Generated for this character' if not filename or filename in generated else filename }}</small>
-<wa-button type="button" size="small" appearance="plain" data-delete-training-image
-    {% if filename %}data-delete-url="{{ url_for('library.book.chapter.characters.delete_character_lora_image', character_tag=character_tag, filename=filename, **chapter.kwargs) }}"{% endif %}
-    aria-label="Delete {{ filename or 'training image' }}" title="Delete image">
-    <wa-icon name="trash" aria-hidden="true"></wa-icon>
-</wa-button>
-</label>
+<div data-source-image="{{ filename }}" class="training-image-card{% if filename and filename in reference_images %} is-reference{% endif %}">
+    <button type="button" class="training-image-select" data-select-training-image aria-pressed="false"
+        aria-label="Select {{ filename or 'training image' }}">
+        <img {% if image_url %}src="{{ image_url }}"{% endif %} alt="{{ filename }}" loading="lazy">
+    </button>
+    <span class="training-image-missing-caption" data-missing-caption
+        {% if not filename or (captions or {}).get(filename, '')|trim %}hidden{% endif %}>Missing Caption</span>
+    <small>{{ 'Generated for this character' if not filename or filename in generated else filename }}</small>
+    <div class="training-image-actions" data-training-image-actions hidden>
+        {% with caption = (captions or {}).get(filename, '') %}{% include "character_lora_caption.html" %}{% endwith %}
+        <form method="post" action="{{ lora_url }}" data-make-reference>{% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+            <input type="hidden" name="reference" value="{{ filename }}">
+            <button type="submit" name="action" value="choose">Make Reference</button>
+        </form>
+    </div>
+    <wa-button type="button" size="small" appearance="plain" data-delete-training-image
+        {% if filename %}data-delete-url="{{ url_for('library.book.chapter.characters.delete_character_lora_image', character_tag=character_tag, filename=filename, **chapter.kwargs) }}"{% endif %}
+        aria-label="Delete {{ filename or 'training image' }}" title="Delete image">
+        <wa-icon name="trash" aria-hidden="true"></wa-icon>
+    </wa-button>
+</div>

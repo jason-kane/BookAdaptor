@@ -238,7 +238,7 @@ def test_character_candidates_and_wizard_exclude_other_characters_and_book_sourc
     assert wizard.available_sources(chapter, {'character_tag': 'Alice'}) == [alice]
     assert wizard.available_sources(chapter, {}) == [alice, bob, 'illustration.png']
     from werkzeug.datastructures import MultiDict
-    with pytest.raises(ValueError, match='Invalid source image selection'):
+    with pytest.raises(ValueError, match='All character training images are included'):
         wizard.save_source_selection(chapter, {'character_tag': 'Alice'}, MultiDict([('source_images', bob)]))
 
 
@@ -253,15 +253,20 @@ def test_character_page_filters_display_and_rejects_foreign_image_posts(tmp_path
     monkeypatch.setattr(source, 'source_images', lambda book: [alice, *foreign, 'illustration.png'])
     monkeypatch.setattr(source, 'source_image_path', Mock(side_effect=AssertionError('Foreign images must not be opened')))
     monkeypatch.setattr(adapters, 'catalog', lambda model='z-image-turbo': [])
+    monkeypatch.setattr(loras, 'reference_candidates', lambda chapter, tag, filenames: set())
     path = ROOT / 'src/artifact_editor/characters/views.py'
-    node = next(n for n in ast.parse(path.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == 'character_lora')
-    node.decorator_list = []
-    chapter = SimpleNamespace(bookdir='Writer/Book', author=SimpleNamespace(name='Writer'), title='Book')
+    nodes = [n for n in ast.parse(path.read_text()).body
+             if isinstance(n, ast.FunctionDef) and n.name in ('character_lora', 'character_lora_context')]
+    for node in nodes:
+        node.decorator_list = []
+    from datetime import datetime, timezone
+    chapter = SimpleNamespace(bookdir='Writer/Book', author=SimpleNamespace(name='Writer'), title='Book', kwargs={})
     namespace = dict(__package__='artifact_editor.characters', request=request, json=json,
                      characters=SimpleNamespace(get_book_character=lambda chapter, tag: {'name': tag}),
                      g=SimpleNamespace(chapter=chapter), const=SimpleNamespace(LIBRARY_DIR=str(tmp_path)),
+                     datetime=datetime, timezone=timezone, url_for=lambda *args, **kwargs: '/lora',
                      render_template=lambda template, **context: context)
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), namespace)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
     app = Flask(__name__)
     data = {'action': action, 'reference': foreign[0], 'source_images': foreign}
     with app.test_request_context('/', method='GET' if action == 'view' else 'POST', data=data):
@@ -439,35 +444,51 @@ def test_portrait_crop_includes_chin_in_a_waist_up_reference():
     assert (136 * 208, (0, 0, 255)) in portrait.getcolors()
 
 
-def test_training_portrait_survives_candidate_deletion_and_resets_independently(tmp_path, monkeypatch):
-    from flask import Flask, g
-    from PIL import Image
-    from artifact_editor.characters import views
-    import const
+def test_training_reference_always_uses_main_character_reference(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
+    chapter = SimpleNamespace(chapterdir='Writer/Book/chapter/0001', bookdir='Writer/Book')
+    main = tmp_path / chapter.chapterdir / 'characters' / 'Alice.png'
+    main.parent.mkdir(parents=True)
+    main.write_bytes(b'main reference')
+    legacy = tmp_path / chapter.bookdir / 'characters' / 'training-portraits'
+    legacy.mkdir(parents=True)
+    (legacy / 'old.png').write_bytes(b'old training portrait')
+    assert loras.character_training_reference(chapter, 'Alice') == main
+    main.unlink()
+    assert loras.character_training_reference(chapter, 'Alice') is None
 
-    monkeypatch.setattr(const, 'LIBRARY_DIR', str(tmp_path))
-    chapter = SimpleNamespace(bookdir='Writer/Book', kwargs={})
-    source = tmp_path / chapter.bookdir / 'source' / loras.candidate_prefix('Alice') / 'candidate.png'
-    source.parent.mkdir(parents=True)
-    Image.new('RGB', (128, 128), 'blue').save(source)
-    main = tmp_path / chapter.bookdir / 'characters/Alice.png'
-    main.parent.mkdir()
-    Image.new('RGB', (128, 128), 'green').save(main)
-    original = main.read_bytes()
-    monkeypatch.setattr(views.characters, 'get_book_character', lambda *_: {'tag': 'Alice'})
-    monkeypatch.setattr(views, 'url_for', lambda *args, **kwargs: '/lora')
-    app = Flask(__name__)
-    data = {'action': 'choose_training_portrait', 'reference': loras.candidate_prefix('Alice') + source.name}
-    with app.test_request_context('/', method='POST', data=data):
-        g.chapter = chapter
-        assert views.character_lora('Alice').status_code == 302
-    expected = source.read_bytes()
-    source.unlink()
-    portrait = loras.training_portrait_path(chapter, 'Alice')
-    assert portrait.read_bytes() == expected
-    assert not loras.training_portrait_path(chapter, 'Bob').exists()
-    with app.test_request_context('/', method='POST', data={'action': 'reset_training_portrait'}):
-        g.chapter = chapter
-        assert views.character_lora('Alice').status_code == 302
-    assert not portrait.exists()
-    assert main.read_bytes() == original
+
+def test_character_training_uses_entire_saved_dataset_even_if_form_omits_images(tmp_path, monkeypatch):
+    from PIL import Image
+    from werkzeug.datastructures import MultiDict
+    from artifact_editor.images import source
+    names = [loras.candidate_prefix('Alice') + f'{i}.png' for i in range(5)]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', (8, 8), 'red').save(tmp_path / name)
+    monkeypatch.setattr(source, 'source_images', lambda book: names)
+    monkeypatch.setattr(source, 'source_image_path', lambda book, name: tmp_path / name)
+    monkeypatch.setattr(wizard, 'directory', lambda book, draft_id: tmp_path / 'draft')
+    monkeypatch.setattr(wizard, 'save', lambda book, draft: None)
+    draft = {'id': 'draft', 'character_tag': 'Alice', 'selected_source_images': names,
+             'images': [], 'trigger': 'alice', 'step': 2}
+    wizard.update(SimpleNamespace(), draft, 2, MultiDict([('source_images', names[0])]))
+    assert [item['source_path'] for item in draft['images']] == names
+    with pytest.raises(ValueError, match='All character training images are included'):
+        wizard.remove_image(SimpleNamespace(), draft, draft['images'][0]['id'], MultiDict(), {})
+
+
+def test_reference_candidates_match_saved_image_content(tmp_path, monkeypatch):
+    import sys
+    from artifact_editor.images import source
+
+    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path)))
+    chapter = SimpleNamespace(chapterdir='Writer/Book/chapter/0001')
+    reference = tmp_path / chapter.chapterdir / 'characters' / 'Alice.png'
+    reference.parent.mkdir(parents=True)
+    reference.write_bytes(b'current reference')
+    (tmp_path / 'match.png').write_bytes(b'current reference')
+    (tmp_path / 'other.png').write_bytes(b'different picture')
+    monkeypatch.setattr(source, 'source_image_path', lambda chapter, name: tmp_path / name)
+    assert loras.reference_candidates(chapter, 'Alice', ['match.png', 'other.png', 'missing.png']) == {'match.png'}

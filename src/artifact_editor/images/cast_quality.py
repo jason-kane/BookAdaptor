@@ -20,6 +20,8 @@ def _json_response(raw):
 
 def expected_cast(chapter, image):
     from artifact_editor.characters.characters import get_book_catalog, resolve_character_tag
+    from artifact_editor.images.extensions import extension_edit
+    from artifact_editor.images.script_shots import called
     from llama_inference import chat_completion
 
     catalog = get_book_catalog(chapter)
@@ -32,7 +34,7 @@ def expected_cast(chapter, image):
             raise ValueError(f'Unknown selected character: {selection}')
         if tag == 'Narrator':
             continue
-        cast[tag] = {'name': catalog[tag].get('name', tag), 'description': catalog[tag].get('description', '')}
+        cast[tag] = {'name': called(image, catalog[tag].get('name', tag)), 'description': catalog[tag].get('description', '')}
     if not cast:
         return None
     passage = []
@@ -53,7 +55,10 @@ def expected_cast(chapter, image):
         'form with the explicit edit, e.g. a humanoid profile for an ordinary animal; otherwise []), and '
         'supporting_subjects (array of objects with kind, name, description, quantity). '
         'Set kind to "person" or "animal" only for actual visible individuals. Use "object" for any '
-        'inanimate item such as food, furniture or scenery. Return [] when the selected characters '
+        'inanimate item such as food, furniture, scenery or a detached animal body part. '
+        'A paw lying on a sideboard is an object, not a living animal. Use the shot description '
+        'to identify people visible in the background even when the edit is a short placeholder. '
+        'Return [] when the selected characters '
         'account for the entire visible cast. A two-shot frames exactly two subjects. Include every additional '
         'person or animal explicitly shown in the edit without a selected tag. Do not repeat selected identities, '
         'include props, or add offscreen or merely mentioned subjects. Use an integer quantity for a stated '
@@ -61,7 +66,8 @@ def expected_cast(chapter, image):
         'For visible_character_tags use only the exact character keys listed in selected_cast. Never return role words or descriptions such as '
         'Speaker, narrator, man, woman, or a character name inferred from prose unless that exact key is listed. '
         'Do not judge any generated image; this establishes the target before drawing.\n'
-        + json.dumps({'requested_edit': image.get('extension_prompt', ''), 'source_passage': passage,
+        + json.dumps({'requested_edit': extension_edit(image), 'shot_description': image.get('description', ''),
+                      'source_passage': passage,
                       'selected_cast': cast}, ensure_ascii=False))
     tag_list = {'type': 'array', 'items': {'type': 'string', 'enum': list(cast)}}
     schema = {
@@ -136,8 +142,15 @@ def expected_cast(chapter, image):
         if quantity != 'plural' and (type(quantity) is not int or quantity < 1):
             raise ValueError('Invalid supporting subject quantity.')
         name = name.strip()
-        if any(name.casefold() in (key.casefold(), item['name'].casefold()) for key, item in characters.items()):
-            raise ValueError(f'Repeated supporting subject: {name}')
+        # A detached body part is a prop even if the planner labels it an animal.
+        if role['kind'] == 'animal' and re.search(
+                r'\b(?:paw|hand|foot|head|tail|claw|skull|bone)\s*$', name, re.I):
+            continue
+        def identity_key(value):
+            return re.sub(r'[^\w]+|_', '', value.casefold())
+        if any(identity_key(name) in (identity_key(key), identity_key(item['name']))
+               for key, item in characters.items()):
+            continue  # The reviewer still checks the pixels for duplicate people.
         characters[name] = {'name': name, 'description': role['description'], 'quantity': quantity}
     return {'characters': characters, 'count': len(characters), 'excluded_portraits': excluded,
             'explanation': str(result.get('explanation', ''))}

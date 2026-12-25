@@ -183,7 +183,7 @@ test('Six pack submits once, shows varied goals and each review link',async()=>{
   assert.equal(button.disabled,false);
   button.click(); await settle();
   assert.equal(button.disabled,true,window.document.querySelector('[data-six-status]').textContent);
-  assert.match(window.document.querySelector('[data-six-status]').textContent,/0 of 6/);
+  assert.match(window.document.querySelector('[data-six-status]').textContent,/\[0\/6\]/);
   assert.match(window.document.querySelector('[data-six-status]').textContent,/G001.*One goal/);
   assert.equal(window.document.querySelector('[data-six-status] a').getAttribute('href'),'?new_entry=42#entry-42');
 });

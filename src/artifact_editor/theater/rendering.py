@@ -260,7 +260,7 @@ def prepare_audio_and_aspect(chapter, progress=None) -> tuple[float, str]:
             if not Path(audio_filename).is_file():
                 speaker = phrase_xml.attrs.get("speaker", "Narrator")
                 if progress:
-                    progress(5, f"Queueing voice for script line {index + 1}/{len(all_phrases)} · {speaker}")
+                    progress(5, f"[{index + 1}/{len(all_phrases)}] Queueing voice for script line · {speaker}")
                 request = llm.text_2_audio(
                     chapter, phrase_xml, speaker, audio_filename, force=False,
                     queue_only=True,
@@ -287,7 +287,7 @@ def prepare_audio_and_aspect(chapter, progress=None) -> tuple[float, str]:
                 chapter.textoviva.speak(chapter, phrase_xml)
                 if progress:
                     speaker = phrase_xml.attrs.get("speaker", "Narrator")
-                    progress(5, f"Saved voice audio for line {index + 1}/{len(all_phrases)} · {speaker}")
+                    progress(5, f"[{index + 1}/{len(all_phrases)}] Saved voice audio · {speaker}")
 
             results = comfy.run_workflow_fn_batch(
                 [

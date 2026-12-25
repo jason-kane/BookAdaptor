@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 import sys
 
 from bs4 import BeautifulSoup
@@ -49,3 +50,24 @@ def test_random_phrase_route_preserves_current_on_empty_and_escapes_text(monkeyp
     assert field['id'] == 'Tip_sample'
     assert bool(field['hint']) == (phrase is None)
     assert status == 200 and headers['Cache-Control'] == 'no-store'
+
+
+def test_generated_sample_returns_a_playable_replacement_player():
+    player = helpers.function('src/artifact_editor/characters/htmx.py', 'sample_audio_player',
+        escape=escape, url_for=lambda _, **values: f"/sample/{values['filename']}")
+    generate = Mock(return_value='fresh.wav')
+    route = helpers.function('src/artifact_editor/characters/views.py', 'create_audio_sample',
+        characters=SimpleNamespace(get_character=lambda *_: {}, generate_sample_audio=generate),
+        htmx=SimpleNamespace(sample_audio_player=player))
+    with flask.Flask(__name__).test_request_context(method='POST', data={'sample_sentence': 'Try this.'}):
+        chapter = flask.g.chapter = SimpleNamespace(kwargs={})
+        body, status, headers = route('Tip')
+
+    generate.assert_called_once_with(chapter, 'Tip', sample_sentence='Try this.', effects={})
+    initial = BeautifulSoup(player(chapter, 'Tip'), 'html.parser').audio
+    replacement = BeautifulSoup(body, 'html.parser').audio
+    assert 'src' not in initial.attrs
+    assert initial['id'] == replacement['id'] == 'Tip_audio_player'
+    assert replacement['src'] == '/sample/fresh.wav'
+    assert replacement.has_attr('controls') and replacement.has_attr('autoplay')
+    assert status == 200 and headers['HX-Reswap'] == 'outerHTML'

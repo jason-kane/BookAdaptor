@@ -40,17 +40,28 @@ document.addEventListener('change', event => {
 document.addEventListener('htmx:wsConfigSend', event => {
     if (event.detail.parameters.action !== 'character_image') return;
     const tag = event.detail.parameters.character_tag;
-    const rawFacts = document.getElementById(`${tag}_description`)?.value || '';
-    const facts = /^no (description found|baseline description yet)[.! ]*$/i.test(rawFacts.trim()) ? '' : rawFacts;
-    const design = document.getElementById(`${tag}_visual_design`)?.value || '';
-    const useDesign = document.getElementById(`${tag}_visual_design_enabled`)?.checked === true;
-    const description = [facts.trim(), useDesign && design.trim() ? `Reference design: ${design.trim()}` : ''].filter(Boolean).join('\n\n');
+    const container = (event.detail.elt || event.target)?.closest?.('[data-character-image]');
+    const descriptionField = document.getElementById(`${tag}_description`);
+    let description;
+    if (descriptionField) {
+        const rawFacts = descriptionField.value || '';
+        const facts = /^no (description found|baseline description yet)[.! ]*$/i.test(rawFacts.trim()) ? '' : rawFacts;
+        const design = document.getElementById(`${tag}_visual_design`)?.value || '';
+        const useDesign = document.getElementById(`${tag}_visual_design_enabled`)?.checked === true;
+        description = [facts.trim(), useDesign && design.trim() ? `Reference design: ${design.trim()}` : ''].filter(Boolean).join('\n\n');
+    } else {
+        // The Design sub-tab has not been opened; use the saved description sent with the button.
+        description = event.detail.parameters.description || '';
+    }
     if (!description.trim()) {
         event.preventDefault();
-        document.getElementById(`${tag}_description`)?.focus();
+        if (descriptionField) descriptionField.focus();
+        else {
+            const status = container?.querySelector('[id^="video-progress-"]');
+            if (status) status.textContent = 'Add a description on the Design tab first.';
+        }
         return;
     }
-    const container = (event.detail.elt || event.target)?.closest?.('[data-character-image]');
     if (!container) return;
     // A new click is a new request. Socket retransmissions keep this assigned ID.
     const jobId = crypto.randomUUID().replace(/-/g, '');
@@ -90,13 +101,6 @@ document.addEventListener('htmx:wsAfterMessage', () => {
             image.alt = 'Full-body character image';
             image.style.cssText = 'display:block;width:100%;max-height:600px;object-fit:contain;object-position:left top';
             container.querySelector('[data-character-preview]').replaceChildren(image);
-            const panel = container.closest('[data-character-panel]');
-            if (panel) {
-                panel.style.backgroundImage = `linear-gradient(rgba(0,0,0,.38), rgba(0,0,0,.38)), url("${image.src}")`;
-                panel.style.backgroundSize = 'cover';
-                panel.style.backgroundPosition = 'center 20%';
-                panel.style.backgroundRepeat = 'no-repeat';
-            }
             button.textContent = 'Regenerate Image';
             status.dataset.imageRefreshed = 'true';
         }

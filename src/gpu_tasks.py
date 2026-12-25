@@ -271,7 +271,8 @@ def run_job(client, task):
             raise TaskCancelled("Parent task cancelled by user")
         if time.time() >= task["deadline"]:
             raise TimeoutError("GPU request expired before execution")
-        report(0, "Starting " + task.get("job_type", "GPU task"))
+        label = task.get("job_type", "GPU task")
+        report(0, label if task["action"] == "gpu_llama" else "Starting " + label)
         if task["action"] == "gpu_workflow":
             import comfy
             if task.get("prepare_vram"):

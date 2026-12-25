@@ -105,7 +105,7 @@ def describe(book, progress):
 
     proposals = []
     for index, item in enumerate(chapters, 1):
-        progress(10 + 75 * (index - 1) / count, f'Reviewing chapter {item["chapter"]} ({index} of {count})')
+        progress(10 + 75 * (index - 1) / count, f'[{index}/{count}] Reviewing chapter {item["chapter"]}')
         proposal = review_chapter(item['chapter'], item['text'], prompt,
                                   'Based on this chapter material, what should the book cover look like and why?')
         proposals.append(dict(chapter=item['chapter'], **proposal))
@@ -235,11 +235,11 @@ def _vignettes(book, task, progress):
     proposals = {}
     count = len(task['chapters'])
     for index, number in enumerate(task['chapters']):
-        progress(40 * index / count, f'Reading chapter {number} ({index + 1} of {count})')
+        progress(40 * index / count, f'[{index + 1}/{count}] Reading chapter {number}')
         chapter = Chapter(book.author, book.title, number, 'english')
         proposals[number] = _vignette_proposal(chapter)['description']
     for index, (number, description) in enumerate(proposals.items()):
-        progress(40 + 59 * index / count, f'Drawing chapter {number} ({index + 1} of {count})')
+        progress(40 + 59 * index / count, f'[{index + 1}/{count}] Drawing chapter {number}')
         directory = Path(book.bookdir) / 'chapter' / f'{number:04d}'
         if directory.is_symlink() or directory.parent.is_symlink() or not directory.is_dir():
             raise ValueError(f'Chapter {number} is unavailable.')

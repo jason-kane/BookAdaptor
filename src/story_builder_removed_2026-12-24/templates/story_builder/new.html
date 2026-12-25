@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}<title>New story</title>{% endblock %}
+{% block breadcrumbs %}
+<wa-breadcrumb-item href="/">Home</wa-breadcrumb-item>
+<wa-breadcrumb-item href="{{ url_for('story_builder.index') }}">StoryBuilder</wa-breadcrumb-item>
+<wa-breadcrumb-item>New story</wa-breadcrumb-item>
+{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/story-builder.css', v='2') }}">{% endblock %}
+{% block body %}
+<main class="story-page story-narrow wa-stack wa-gap-l">
+  <div class="wa-stack wa-gap-2xs">
+    <h1 class="wa-heading-xl">What’s your story?</h1>
+    <p>One sentence is enough. Pages of notes are fine too. Your words are kept exactly as you write them.</p>
+  </div>
+  <form class="wa-stack wa-gap-m" method="post" action="{{ url_for('story_builder.create') }}">
+    {% if error %}
+    <wa-callout variant="danger" role="alert"><wa-icon slot="icon" name="circle-exclamation"></wa-icon>{{ error }}</wa-callout>
+    {% endif %}
+    <wa-textarea name="notes" label="Your idea" rows="12" resize="auto" value="{{ notes }}"></wa-textarea>
+    <wa-input name="title" label="Title" maxlength="120" autocomplete="off" value="{{ title }}"
+              hint="Optional. An empty book is made in the Library under {{ author }}."></wa-input>
+    {% with post_to = '' %}{% include 'story_builder/_ai_choice.html' %}{% endwith %}
+    <span class="wa-caption-s">{{ ai.reason or 'Your notes are sorted by the AI you choose as soon as you start.' }}</span>
+    <div><wa-button type="submit" variant="brand">Start building</wa-button></div>
+  </form>
+</main>
+{% endblock %}

@@ -37,10 +37,11 @@ def rerender_chapter(chapter, progress=None, image_index=None, animation_prompt=
     try:
         from artifact_editor.chapter.typesetting import ensure_text_layers
 
-        if progress:
-            progress(1, "Checking chapter text layers")
-        if ensure_text_layers(chapter) and progress:
-            progress(3, "Rebuilt outdated or missing chapter text layers")
+        if getattr(chapter, 'config', {}).get('action_captions') is not True:
+            if progress:
+                progress(1, "Checking chapter text layers")
+            if ensure_text_layers(chapter) and progress:
+                progress(3, "Rebuilt outdated or missing chapter text layers")
 
         if theater_stage == "rough":
             from artifact_editor.theater.rendering import (

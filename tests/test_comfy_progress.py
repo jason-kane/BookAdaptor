@@ -59,7 +59,7 @@ class ComfyProgressTests(unittest.TestCase):
             {'type': 'executing', 'data': {'prompt_id': 'ours', 'node': None}},
         ])
         run({'1': {'class_type': 'KSampler'}})
-        self.assertIn((75, 'ComfyUI: KSampler (3/4)'), reports)
+        self.assertIn((75, '[3/4] ComfyUI: KSampler'), reports)
         self.assertEqual(reports[-1], (100, 'ComfyUI: Task complete'))
         client.__enter__.return_value.get.assert_not_called()
         ws.close.assert_called_once()
@@ -112,8 +112,8 @@ class ComfyProgressTests(unittest.TestCase):
         ])
         run({'1': {'class_type': 'KSampler'}})
         self.assertIn((0, 'ComfyUI: Starting workflow'), reports)
-        self.assertIn((0, 'ComfyUI: KSampler (3/0)'), reports)
-        self.assertIn((100, 'ComfyUI: KSampler (5/4)'), reports)
+        self.assertIn((0, 'ComfyUI: KSampler'), reports)
+        self.assertIn((100, '[5/4] ComfyUI: KSampler'), reports)
 
     def test_interrupted_execution_is_reported_as_failure(self):
         run, ws, _, reports = self.runner([{'type': 'execution_interrupted', 'data': {

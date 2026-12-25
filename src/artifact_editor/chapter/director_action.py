@@ -27,6 +27,7 @@ renderer field consistency and the Director's subsequent review.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Set
+from copy import copy, deepcopy
 from typing import Any, Protocol
 
 import json
@@ -45,7 +46,8 @@ MAX_RECOMMENDED_PROMPT_ATTEMPTS = 3
 def recommended_prompt_repair_prompt(source: str, beats: list[JSONRecord], shot: JSONRecord,
                                      finding: JSONRecord, validation_error: str,
                                      needs_motion: bool, required_fields: list[str],
-                                     source_actor_context: list[JSONRecord] | None = None) -> str:
+                                     source_actor_context: list[JSONRecord] | None = None,
+                                     catalog: Catalog = frozenset()) -> str:
     """Ask directly for a render-ready correction after the review sanity check fails."""
     metadata = shot.get('metadata', {})
     return (
@@ -56,7 +58,13 @@ def recommended_prompt_repair_prompt(source: str, beats: list[JSONRecord], shot:
         'the supplied image, animation, or extension prompts. Use manual_change_required=true only '
         'when the timeline itself makes the requested depiction impossible (for example, a selected '
         'source illustration or animation opt-out blocks required motion). Preserve identities, style, '
-        'setting, shot index, narration order and all source-supported facts. Do not invent props, actors, '
+        'setting, shot index, narration order and all source-supported facts. When scene_characters '
+        'and focus_character are requested, select only physically visible catalog characters using '
+        'canonical tags, comma-separated for the cast. Focus must be in that cast or empty. '
+        'An offscreen speaker need not be visible. Synchronize all visual fields with this cast. '
+        'When animation_prompt is requested, remove gestures or speech from absent characters '
+        'and keep any optional motion compatible with the starting still. '
+        'Do not invent props, actors, '
         'actions or outcomes. For still corrections, synchronize description and prompt. For an extension, '
         'give a concrete extension_prompt that transforms the inherited image into the corrected starting '
         'composition. ' + ('Show the required action from a legible pre-action pose through its narrated '
@@ -64,6 +72,7 @@ def recommended_prompt_repair_prompt(source: str, beats: list[JSONRecord], shot:
                             'Keep a suitable animation unchanged; a still state correction does not require motion.')
         + 'Required output fields: ' + ', '.join(required_fields) + '.\n'
         + json.dumps({'source': source, 'beats': beats, 'shot': shot,
+                      'character_catalog': catalog if isinstance(catalog, Mapping) else sorted(catalog),
                       'source_actor_context': source_actor_context or [],
                       'previous_finding': finding, 'sanity_failure': validation_error}, ensure_ascii=False)
     )
@@ -78,7 +87,12 @@ def sanity_check_recommended_prompt(llm: ReviewModel, source: str, beats: list[J
         'Answer valid=true only if the proposed edits directly correct the stated failure, '
         'preserve source facts and identities, fit this shot timing, and include every required '
         'renderer field. For a still, description and prompt must agree. For an extension, '
-        'extension_prompt must make the corrected starting composition. ' +
+        'extension_prompt must make the corrected starting composition. Evaluate the supplied '
+        'candidate scene, including its revised cast. Dialogue and reported information can '
+        'remain in narration while the image shows a source-supported listener reaction. '
+        'Do not require an offscreen speaker to appear or speak on camera unless the beat '
+        'requires that visible action. Reject gestures or mouth movements assigned to absent '
+        'characters. ' +
         ('Required motion must start before the action and animate through its source-grounded outcome.'
          if needs_motion else 'Do not add movement that the source does not require.') +
         ' Return only valid and a short reason.\n' +
@@ -114,6 +128,49 @@ class ReviewChapter(Protocol):
     def get_xml(self) -> Any:
         """Expose the chapter tree to the shared review schema builder."""
         ...
+
+
+def project_recommended_shot(chapter, shot, candidate, catalog):
+    """Build the renderer's candidate scene for review without changing the live plan."""
+    projected = dict(shot, metadata={**shot.get('metadata', {}), **candidate})
+    if 'scene_characters' not in candidate:
+        return projected
+    names = {}
+    for tag in catalog:
+        record = catalog[tag] if isinstance(catalog, Mapping) else {}
+        aliases = record.get('aliases') or record.get('alias') or []
+        if isinstance(aliases, str):
+            aliases = [aliases]
+        for name in [tag, record.get('name') or tag, *aliases]:
+            names[' '.join(str(name).replace('_', ' ').split()).casefold()] = tag
+
+    def resolve(name):
+        key = ' '.join(name.replace('_', ' ').split()).casefold()
+        if key not in names:
+            raise ValueError(f'Unknown recommended scene character: {name}')
+        return names[key]
+
+    cast = list(dict.fromkeys(resolve(name.strip()) for name in candidate['scene_characters'].split(',')
+                              if name.strip()))
+    focus = candidate.get('focus_character', '').strip()
+    focus = resolve(focus) if focus else ''
+    if focus and focus not in cast:
+        raise ValueError('Recommended focus character is absent from the scene cast')
+    candidate['scene_characters'] = ','.join(cast)
+    candidate['focus_character'] = focus
+    projected['metadata'].update(candidate)
+    trial = copy(chapter)
+    trial.soup = deepcopy(chapter.get_xml())
+    image = trial.soup.find('image', index=str(shot['index']))
+    if image is None:
+        raise ValueError('Recommended image is missing from the chapter')
+    image.attrs.update(candidate)
+    scene = trial.get_scene(image)
+    projected['image_generation_scene'] = {
+        key: value for key, value in scene.items()
+        if key not in {'source_passage', 'visual_constraints', 'interpretation_priority', 'prop_catalog'}
+    }
+    return projected
 
 
 def visual_evidence_excerpt(evidence: str, limit: int = 500) -> str:
@@ -156,7 +213,8 @@ def check_coverage_only(llm: ReviewModel, chapter: ReviewChapter, shot: JSONReco
                         source_actor_context: list[JSONRecord] | None = None,
                         cached: JSONRecord | None = None) -> JSONRecord | None:
     """Accept an evidenced affirmative check; leave every repair to review_action."""
-    from .director import AMBIENT_HOLD_PROMPT, plot_beat_requires_motion, source_supports_quote
+    from .director import (AMBIENT_HOLD_PROMPT, APPLY_CONFIDENCE_PERCENT,
+                           plot_beat_requires_motion, source_supports_quote)
 
     needs_motion = any(plot_beat_requires_motion(beat) for beat in beats)
     metadata = shot.get('metadata', {})
@@ -211,9 +269,12 @@ def check_coverage_only(llm: ReviewModel, chapter: ReviewChapter, shot: JSONReco
                                'reason': {'type': 'string', 'minLength': 1, 'maxLength': 1000},
                                'existing_motion_quote': {'type': 'string', 'maxLength': 500}},
                 'required': ['covered', 'confidence_percent', 'reason', 'existing_motion_quote']})
+    # A cited still can establish a state while narration carries a sound.
+    # Visible action and outcome still require the higher confidence check.
+    minimum_confidence = 90 if needs_motion else APPLY_CONFIDENCE_PERCENT
     if (not isinstance(result, dict) or result.get('covered') is not True
             or type(result.get('confidence_percent')) is not int
-            or not 90 <= result['confidence_percent'] <= 100
+            or not minimum_confidence <= result['confidence_percent'] <= 100
             or not isinstance(result.get('reason'), str) or not result['reason'].strip()
             or not visual_supports_quote(evidence, result.get('existing_motion_quote'))):
         return None
@@ -720,11 +781,15 @@ def review_action(llm: ReviewModel, chapter: ReviewChapter, shot: JSONRecord,
             required_fields.add('animation_prompt')
         if shot.get('sequence_parent') is not None:
             required_fields.add('extension_prompt')
+        if catalog:
+            required_fields.update({'scene_characters', 'focus_character'})
+            if not shot.get('do_not_animate') and not shot.get('source_image'):
+                required_fields.add('animation_prompt')
         required = sorted(required_fields)
         accepted_candidate = False
         for recovery_attempt in range(attempt + 1, MAX_RECOMMENDED_PROMPT_ATTEMPTS + 1):
             direct_prompt = recommended_prompt_repair_prompt(
-                source, beats, shot, finding, last_error, needs_motion, required, source_actor_context)
+                source, beats, shot, finding, last_error, needs_motion, required, source_actor_context, catalog)
             direct_prompt += '\n' + prompt_guidance(load_book_genres(chapter))
             if not fits(direct_prompt):
                 last_error = 'The recommended-prompt generation exceeds the context budget.'
@@ -735,7 +800,8 @@ def review_action(llm: ReviewModel, chapter: ReviewChapter, shot: JSONRecord,
             if shot.get('sequence_parent') is not None:
                 output_fields.add('extension_prompt')
             prompt_properties = {
-                ('image_prompt' if field == 'prompt' else field): {'type': 'string', 'minLength': 1}
+                ('image_prompt' if field == 'prompt' else field): {
+                    'type': 'string', 'minLength': 0 if field in {'scene_characters', 'focus_character'} else 1}
                 for field in output_fields}
             required_output = [
                 'image_prompt' if field == 'prompt' else field
@@ -746,14 +812,20 @@ def review_action(llm: ReviewModel, chapter: ReviewChapter, shot: JSONRecord,
                 max_output_tokens=2048, response_schema={
                     'type': 'object', 'additionalProperties': False,
                     'properties': prompt_properties, 'required': required_output})
-            if any(field not in direct_result or not str(direct_result[field]).strip()
+            if any(field not in direct_result or not isinstance(direct_result[field], str)
+                   or (field not in {'scene_characters', 'focus_character'} and not direct_result[field].strip())
                    for field in required_output):
                 last_error = 'The generated prompt omitted one or more required replacement strings.'
                 continue
             candidate = {('prompt' if field == 'image_prompt' else field): value
                          for field, value in direct_result.items()}
+            try:
+                projected = project_recommended_shot(chapter, shot, candidate, catalog)
+            except ValueError as error:
+                last_error = str(error)
+                continue
             sanity_ok, last_error = sanity_check_recommended_prompt(
-                llm, source, beats, shot, candidate, needs_motion, fits)
+                llm, source, beats, projected, candidate, needs_motion, fits)
             if not sanity_ok:
                 continue
             # The separate sanity assessment accepted the candidate. Preserve

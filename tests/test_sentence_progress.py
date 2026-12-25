@@ -49,7 +49,7 @@ def test_gateway_persists_progress_and_queue_view_preserves_it(monkeypatch):
         redis_connection=lambda: client, enqueue_task=enqueue, VIDEO_QUEUE='gpu')
     handler(ws)
     task = enqueue.call_args.args[2]
-    assert task['job_type'] == 'Splitting chapter 11 into sentences · block 24 of 180'
+    assert task['job_type'] == '[24/180] Per sentence...'
     assert task['arguments'] == {'text':'Hello.'}
     monkeypatch.setitem(sys.modules, 'task_queue', SimpleNamespace(task_provider=lambda _: 'python'))
     monkeypatch.setitem(sys.modules, 'task_timing', SimpleNamespace(prepare=lambda task: task))
@@ -99,6 +99,6 @@ def test_render_sentence_rpc_uses_queue_without_browser_gateway(monkeypatch):
     assert queue == task_queue.VIDEO_QUEUE
     assert task['operation'] == 'sentences'
     assert task['parent_job_id'] == 'chapter-job'
-    assert task['job_type'] == 'Splitting chapter 14 into sentences · block 2 of 3'
+    assert task['job_type'] == '[2/3] Per sentence...'
     assert doc.sents[0].text_with_ws == 'Hello. '
     client.close.assert_called_once()

@@ -598,6 +598,32 @@ services:
     networks:
       - home-network
 
+  # StoryBuilder's hosted text jobs. It has its own queue, uses no GPU, and is the
+  # only service given the key in .env.story. Run one copy.
+  story_worker:
+    profiles: ["on-demand"]
+    image: bookadaptor-app:latest
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    entrypoint: ["python", "-m", "story_builder.worker"]
+    env_file:
+      - path: .env.story
+        required: false
+    volumes:
+      - ./src:/app:ro
+      - ./configuration.toml:/app/configuration.toml:ro
+    environment:
+      - PGHOST=postgres
+      - PYTHONDONTWRITEBYTECODE=1
+    networks:
+      - home-network
+
   glances:
     profiles: ["on-demand"]
     image: nicolargo/glances:ubuntu-latest-full

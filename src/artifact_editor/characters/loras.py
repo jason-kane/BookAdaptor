@@ -35,6 +35,27 @@ def candidates(chapter, tag):
     return [name for name in source_images(chapter) if name.startswith(candidate_prefix(tag))]
 
 
+
+def reference_candidates(chapter, tag, filenames):
+    """Find training images identical to the current character reference."""
+    import const
+    from .references import reference_image_file
+    from artifact_editor.images.source import source_image_path
+
+    reference = reference_image_file(Path(const.LIBRARY_DIR) / chapter.chapterdir, tag)
+    if reference is None:
+        return set()
+    digest = hashlib.sha256(reference.read_bytes()).digest()
+    matches = set()
+    for filename in filenames:
+        try:
+            path = source_image_path(chapter, filename)
+            if path.stat().st_size == reference.stat().st_size and hashlib.sha256(path.read_bytes()).digest() == digest:
+                matches.add(filename)
+        except FileNotFoundError:
+            continue
+    return matches
+
 def selection(chapter, image):
     from .characters import get_book_catalog, resolve_character_tag
     from artifact_editor.loras import catalog
@@ -209,22 +230,11 @@ def _is_monochrome_reference(path):
     return visible > 0 and colored <= visible * 0.01
 
 
-def training_portrait_path(chapter, tag):
-    """Keep a training-only portrait outside the review grid and chapter artwork."""
+def character_training_reference(chapter, tag):
+    """Use the character's main reference for every training batch."""
     import const
-    key = hashlib.sha256(tag.encode()).hexdigest()[:24]
-    return Path(const.LIBRARY_DIR) / chapter.bookdir / 'characters' / 'training-portraits' / (key + '.png')
-
-
-def save_training_portrait(chapter, tag, source):
-    destination = training_portrait_path(chapter, tag)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_name(uuid4().hex + '.png')
-    try:
-        _prepare_training_reference(source, temporary)
-        temporary.replace(destination)
-    finally:
-        temporary.unlink(missing_ok=True)
+    from .references import reference_image_file
+    return reference_image_file(Path(const.LIBRARY_DIR) / chapter.chapterdir, tag)
 
 
 def _prepare_training_reference(source, destination):
@@ -384,15 +394,13 @@ def generate_training_views(chapter, tag, description, count, progress, target_s
     import const
     import comfy
     from .characters import get_book_character
-    from .references import reference_image_file
     from artifact_editor.reference_images import character_prompt, reference_workflow
     if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 50:
         raise ValueError('Generate between 1 and 50 training views.')
     character = get_book_character(chapter, tag)
     if character is None:
         raise ValueError('Unknown character.')
-    portrait = training_portrait_path(chapter, tag)
-    reference = portrait if portrait.is_file() else reference_image_file(Path(const.LIBRARY_DIR) / chapter.chapterdir, tag)
+    reference = character_training_reference(chapter, tag)
     if reference is None:
         raise ValueError('Generate and choose an identity reference first.')
     input_directory = Path(const.COMFY_DIRS['artifactserver']['INPUT_DIR'])
@@ -400,10 +408,7 @@ def generate_training_views(chapter, tag, description, count, progress, target_s
     reference_name = 'character-training-' + uuid4().hex + '.png'
     copied = input_directory / reference_name
     try:
-        if reference == portrait:
-            shutil.copyfile(reference, copied)
-        else:
-            _prepare_training_reference(reference, copied)
+        _prepare_training_reference(reference, copied)
         monochrome = _is_monochrome_reference(copied)
         views = training_views(character)
         adult = character.get('age') in {'young', 'middle_aged', 'old'}
@@ -419,11 +424,11 @@ def generate_training_views(chapter, tag, description, count, progress, target_s
                     break
                 if index == 0:
                     first_slot = filled
-                progress(100 * filled / target, f'Filling LoRA image {filled + 1}/{target}')
+                progress(100 * filled / target, f'[{filled + 1}/{target}] Filling LoRA image')
             elif index >= count:
                 break
             else:
-                progress(100 * index / count, f'Generating training view {index + 1}/{count}')
+                progress(100 * index / count, f'[{index + 1}/{count}] Generating training view')
             workflow, environment = reference_workflow('characters', description)
             # Deletions change how many images we need, not which palette comes next.
             slot = first_slot + index

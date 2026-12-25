@@ -9,6 +9,8 @@ import wave
 
 from bs4 import Tag
 
+from artifact_editor.images.script_shots import is_off_screen, voice_note
+
 SECTIONS = ('subject_definitions', 'summary', 'retention_analysis',
             'detailed_description', 'overall_soundscape', 'non_diegetic_music')
 # The local node accepts up to three reference videos; the template wires one.
@@ -81,6 +83,8 @@ def reference_plan(chapter, image, *, draft=False):
             seconds = max(seconds, actual_duration)
             event.update(duration=seconds, path=path, speaker=point.get('speaker', 'Narrator'),
                          text=point.get_text().strip(), phrase=point.get('index'))
+            if point.get('script_mode'):
+                event['script_mode'] = point['script_mode']
         if seconds < 0 or not math.isfinite(seconds):
             raise ValueError('H3 Reference requires finite, non-negative timeline durations.')
         events.append(event)
@@ -137,6 +141,9 @@ def cast_and_speakers(plan):
         narrator = name.strip().casefold() == 'narrator'
         character = None if narrator else aliases.get(name.strip().casefold())
         identity = character['tag'] if character else name
+        if character and is_off_screen(event):
+            # The same person can speak in a shot and be heard thinking in it.
+            identity, name, character = (identity, 'off screen'), character['name'], None
         if identity not in speakers:
             speakers[identity] = {'speaker_id': f'S{len(speakers) + 1}',
                                   'speaker': character['name'] if character else name,
@@ -145,7 +152,8 @@ def cast_and_speakers(plan):
                                   'delivery': 'on_screen_dialogue' if character else 'off_screen_voice'}
         cues.append({'phrase': event['phrase'], 'start': event['start'],
                      'end': round(event['start'] + event['duration'], 6),
-                     'speaker_id': speakers[identity]['speaker_id'], 'text': event['text']})
+                     'speaker_id': speakers[identity]['speaker_id'], 'text': event['text'],
+                     **({'delivery': speakers[identity]['delivery']} if event.get('script_mode') else {})})
     return {'visible_cast': cast, 'maximum_visible_characters': len(cast) if cast else None,
             'cast_policy': 'selected_characters_only' if cast else 'preserve_source_people',
             'speaker_bindings': list(speakers.values()), 'speech_cues': cues}
@@ -270,6 +278,7 @@ def rewrite_instruction(chapter, image, plan, text, context, visual):
         + (''.join(f"\n{item['label']} = {item['role']}" for item in plan['videos']) if plan.get('videos') else
            '\nNo reference video is connected; do not use a Video label.')
         + '\nFINAL CAST AND SPEAKER CHECK:\n' + json.dumps(cast_and_speakers(plan), ensure_ascii=False)
+        + voice_note(image)
     )
 
 
@@ -318,9 +327,15 @@ def _plain_reference_prompt(result):
 
 def rewrite_prompt(instruction, plan, generate):
     """Correct invalid model output against the same immutable asset manifest."""
+    from gpu_tasks import gpu_label, task_label
+
     request = instruction
     for attempt in range(3):
-        result = _plain_reference_prompt(generate(request))
+        label = gpu_label.get()
+        if attempt:
+            label += f' · Prompt correction {attempt}/2'
+        with task_label(label):
+            result = _plain_reference_prompt(generate(request))
         try:
             return validate_prompt(result, plan)
         except ValueError as error:

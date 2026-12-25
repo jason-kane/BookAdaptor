@@ -1,0 +1,35 @@
+<div class="wa-stack wa-gap-s">
+  <div class="wa-split wa-gap-xs">
+    <h2 class="wa-heading-m">Chapter {{ state.number }}: {{ name }}</h2>
+    <span class="wa-caption-m">{{ state.done }} of {{ passages|length }} passages{% if state.words %}, {{ '{:,}'.format(state.words) }} words, about {{ minutes(state.words) }} min{% endif %}</span>
+  </div>
+  {% if state.done < passages|length and not busy and not ai.draft_reason %}
+  <div><wa-button size="s" appearance="outlined" hx-post="{{ base }}/drafts" hx-vals='{"scope": "chapter:{{ state.number }}", "provider": "{{ ai.provider }}"}' hx-swap="none">
+    <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ 'Draft the rest of this chapter' if state.done else 'Draft this chapter' }}</wa-button></div>
+  {% endif %}
+  {% for passage in passages %}
+  <article class="wa-stack wa-gap-2xs story-passage">
+    <div class="wa-split wa-gap-xs">
+      <strong>{{ passage.label }}</strong>
+      <span class="wa-cluster wa-gap-xs">
+        <span class="wa-caption-s">{% if passage.text %}{{ '{:,}'.format(passage.words) }} of about {% endif %}{{ '{:,}'.format(passage.target) }} words{% if passage.person %} · your edit{% endif %}</span>
+        <wa-button size="s" appearance="plain" hx-get="{{ base }}/drafts/{{ passage.key }}" hx-target="#story-editor-body">{{ 'Edit' if passage.text else 'Write it yourself' }}</wa-button>
+      </span>
+    </div>
+    {% if passage.text %}<div class="story-text">{{ passage.text }}</div>{% endif %}
+    {% if passage.plan_changed %}<span class="wa-caption-s">This beat’s plan changed after this was written.</span>{% endif %}
+    {% if passage.invented %}
+    <wa-details summary="Made up by the AI, not settled ({{ passage.invented|length }})" appearance="plain">
+      <ul class="wa-stack wa-gap-2xs">{% for item in passage.invented %}<li>{{ item }}</li>{% endfor %}</ul>
+    </wa-details>
+    {% endif %}
+  </article>
+  {% endfor %}
+  {% if state.done == passages|length %}
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button size="s" variant="brand" appearance="{{ 'outlined' if state.in_book == 'same' else 'accent' }}" hx-post="{{ base }}/chapters/{{ state.number }}/book" hx-target="#story-editor-body">
+      <wa-icon slot="start" name="book"></wa-icon>{{ 'Put it in the book' if state.in_book == 'no' else 'Put it in the book again' }}</wa-button>
+    <span class="wa-caption-s">{{ {'no': 'Not put in the book yet', 'same': 'This draft is the one put in the book', 'older': 'The book has an older draft'}[state.in_book] }}</span>
+  </div>
+  {% endif %}
+</div>

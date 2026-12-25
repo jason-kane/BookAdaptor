@@ -377,3 +377,34 @@ def test_breakfast_props_cannot_block_extra_figure_repair(monkeypatch):
     image['extension_prompt'] = 'A waiter serves the couple breakfast.'
     call.return_value = json.dumps(plan)
     assert 'waiter' in quality.expected_cast(None, image)['characters']
+
+
+def test_placeholder_edit_uses_shot_description_and_excludes_detached_paw(monkeypatch):
+    image = BeautifulSoup('''<image index="1" scene_characters="Mr_White"
+        extension_prompt="complete edit"
+        description="A paw on the sideboard, with Mr. White seated behind it."/>''', 'xml').image
+    catalog = {'Mr_White': {'name': 'Mr. White'}}
+    monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters', SimpleNamespace(
+        get_book_catalog=lambda _: catalog, resolve_character_tag=lambda _, tag: tag))
+    call = Mock(return_value=json.dumps({
+        'visible_character_tags': ['Mr_White'],
+        'supporting_subjects': [
+            {'kind': 'animal', 'name': "monkey's paw", 'description': 'Detached paw', 'quantity': 1},
+            {'kind': 'animal', 'name': 'cat', 'description': 'A cat', 'quantity': 1}],
+    }))
+    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(chat_completion=call))
+    contract = quality.expected_cast(None, image)
+    assert set(contract['characters']) == {'Mr_White', 'cat'}
+    assert '"requested_edit": "A paw on the sideboard' in call.call_args.args[1]
+
+
+def test_supporting_name_with_punctuation_is_the_selected_identity(monkeypatch):
+    image = BeautifulSoup('<image index="14" scene_characters="Mr_White"/>', 'xml').image
+    catalog = {'Mr_White': {'name': 'Mr_White', 'description': 'An older man'}}
+    monkeypatch.setitem(sys.modules, 'artifact_editor.characters.characters', SimpleNamespace(
+        get_book_catalog=lambda _: catalog, resolve_character_tag=lambda _, tag: tag))
+    plan = {'visible_character_tags': ['Mr_White'], 'supporting_subjects': [
+        {'kind': 'person', 'name': 'Mr. White', 'description': 'The seated man', 'quantity': 1}]}
+    monkeypatch.setitem(sys.modules, 'llama_inference', SimpleNamespace(
+        chat_completion=Mock(return_value=json.dumps(plan))))
+    assert list(quality.expected_cast(None, image)['characters']) == ['Mr_White']

@@ -123,7 +123,6 @@ if (!window.loraCharacterFormBound) {
 if (!window.loraImageAutosaveBound) {
   window.loraImageAutosaveBound = true;
   const edits = new Map();
-  let restoredDraft = null;
   let requests = Promise.resolve();
   const entryState = card => {
     const key = card.dataset.saveUrl;
@@ -261,20 +260,7 @@ if (!window.loraImageAutosaveBound) {
   window.addEventListener('pagehide', () => {
     edits.forEach(state => { if (state.timer) queueSave(state); });
   });
-  const restore = () => {
-    const wizard = document.getElementById('lora-wizard');
-    if (!wizard || restoredDraft === location.href) return;
-    const id = wizard.dataset.lastModifiedImage;
-    const card = id && document.getElementById(`lora-image-${id}`);
-    if (!card) return;
-    restoredDraft = location.href;
-    Promise.all([window.loraRestoreSelections(), customElements.whenDefined('wa-textarea')]).then(() => {
-      requestAnimationFrame(() => requestAnimationFrame(() => card.scrollIntoView({ block: 'center', behavior: 'instant' })));
-    });
-  };
-  if (document.readyState !== 'loading') restore();
-  document.addEventListener('DOMContentLoaded', restore);
-  document.addEventListener('htmx:afterSettle', restore);
+
 }
 
 

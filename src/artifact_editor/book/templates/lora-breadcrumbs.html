@@ -1,0 +1,7 @@
+{% set book_link = url_for('library.book.table_of_contents', author=author.name, title=title) %}
+<wa-breadcrumb-item href="{{ book_link }}">{{ title }}</wa-breadcrumb-item>
+{% if lora_character_tag %}
+<wa-breadcrumb-item href="{{ book_link }}#tab=characters">Characters</wa-breadcrumb-item>
+<wa-breadcrumb-item href="{{ book_link }}#tab=characters&amp;character={{ lora_character_tag|urlencode }}">{{ lora_character_name or lora_character_tag }}</wa-breadcrumb-item>
+{% endif %}
+<wa-breadcrumb-item>LoRA</wa-breadcrumb-item>

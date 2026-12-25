@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import shutil
 from uuid import uuid4
@@ -20,17 +21,21 @@ VIEWS = (
 )
 
 
-def panel_prompt(description, view):
-    # Identity comes from the character LoRA (its trigger is prefixed at the
-    # encoder); no reference image conditions these panels, so the views are
-    # free to turn the figure rather than copying one picture's pose.
+def panel_prompt(description, view, *, guided=False):
+    # The LoRA supplies identity. A color guide can inform the vision encoder
+    # without adding reference latents that constrain the pose.
+    color = ('Use Picture 1 as the color palette for the face, hair and clothing. '
+             'Preserve its natural hues while drawing the requested new view. ' if guided else '')
     return (
+        color +
         'A character design reference of one single person shown exactly once in one uninterrupted frame. '
         'The identity description is: ' + ' '.join(description.split()) + '. '
         'Ignore any framing, action or expression in that description; this panel shows ' + view + '. '
         + HEADROOM + 'Document the character design faithfully: the same face, age, proportions, hair, colors, '
         'markings, garment shapes and accessories. Keep the exact same outfit in every view. '
-        'Use a plain light neutral backdrop, soft even diffuse studio lighting and neutral white balance. '
+        'Render a full-color character illustration with natural skin hues, distinct hair color '
+        'and visibly colored fabric and leather where appropriate. Use warm highlights and cool shadows. '
+        'Use a plain light blue backdrop, soft even diffuse studio lighting and neutral white balance. '
         'Keep the subject centered, upright, fully readable and unobstructed, with generous clean margins. '
         'No props unless already part of the identity, no other figures, '
         'no repeated subjects, inset portraits, panels, reflections, lettering or watermarks.'
@@ -38,8 +43,97 @@ def panel_prompt(description, view):
 
 
 # Bump when panel generation changes so sheets made the old way are redrawn
-# rather than resumed. 'lora' panels are text-to-image through the adapter only.
-SHEET_SOURCE = 'lora'
+# rather than resumed.
+SHEET_SOURCE = 'lora-color-guide-v3'
+
+
+def has_subject_color(path):
+    """Check the central figure area for meaningful color, ignoring the backdrop edges."""
+    from PIL import Image
+    with Image.open(path) as image:
+        image = image.convert('RGB')
+        resized = image.resize((96, 192))
+        pixels = resized.load()
+        colored = total = 0
+        for y in range(20, 172):
+            edges = (pixels[2, y], pixels[93, y])
+            for x in range(24, 72):
+                pixel = pixels[x, y]
+                total += 1
+                # A colored backdrop alone should not count as a colored figure.
+                distance = min(max(abs(a - b) for a, b in zip(pixel, edge)) for edge in edges)
+                if max(pixel) - min(pixel) >= 25 and distance >= 35:
+                    colored += 1
+    return colored >= total * .02
+
+
+@contextmanager
+def color_guide(chapter, draft):
+    """Stage a colored training image for the vision encoder, without a latent pose constraint."""
+    import const
+    from artifact_editor.book import lora_wizard
+    dataset = lora_wizard.directory(chapter, draft['id']) / 'dataset'
+    choices = []
+    for item in draft.get('images', []):
+        filename = item.get('filename', '')
+        if not filename or Path(filename).name != filename:
+            continue
+        path = dataset / filename
+        if path.is_file() and has_subject_color(path):
+            caption = item.get('caption', '').lower()
+            # Prefer the usual clothing and a full view over unrelated scenery.
+            score = sum(word in caption for word in ('full-body', 'coat', 'shirt', 'waistcoat', 'dress', 'apron'))
+            choices.append((score, path))
+    if not choices:
+        yield None
+        return
+    source = max(choices, key=lambda item: (item[0], str(item[1])))[1]
+    directory = Path(const.COMFY_DIRS['artifactserver']['INPUT_DIR'])
+    directory.mkdir(parents=True, exist_ok=True)
+    name = 'character-sheet-color-' + uuid4().hex + '.png'
+    staged = directory / name
+    try:
+        # A head-and-shoulders crop supplies color without suggesting a
+        # full-body pose or a multi-view composition to the vision encoder.
+        from PIL import Image, ImageOps
+        with Image.open(source) as image:
+            image = ImageOps.exif_transpose(image).convert('RGB')
+            w, h = image.size
+            image.crop((w // 4, h // 20, 3 * w // 4, h // 2)).save(staged)
+        yield name
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def add_color_guide(workflow, filename):
+    """Supply the palette to the vision encoder only, leaving the sampler pose free."""
+    if not filename:
+        return
+    encoder = next((node for node in workflow.values() if node.get('class_type') == 'CLIPTextEncode'), None)
+    if encoder is None:
+        raise ValueError('The reference workflow has no text encoder for the color guide.')
+    identity = str(max(int(key) for key in workflow if str(key).isdigit()) + 1)
+    workflow[identity] = {'class_type': 'LoadImage', 'inputs': {'image': filename}}
+    clip = encoder['inputs']['clip']
+    prompt = encoder['inputs']['text']
+    encoder.update(class_type='TextEncodeQwenImageEditPlus', inputs={
+        'clip': clip, 'prompt': prompt, 'image1': [identity, 0]})
+
+
+def prepare_sheet_adapter(workflow, adapter, lora_directory):
+    """Require the converted adapter on the model path used by every sampler."""
+    from .krea2_comfy_lora import comfy_adapter
+    loaders = [(key, node) for key, node in workflow.items()
+               if node.get('class_type') == 'LoraLoaderModelOnly'
+               and node.get('inputs', {}).get('lora_name') == adapter]
+    samplers = [node for node in workflow.values() if node.get('class_type') == 'KSampler']
+    if len(loaders) != 1 or not samplers:
+        raise ValueError('The reference workflow must load the selected character LoRA.')
+    key, loader = loaders[0]
+    if (not loader['inputs'].get('strength_model', 0) > 0
+            or any(node['inputs'].get('model') != [key, 0] for node in samplers)):
+        raise ValueError('The character LoRA must feed the reference sampler.')
+    loader['inputs']['lora_name'] = comfy_adapter(lora_directory, adapter)
 
 
 def queue_sheet(book, draft):
@@ -148,7 +242,7 @@ def generate(chapter, task, progress):
     from .characters import get_book_character, update_book_character
     from .loras import prefix_conditioning
     from artifact_editor.loras import catalog, apply_to_workflow
-    from artifact_editor.reference_images import character_prompt, reference_workflow
+    from artifact_editor.reference_images import reference_workflow
     from artifact_editor.book import lora_wizard, lora_training
     tag, adapter = task['character_tag'], task['sheet_adapter']
     character = get_book_character(chapter, tag)
@@ -166,27 +260,32 @@ def generate(chapter, task, progress):
         for stale in folder.glob('panel-*.png'):
             stale.unlink()
         marker.write_text(SHEET_SOURCE + '\n')
-    # One seed for all four views keeps the outfit rendering consistent across turns.
+    draft = lora_wizard.load(chapter, task['sheet_draft'])
+    # One seed for the views keeps the outfit consistent.
     seed = int.from_bytes(os.urandom(4), 'big')
     panels = []
-    for index, view in enumerate(VIEWS[:4]):
-        panel = folder / f'panel-{index + 1:02d}.png'
-        panels.append(panel)
-        if panel.is_file():
-            continue
-        progress(index * 100 / 4, f'Generating MiniMax full-body view {index + 1}/4')
-        workflow, environment = reference_workflow('characters', task['description'])
-        environment['PROMPT'] = character_prompt(chapter, panel_prompt(task['description'], view))
-        for node in workflow.values():
-            if node.get('class_type') == 'KSampler':
-                node['inputs']['seed'] = seed
-        apply_to_workflow(workflow, [adapter], model='krea2')
-        prefix_conditioning(workflow, task['sheet_trigger'] + '.')
-        comfy.run_workflow(workflow, template_environment=environment)
-        outputs = list(Path(const.COMFY_DIRS['artifactserver']['OUTPUT_DIR']).glob(environment['FILENAME_PREFIX'] + '*.png'))
-        if not outputs:
-            raise RuntimeError('No image was produced for a MiniMax reference panel. Completed panels are saved.')
-        shutil.copyfile(max(outputs, key=lambda path: path.stat().st_mtime_ns), panel)
+    with color_guide(chapter, draft) as guide:
+        for index, view in enumerate(VIEWS[:4]):
+            panel = folder / f'panel-{index + 1:02d}.png'
+            panels.append(panel)
+            if panel.is_file():
+                continue
+            progress(index * 100 / 4, f'Generating MiniMax full-body view {index + 1}/4')
+            workflow, environment = reference_workflow('characters', task['description'])
+            environment['PROMPT'] = panel_prompt(task['description'], view, guided=bool(guide))
+            for node in workflow.values():
+                if node.get('class_type') == 'KSampler':
+                    node['inputs']['seed'] = seed
+            apply_to_workflow(workflow, [adapter], model='krea2')
+            prepare_sheet_adapter(workflow, adapter, const.LORA_DIR)
+            add_color_guide(workflow, guide)
+            prefix_conditioning(workflow, task['sheet_trigger'] + '.')
+            outputs = comfy.run_workflow(workflow, template_environment=environment)
+            if not outputs:
+                raise RuntimeError('No image was produced for a MiniMax reference panel. Completed panels are saved.')
+            if not has_subject_color(outputs[0]):
+                raise RuntimeError('MiniMax produced a grayscale panel. Completed color panels are saved; retry the sheet.')
+            shutil.copyfile(outputs[0], panel)
     panels += detail_panels(panels, folder)
     destination = folder / 'sheet.png'
     compose_sheet(panels, destination)

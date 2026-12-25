@@ -33,6 +33,7 @@ in `pyproject.toml` and `uv.lock`, separate from the main application image.
 | `inspect_source_passage` | Saved match, neighboring passages, nearby words |
 | `get_source_clip` | Validate live text and audio identity; return file/range without extraction |
 | `get_queue_status` | Queue counts and worker readiness |
+| `get_queue_jobs` | Paginated CPU/GPU task records, including retained failure messages and debug details; GPU includes render coordination |
 | `get_job_status` | Latest status for a job UUID |
 | `align_source_audio` | Queue regeneration or focused retries through Source submission |
 | `set_character_voice` | Same provider validation/persistence as the character selector |

@@ -299,22 +299,30 @@ def simplify_description(character_tag):
     character = characters.get_book_character(g.chapter, character_tag)
     if not character:
         return "Character not found.", 404
-    original = character.get("description", "")
-    source = request.form.get("description", original)
+    field = "visual_design" if "visual_design" in request.form else "description"
+    original = character.get(field, "")
+    source = request.form.get(field, original)
+    label = "proposed visual design" if field == "visual_design" else "description"
     if not isinstance(source, str) or not source.strip():
-        return "Enter a character description to simplify.", 400
+        return f"Enter a {label} to simplify.", 400
     try:
         description = clean_description(character.get("name", character_tag), source)
     except Exception:
         log.exception("Character description simplification failed", character_tag=character_tag)
-        return "Unable to simplify the description. The existing description was kept.", 502
+        return f"Unable to simplify the {label}. Your text was kept.", 502
     # Reload after the model call so voice, aliases, and other concurrent edits
     # cannot be replaced by the earlier snapshot of the character record.
     current = characters.get_book_character(g.chapter, character_tag)
     if not current:
         return "Character not found.", 404
-    if current.get("description", "") not in (original, source):
-        return "The description changed while Simplify was running. Please try again.", 409
+    if current.get(field, "") not in (original, source):
+        return f"The {label} changed while Simplify was running. Please try again.", 409
+    if field == "visual_design":
+        updated = characters.update_book_character(g.chapter, character_tag, {
+            "attributes": {"visual_design": description}})
+        if updated is None:
+            return "Character not found.", 404
+        return htmx.character_design_panel(g.chapter, character_tag, updated)
     _update_book_character(g.chapter, character_tag, {"description": description})
     return htmx.character_description_response(g.chapter, character_tag, description)
 
@@ -515,6 +523,18 @@ def set_name(character_tag):
 
 
 # http://localhost:5000/Aesop/Fables/0020/characters/The_Frog/actions/update_description
+@bp.get("<character_tag>/sections/<section>")
+def character_section_view(character_tag, section):
+    """Render one character sub-tab when it is first viewed."""
+    if section not in htmx.CHARACTER_SECTIONS:
+        return "Unknown section.", 404
+    character = characters.get_book_character(g.chapter, character_tag)
+    if character is None:
+        return "Character not found.", 404
+    whole_book = request.args.get("whole_book") == "1"
+    return htmx.character_section(g.chapter, character, section, whole_book)
+
+
 @bp.route("<character_tag>/actions/has_voice", methods=["POST"])
 def set_has_voice(character_tag):
     character = characters.get_book_character(g.chapter, character_tag)
@@ -748,30 +768,29 @@ def add_voice_to_blend(character_tag):
     log.info("Character is %s", character_dict)
     # get the voice from the form
     voice_id = request.form.get("voice", "").strip()
-    voices_by_id = {
-        voice["id"]: voice for voice in voices.KOKORO_VOICES.values()
-    }
     if not voice_id:
         return "Voice ID is required", 400
 
+    matching_ids = htmx.matching_voice_ids(chapter, character_dict)
     if voice_id == "all":
-        voice_ids = htmx.matching_voice_ids(chapter, character_dict)
-    elif voice_id in voices_by_id:
+        voice_ids = matching_ids
+    elif voice_id in matching_ids:
         voice_ids = [voice_id]
     else:
-        return f"Voice '{voice_id}' not found", 400
+        return "This voice is unavailable for the current filters.", 400
 
-    for voice_id in voice_ids:
-        voice = voices_by_id[voice_id]
-        log.info("Adding voice %s to character %s", voice_id, character_tag)
-        character_dict.setdefault("voices", []).append(
-            {
-                "id": voice["id"],
-                "name": voice["name"],
-                "strength": 50,
-            }
-        )
-    character_dict = _update_book_character(chapter, character_tag, {"voices": character_dict.get("voices", [])})
+    if voice_ids:
+        changes = {
+            f"voice_{field}": value
+            for field, (value, _) in htmx.voice_filters(chapter, character_dict).items()
+            if f"voice_{field}" not in character_dict
+        }
+        changes["voices"] = character_dict.get("voices", []) + [
+            {"id": voice_id, "strength": 50} for voice_id in voice_ids
+        ]
+        character_dict = _update_book_character(chapter, character_tag, changes)
+        if character_dict is None:
+            return "Character not found.", 404
 
     # Refresh the whole character card so controls outside the voice panel
     # reflect the newly populated blend without a page reload.
@@ -877,19 +896,10 @@ def create_audio_sample(character_tag):
 
     log.info("Generated audio for %s: %s", character_tag, filename)
 
-    audio_src = url_for(
-        "library.book.chapter.characters.sample_audio",
-        character_tag=character_tag,
-        filename=filename,
-        **g.chapter.kwargs,
-    )
-
-    return (
-        f"""<source
-            src="{audio_src}"
-            type="audio/wav"></source>""",
-        200,
-    )
+    return htmx.sample_audio_player(chapter, character_tag, filename, autoplay=True), 200, {
+        "HX-Reswap": "outerHTML",
+        "Cache-Control": "no-store",
+    }
 
 
 @bp.route("<character_tag>/audio/random-phrase")
@@ -1021,66 +1031,44 @@ def drift_resolution(character_name=""):
     )
 
 
-@bp.route("<character_tag>/voice/set_gender", methods=["POST"])
-def voice_set_gender(character_tag=""):
-    """
-    A change was made to the value of this field.  As a result, we need to
-    rebuild the language, accent and voices selection fields to take
-    the new value of this field into account.
-    """
+def _update_voice_filter(character_tag, field):
     chapter = g.chapter
+    character = characters.get_book_character(chapter, character_tag)
+    if character is None:
+        return "Character not found.", 404
 
-    character = characters.get_character(chapter, character_tag)
-    character["voice_gender"] = request.form.get("gender", "all")
-    characters.save_character(chapter, character_tag, character)
+    value = request.form.get(field, "")
+    filters = htmx.voice_filters(chapter, character)
+    if value not in filters[field][1]:
+        return "Invalid voice filter.", 400
 
-    return htmx.voice_blender(
-        chapter,
-        character,
-        character_tag,
-    )
+    record = character.as_dict()
+    record[f"voice_{field}"] = value
+    changes = {
+        f"voice_{name}": selected
+        for name, (selected, _) in htmx.voice_filters(chapter, record).items()
+        if character.get(f"voice_{name}") != selected
+    }
+    if changes:
+        character = _update_book_character(chapter, character_tag, changes)
+        if character is None:
+            return "Character not found.", 404
+    return htmx.voice_blender(chapter, character, character_tag)
+
+
+@bp.route("<character_tag>/voice/set_gender", methods=["POST"])
+def voice_set_gender(character_tag):
+    return _update_voice_filter(character_tag, "gender")
 
 
 @bp.route("<character_tag>/actions/language_filter", methods=["POST"])
-def voice_set_language(character_tag=""):
-    """
-    A change was made to the value of this field.  As a result, we need to
-    rebuild the language, accent and voices selection fields to take
-    the new value of this field into account.
-    """
-    chapter = g.chapter
-
-    character = characters.get_character(chapter, character_tag)
-    character["voice_language"] = request.form.get("language", "all")
-    characters.save_character(chapter, character_tag, character)
-
-    # the version of htmx.voice_blender() that only includes the selected language
-    return htmx.voice_blender(
-        chapter,
-        character,
-        character_tag,
-    )
+def voice_set_language(character_tag):
+    return _update_voice_filter(character_tag, "language")
 
 
 @bp.route("<character_tag>/actions/accent_filter", methods=["POST"])
-def voice_set_accent(character_tag=""):
-    """
-    A change was made to the value of this field.  As a result, we need to
-    rebuild the language, accent and voices selection fields to take
-    the new value of this field into account.
-    """
-    chapter = g.chapter
-
-    character = characters.get_character(chapter, character_tag)
-    character["voice_accent"] = request.form.get("accent", "all")
-    characters.save_character(chapter, character_tag, character)
-
-    # the version of htmx.voice_blender() that only includes the selected gender
-    return htmx.voice_blender(
-        chapter,
-        character,
-        character_tag,
-    )
+def voice_set_accent(character_tag):
+    return _update_voice_filter(character_tag, "accent")
 
 
 @bp.route("<character_tag>/regenerate")
@@ -1260,20 +1248,146 @@ def delete_character_lora_image(character_tag, filename):
     return {'deleted': filename, 'generation': status}
 
 
-@bp.get('/<character_tag>/lora/portrait.png')
-def training_portrait(character_tag):
-    from .loras import training_portrait_path
-    path = training_portrait_path(g.chapter, character_tag)
-    return send_from_directory(str(path.parent), path.name)
+def _lora_redirect(character_tag, fragment=''):
+    """Return to the page that posted the form, e.g. the book's Image sub-tab."""
+    target = request.form.get('next', '')
+    if target.startswith('/') and not target.startswith('//'):
+        return redirect(target)
+    return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag) + fragment)
+
+
+def character_lora_context(chapter, character_tag, character, error=None, job_id='', next_url=''):
+    """Template values for the character images and LoRA content."""
+    from pathlib import Path
+    from . import loras, lora_dataset
+    from .adapters import entries as adapter_entries
+    drafts = []
+    for path in (Path(const.LIBRARY_DIR) / chapter.bookdir / 'lora_training').glob('*/draft.json'):
+        draft = json.loads(path.read_text())
+        if draft.get('character_tag') == character_tag:
+            drafts.append(draft)
+    training_dates = {
+        draft['filename']: datetime.fromtimestamp(draft['completed_at'], timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+        for draft in drafts if draft.get('filename') and draft.get('completed_at')
+    }
+    images = lora_dataset.images(chapter, character_tag, character)
+    return dict(
+        training_dates=training_dates, chapter=chapter, author=chapter.author,
+        title=chapter.title, section='characters', character=character,
+        character_tag=character_tag, images=images,
+        reference_images=loras.reference_candidates(chapter, character_tag, images),
+        generated=set(loras.candidates(chapter, character_tag)),
+        adapters=adapter_entries(chapter, character_tag, character),
+        drafts=drafts, error=error, job_id=job_id, dataset_size=lora_dataset.size(character),
+        dataset_configured=lora_dataset.configured(character),
+        captions=(captions := lora_dataset.captions(chapter, character_tag, character)),
+        trainable=len(images) >= lora_dataset.size(character) and all(captions.get(name) for name in images),
+        lora_url=url_for('library.book.chapter.characters.character_lora', **chapter.kwargs, character_tag=character_tag),
+        next_url=next_url, embedded=bool(next_url),
+    )
+
+
+def _lora_caption_owned(character_tag, filename):
+    from . import loras
+    return filename in loras.candidates(g.chapter, character_tag)
+
+
+def _save_lora_caption(character_tag, filename, caption):
+    characters.update_book_character(g.chapter, character_tag, {
+        'attributes': {'krea2_lora_captions': {filename: caption}}})
+
+
+def _lora_caption_status(message):
+    return f'<small data-caption-status role="status" aria-live="polite">{escape(message)}</small>'
+
+
+@bp.post('/<character_tag>/lora/caption')
+def save_character_lora_caption(character_tag):
+    """Save an edited caption for one training candidate."""
+    filename = request.form.get('filename', '')
+    caption = request.form.get('caption', '').strip()
+    if not _lora_caption_owned(character_tag, filename):
+        return _lora_caption_status('This image no longer belongs to the character.'), 404
+    if len(caption) > 4000:
+        return _lora_caption_status('Captions are limited to 4,000 characters.'), 400
+    _save_lora_caption(character_tag, filename, caption)
+    from . import lora_dataset
+    lora_dataset.notify(g.chapter, character_tag)
+    return _lora_caption_status('Caption saved.')
+
+
+@bp.post('/<character_tag>/lora/caption/generate')
+def generate_character_lora_caption(character_tag):
+    """Re-caption just this one training candidate."""
+    filename = request.form.get('filename', '')
+    character = characters.get_book_character(g.chapter, character_tag)
+    if character is None or not _lora_caption_owned(character_tag, filename):
+        return 'This image no longer belongs to the character.', 404
+    try:
+        from .character_training import generate_caption
+        caption = generate_caption(g.chapter, character_tag, character, filename)
+    except (RuntimeError, TimeoutError, FileNotFoundError) as error:
+        return str(error) or 'Caption generation failed.', 502
+    from . import lora_dataset
+    lora_dataset.notify(g.chapter, character_tag)
+    return render_template('character_lora_caption.html', chapter=g.chapter, character_tag=character_tag,
+                           filename=filename, caption=caption, message='Caption regenerated.')
+
+
+@bp.post('/<character_tag>/lora/caption/missing')
+def caption_missing_character_lora_images(character_tag):
+    """Caption every shown training image without a caption, one at a time in the background.
+
+    Each saved caption is pushed to open pages through the character LoRA socket.
+    """
+    import threading
+    from artifact_editor.cache import r
+    from . import lora_dataset
+    character = characters.get_book_character(g.chapter, character_tag)
+    if character is None:
+        return 'Unknown character.', 404
+    saved = lora_dataset.captions(g.chapter, character_tag, character)
+    missing = [name for name in lora_dataset.images(g.chapter, character_tag, character)
+               if not saved.get(name)]
+    if not missing:
+        return 'Every training image already has a caption.'
+    lock = f'character-lora-caption-missing:{g.chapter.bookdir}/{character_tag}'
+    if not r.set(lock, '1', nx=True, ex=3600):
+        return 'Captioning is already running for this character.'
+    chapter = g.chapter
+    lora_dataset.notify(chapter, character_tag)
+
+    def run():
+        failures = 0
+        try:
+            for filename in missing:
+                current = characters.get_book_character(chapter, character_tag)
+                if current is None:
+                    return
+                if lora_dataset.captions(chapter, character_tag, current).get(filename):
+                    continue  # Captioned by hand or by the wand meanwhile.
+                try:
+                    from .character_training import generate_caption
+                    generate_caption(chapter, character_tag, current, filename)
+                except Exception:
+                    failures += 1
+                    log.exception('Caption failed for %s %s', character_tag, filename)
+                lora_dataset.notify(chapter, character_tag)
+        finally:
+            r.delete(lock)
+            lora_dataset.notify(chapter, character_tag)
+            if failures:
+                log.warning('%d LoRA captions failed for %s', failures, character_tag)
+
+    threading.Thread(target=run, name=f'lora-captions-{character_tag}', daemon=True).start()
+    return f'Captioning {len(missing)} image{"s" if len(missing) != 1 else ""}. Captions appear as they finish.'
 
 
 @bp.route('/<character_tag>/lora', methods=['GET', 'POST'])
 def character_lora(character_tag):
     """Review identities and train a book-owned character adapter."""
     from pathlib import Path
-    from uuid import uuid4
     from . import loras, lora_dataset
-    from .text_description import reference_description
     from artifact_editor.images.source import source_images, source_image_path
     from artifact_editor.book import lora_wizard
     character = characters.get_book_character(g.chapter, character_tag)
@@ -1311,18 +1425,12 @@ def character_lora(character_tag):
                     draft = lora_wizard.load(g.chapter, draft_path.parent.name)
                     queue_sheet(g.chapter, draft)
                     lora_wizard.save(g.chapter, draft)
-                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
-            if action == 'reset_training_portrait':
-                loras.training_portrait_path(g.chapter, character_tag).unlink(missing_ok=True)
-                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
-            if action in ('choose', 'choose_training_portrait'):
+                return _lora_redirect(character_tag)
+            if action == 'choose':
                 filename = request.form.get('reference', '')
                 if filename not in loras.candidates(g.chapter, character_tag):
                     raise ValueError('Choose an image belonging to this character.')
                 selected = source_image_path(g.chapter, filename)
-                if action == 'choose_training_portrait':
-                    loras.save_training_portrait(g.chapter, character_tag, selected)
-                    return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
                 root = Path(const.LIBRARY_DIR) / g.chapter.bookdir
                 from filelock import FileLock
                 with FileLock(str(root / '.character-references.lock')):
@@ -1334,27 +1442,13 @@ def character_lora(character_tag):
                         shutil.copyfile(selected, destination)
                     characters.register_character_reference(g.chapter, character_tag,
                                                              root / 'characters' / (character_tag + '.png'))
-                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
+                return _lora_redirect(character_tag)
             if action == 'train':
-                from werkzeug.datastructures import MultiDict
-                selected = list(dict.fromkeys(request.form.getlist('source_images')))
-                if not 5 <= len(selected) <= lora_wizard.MAX_TRAINING_IMAGES:
-                    raise ValueError('Choose 5–50 reviewed images of this character before training.')
-                available = set(loras.candidates(g.chapter, character_tag))
-                if any(filename not in available for filename in selected):
-                    raise ValueError('A selected image is unavailable.')
-                trigger = 'ba_char_' + uuid4().hex[:16]
-                draft = lora_wizard.create(g.chapter, {
-                    'name': character.get('name', character_tag) + ' · Krea 2',
-                    'concept': reference_description(character) or character.get('name', character_tag),
-                    'trigger': trigger, 'character_tag': character_tag})
-                form = MultiDict([('source_images', filename) for filename in selected]
-                                 + [('characters_' + filename, character_tag) for filename in selected])
-                lora_wizard.update(g.chapter, draft, 2, form, characters.get_book_catalog(g.chapter))
-                from artifact_editor.book import lora_captioning
-                lora_captioning.enqueue(g.chapter, draft['id'])
-                return redirect(url_for('library.book.lora_creation_wizard',
-                                        author=g.chapter.author.name, title=g.chapter.title, draft=draft['id'], step=3))
+                from .character_training import train_character
+                train_character(g.chapter, character_tag, character)
+                if request.headers.get('HX-Request'):
+                    return 'Training queued. Progress appears under Choose LoRA.'
+                return _lora_redirect(character_tag, '#active-lora')
             if action in ('delete_adapter', 'adapter_sample'):
                 from . import adapters
                 filename = request.form.get('adapter', '')
@@ -1362,7 +1456,7 @@ def character_lora(character_tag):
                     adapters.delete(g.chapter, character_tag, filename)
                 else:
                     adapters.queue_sample(g.chapter, character_tag, filename)
-                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag) + '#active-lora')
+                return _lora_redirect(character_tag, '#active-lora')
             if action == 'adapter':
                 filename = request.form.get('adapter', '')
                 from artifact_editor.loras import catalog
@@ -1371,29 +1465,13 @@ def character_lora(character_tag):
                 if filename and filename not in allowed:
                     raise ValueError('Choose a completed adapter for this character.')
                 characters.update_book_character(g.chapter, character_tag, {'attributes': {'krea2_lora': filename}})
-                return redirect(url_for('.character_lora', **g.chapter.kwargs, character_tag=character_tag))
+                return _lora_redirect(character_tag)
             raise ValueError('Unknown character image action.')
     except (ValueError, FileNotFoundError) as exc:
         if request.form.get('action') in ('set_size', 'fill_missing', 'generate'):
             return {'error': str(exc)}, 400
+        if request.form.get('action') == 'train' and request.headers.get('HX-Request'):
+            return str(exc)
         error = str(exc)
-    from artifact_editor.loras import catalog
-    drafts = []
-    for path in (Path(const.LIBRARY_DIR) / g.chapter.bookdir / 'lora_training').glob('*/draft.json'):
-        draft = json.loads(path.read_text())
-        if draft.get('character_tag') == character_tag:
-            drafts.append(draft)
-    training_dates = {
-        draft['filename']: datetime.fromtimestamp(draft['completed_at'], timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
-        for draft in drafts if draft.get('filename') and draft.get('completed_at')
-    }
-    portrait = loras.training_portrait_path(g.chapter, character_tag)
-    from .adapters import entries as adapter_entries
-    return render_template('character_lora.html', training_dates=training_dates, chapter=g.chapter, author=g.chapter.author,
-                           portrait_version=portrait.stat().st_mtime_ns if portrait.is_file() else None,
-                           title=g.chapter.title, section='characters', character=character,
-                           character_tag=character_tag, images=lora_dataset.images(g.chapter, character_tag, character),
-                           generated=set(loras.candidates(g.chapter, character_tag)),
-                           adapters=adapter_entries(g.chapter, character_tag, character),
-                           drafts=drafts, error=error, job_id=job_id, dataset_size=lora_dataset.size(character),
-                           dataset_configured=lora_dataset.configured(character))
+    return render_template('character_lora.html', **character_lora_context(
+        g.chapter, character_tag, character, error=error, job_id=job_id))

@@ -228,7 +228,10 @@
     </style>
 
   <link rel="stylesheet" href="/static/styles/task-timing.css?v=1">
-  <script defer src="/static/js/task-timing.js?v=score-1"></script>
+  <script defer src="/static/js/task-timing.js?v=counter-1"></script>
+  <link rel="stylesheet" href="/static/styles/sticky-navbar.css?v=2">
+  <script defer src="/static/js/sticky-navbar.js?v=1"></script>
+  {% include "navbar-queue-assets.html" %}
   {% block scripts %}{% endblock %}
   {% block styles %}{% endblock %}
 
@@ -244,7 +247,7 @@
   </wa-drawer>
   {% block body_wrapper %}
   <div class="wa-stack wa-gap-3xs">
-    <div class="wa-split">
+    <div class="wa-split app-navbar">
       <wa-breadcrumb>
         {% block breadcrumbs %}
         <wa-breadcrumb-item href="/">Home</wa-breadcrumb-item>
@@ -405,7 +408,7 @@
         {% endblock %}
       </wa-breadcrumb>
       {% block navbar_center %}{% endblock %}
-      <wa-button id="todo" appearance="outlined" variant="neutral">Dev TODO</wa-button>
+      {% include "navbar-actions.html" %}
     </div>
 
     {% block body %}

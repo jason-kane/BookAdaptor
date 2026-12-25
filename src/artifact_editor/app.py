@@ -33,6 +33,7 @@ from artifact_editor.publish.tiktok.oauth import bp as tiktok_oauth
 from artifact_editor.static import bp as static
 from styler.views import bp as styles
 from sound_factory.views import bp as sound_factory
+from story_builder.views import bp as story_builder
 from artifact_editor.therapy.views import bp as therapy
 from artifact_editor.workflow_templates.views import bp as workflow_templates
 from artifact_editor.todo.views import bp as todo
@@ -201,6 +202,7 @@ def create_app(config_dict: t.Optional[dict] = None) -> Flask:
 
     app.register_blueprint(theater, url_prefix="/theater")
     app.register_blueprint(sound_factory, url_prefix="/sound-factory")
+    app.register_blueprint(story_builder, url_prefix="/story-builder")
 
     app.register_blueprint(
         workflow_templates,

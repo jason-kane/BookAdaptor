@@ -3,11 +3,12 @@
 {% for speaker in speakers %}
     {% if speaker.tag == speaker_tag %}{% set selected_speaker.name = speaker.name %}{% endif %}
 {% endfor %}
-<div id="chapter-phrase-speaker-{{ phrase_xml['index'] }}" class="chapter-phrase-speaker">
+<div id="chapter-phrase-speaker-{{ phrase_xml['index'] }}" class="chapter-phrase-speaker"{% if speaker_oob %} hx-swap-oob="true"{% endif %}>
     <wa-avatar class="chapter-phrase-speaker-thumbnail" shape="rounded" loading="lazy"
         {% if speaker_tag|lower != 'narrator' %}image="{{ url_for('library.book.chapter.characters.headshot', character_tag=speaker_tag, **chapter.kwargs) }}"{% endif %}
         initials="{{ selected_speaker.name[:1] }}" label="Speaker: {{ selected_speaker.name }}"
         title="{{ selected_speaker.name }}"></wa-avatar>
+    {% if not speaker_summary %}
     <div class="chapter-phrase-speaker-controls">
     <wa-select name="speaker" label="Speaker" value="{{ speaker_tag }}"
         hx-post="{{ url_for('library.book.chapter.phrases.assign_phrase_speaker', phrase_index=phrase_xml['index'], **chapter.kwargs) }}"
@@ -26,4 +27,5 @@
         <wa-icon name="wand-magic-sparkles" aria-hidden="true"></wa-icon>
     </wa-button>
     </div>
+    {% endif %}
 </div>

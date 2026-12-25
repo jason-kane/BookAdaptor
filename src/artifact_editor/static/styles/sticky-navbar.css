@@ -1,0 +1,19 @@
+.app-navbar-actions { --navbar-control-size: 2.5rem; display: flex; align-items: center; gap: .4rem; flex: none; }
+#sticky-navbar-toggle {
+  display: grid; place-items: center; box-sizing: border-box;
+  width: var(--navbar-control-size); height: var(--navbar-control-size);
+  min-height: 0; max-height: none; padding: .2rem; border: 1px solid var(--wa-color-surface-border, #666);
+  border-radius: .5rem; background: transparent; box-shadow: none; cursor: pointer;
+}
+#sticky-navbar-toggle img { display: block; filter: grayscale(1); opacity: .65; }
+#sticky-navbar-toggle[aria-pressed="true"] img { filter: none; opacity: 1; }
+#sticky-navbar-toggle[aria-pressed="true"] { border-color: #39e4a0; background: rgb(57 228 160 / 12%); }
+#sticky-navbar-toggle:focus-visible { outline: 2px solid var(--wa-color-brand-fill-loud, #789cff); outline-offset: 2px; }
+.app-navbar.is-fixed {
+  position: fixed; inset: 0 0 auto; z-index: 10020; box-sizing: border-box;
+  width: 100%; padding: .3rem .6rem; background: var(--wa-color-surface-default, #17181c);
+  border-bottom: 1px solid var(--wa-color-surface-border, #555);
+  box-shadow: 0 .2rem .7rem rgb(0 0 0 / 25%);
+}
+.app-navbar-spacer[hidden] { display: none; }
+.app-navbar-spacer { flex: none; }

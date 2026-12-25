@@ -1,0 +1,41 @@
+<div class="wa-stack wa-gap-m">
+  <form class="wa-stack wa-gap-m" method="post" action="{{ base }}/drafts/{{ key }}" data-title="{{ label }}"
+        hx-post="{{ base }}/drafts/{{ key }}" hx-target="#story-editor-body">
+    <input type="hidden" name="version" value="{{ version }}">
+    {% if error %}
+    <wa-callout variant="warning" size="s" role="alert"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ error }}</wa-callout>
+    {% endif %}
+    {% if draft and text != draft.text %}
+    <div class="wa-stack wa-gap-2xs story-quote"><strong class="wa-caption-m">Saved now</strong><span class="story-text">{{ draft.text }}</span></div>
+    {% endif %}
+    <wa-textarea name="text" label="Prose" rows="16" resize="vertical" value="{{ text }}"></wa-textarea>
+    <div class="wa-cluster wa-gap-xs">
+      <wa-button type="submit" variant="brand">Save</wa-button>
+      {% if not ai.draft_reason and not busy and not (draft and draft.origin == 'person') %}
+      <wa-button appearance="outlined" hx-post="{{ base }}/drafts" hx-vals='{"scope": "beat:{{ key }}", "provider": "{{ ai.provider }}"}'>
+        <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ 'Draft it again' if draft else 'Draft it' }}</wa-button>
+      {% endif %}
+    </div>
+    <span class="wa-caption-s">
+      {%- if draft and draft.origin == 'person' %}You wrote or edited this, so the AI won’t change it. Empty it and save if you want a new draft.
+      {%- elif ai.draft_reason %}{{ ai.draft_reason }}
+      {%- elif busy %}A draft is being written now.
+      {%- elif draft %}Drafting again starts from the plan, not from unsaved changes here. The version you have now is kept below.
+      {%- endif %}</span>
+  </form>
+  {% if earlier %}
+  <wa-details summary="Earlier versions ({{ earlier|length }})" appearance="plain">
+    <div class="wa-stack wa-gap-m">
+      {% for old in earlier %}
+      <form class="wa-stack wa-gap-2xs story-quote" method="post" action="{{ base }}/drafts/{{ key }}"
+            hx-post="{{ base }}/drafts/{{ key }}" hx-target="#story-editor-body">
+        <input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="number" value="{{ old.number }}">
+        <span class="wa-caption-m">Version {{ old.number }}, {{ 'yours' if old.origin == 'person' else 'by the AI' }}, {{ '{:,}'.format(count(old.text)) }} words</span>
+        <span class="story-text">{{ old.text }}</span>
+        <div><wa-button type="submit" size="s" appearance="outlined">Use this one</wa-button></div>
+      </form>
+      {% endfor %}
+    </div>
+  </wa-details>
+  {% endif %}
+</div>

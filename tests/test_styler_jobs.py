@@ -102,7 +102,10 @@ class StylerJobTests(unittest.TestCase):
                 client.eval.return_value = None
                 client.sismember.return_value = False
                 client.get.return_value = None
-                jobs.run_sample_job(client, task)
+                with patch('styler.image_tags.schedule') as schedule:
+                    jobs.run_sample_job(client, task)
+                    schedule.assert_called_once_with(client, task, str(path), priority=True, force=True)
+                    self.assertTrue(json.loads(client.publish.call_args.args[1])['tagging_requested'])
                 jobs.run_sample_job(client, task)
             draw.assert_called_once_with('joe_quesada', engine='zit', base_style_prompt='classic')
             self.assertEqual(sum(json.loads(call.args[1]).get('state') == 'complete'

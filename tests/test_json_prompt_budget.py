@@ -31,6 +31,7 @@ def test_truncated_json_retries_with_more_space_and_caches_complete_result(monke
     run, inference, cache = prompt_function(monkeypatch, ['[{"name":"Cut off', '[{"name":"Boy"}]'])
     assert run('Extract characters', max_output_tokens=4096, label='Characters') == [{'name': 'Boy'}]
     assert [c.kwargs['max_tokens'] for c in inference.call_args_list] == [4096, 8192]
+    assert [c.kwargs['label'] for c in inference.call_args_list] == ['Characters', 'Retry 1/1 · Characters']
     assert all(c.kwargs['thinking_budget_tokens'] == 0 for c in inference.call_args_list)
     assert inference.call_args.args[1].startswith('Extract characters')
     cache.assert_called_once_with('Extract characters', [{'name': 'Boy'}], format='json')

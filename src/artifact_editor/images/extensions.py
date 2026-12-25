@@ -49,6 +49,14 @@ def selected_segment(chapter, image, value=None):
     index = value if value is not None else image.get('extension_source_image')
     if index is None or str(index) == '':
         index = previous_segment(image)['index']
+    snapshot = _stale_snapshot.get()
+    if snapshot is not None and snapshot[0] is chapter:
+        _, order, _ = snapshot
+        position, _ = order[str(image['index'])]
+        source = order.get(str(index))
+        if source is not None and source[0] < position and sequence_root(source[1]) == sequence_root(image):
+            return source[1]
+        raise ValueError('Choose a source from an earlier image in this same sequence.')
     for candidate in prior_segments(chapter, image):
         if str(candidate['index']) == str(index):
             return candidate
@@ -248,7 +256,9 @@ def source_video(chapter, image, source_index=None):
 def displayed_frames(chapter, image):
     from artifact_editor.chapter.timeline import image_timings
 
-    timing = image_timings(chapter.get_xml()).get(str(image['index']))
+    snapshot = _stale_snapshot.get()
+    timings = snapshot[2] if snapshot is not None and snapshot[0] is chapter else image_timings(chapter.get_xml())
+    timing = timings.get(str(image['index']))
     return int(timing['frames']) if timing is not None else int(image.get('frames', 0))
 
 
@@ -327,6 +337,19 @@ def use_source_frame(chapter, image):
 
 
 _stale_checks = ContextVar('extension_stale_checks', default=None)
+_stale_snapshot = ContextVar('extension_stale_snapshot', default=None)
+
+
+def stale_image_indices(chapter, images, timings):
+    """Share source lookup, timing and ancestor checks within one timeline render."""
+    order = {str(image['index']): (position, image) for position, image in enumerate(images)}
+    snapshot_token = _stale_snapshot.set((chapter, order, timings))
+    checks_token = _stale_checks.set({})
+    try:
+        return {str(image['index']) for image in images if is_stale(chapter, image)}
+    finally:
+        _stale_checks.reset(checks_token)
+        _stale_snapshot.reset(snapshot_token)
 
 
 def is_stale(chapter, image):
@@ -526,28 +549,38 @@ def redraw_extensions(chapter, image_index, progress=None, *, regenerate_start=F
 def segment_animation_prompt(image, prompt):
     """Carry the segment's exact dialogue into animation without changing audio."""
     import json
+    from .script_shots import is_off_screen, voice_note
 
+    note = voice_note(image)
     if not (image.has_attr('sequence_parent') or image.has_attr('sequence_seed')):
-        return prompt
+        return str(prompt or '') + note if note else prompt
     dialogue = []
     for tag in image.find_all_next(['phrase', 'image']):
         if tag.name == 'image':
             break
         speaker = str(tag.get('speaker', 'Narrator'))
-        if speaker.casefold() != 'narrator':
+        if speaker.casefold() != 'narrator' and not is_off_screen(tag):
             dialogue.append({'speaker': speaker, 'text': tag.get_text(' ', strip=True)})
     if not dialogue:
-        return prompt
+        return str(prompt or '') + note if note else prompt
     return (str(prompt or '') + '\n\nDialogue for this segment, in order (source text): '
             + json.dumps(dialogue, ensure_ascii=False)
             + '\nAnimate the visible speaker saying their exact line with natural mouth movement. '
               'Keep listeners silent with their mouths still. If the speaker is offscreen, '
               'show listening reactions without moving a listener\'s lips to the offscreen speech. '
-              'Do not read speaker labels or narration aloud. Preserve the supplied framing.')
+              'Do not read speaker labels or narration aloud. Preserve the supplied framing.' + note)
+
+
+def extension_edit(image):
+    """Resolve placeholder Director edits to the shot's visual description."""
+    prompt = image.get('extension_prompt', '').strip()
+    if prompt.casefold().rstrip('.!') in {'complete edit', 'empty hold', 'hold'}:
+        return image.get('description', '').strip()
+    return prompt
 
 
 def workflow_inputs(chapter, image):
-    prompt = image.get('extension_prompt', '').strip()
+    prompt = extension_edit(image)
     if not prompt:
         raise ValueError('Describe how the image should change.')
     from artifact_editor.chapter.plot_outline import shot_plot_context

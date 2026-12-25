@@ -42,6 +42,28 @@ console.log('Storage transfer progress uses bytes independently of elapsed time'
 const imageBatch = {...job, action: 'chapter_missing_images', percent: 3,
     message: 'Generated 17 of 62 images · Image 66 complete'};
 assert.equal(timing.describe(imageBatch, 9000).value, 17 / 62 * 100);
-assert.equal(timing.describe(imageBatch).label, '17 of 62 images complete');
+assert.equal(timing.describe(imageBatch).label, '[17/62] Images complete');
 assert.equal(timing.describe({...imageBatch, action: 'textoviva_one_shot', percent: 69}).value, 69);
+for (const message of ['[17/62] Generating images · Image 66 complete',
+    '[9/12] Generating missing images — [17/62] Generating images · Image 66 complete']) {
+    assert.equal(timing.describe({...imageBatch, message}).label, '[17/62] Images complete');
+}
 console.log('Image progress counts completions and preserves overall One Shot progress');
+
+for (const message of ['Rendering frames (225/900)', '[225/900] Rendering frames', '[8/9] [225/900] Rendering frames']) {
+    assert.equal(timing.describe({...job, state: 'running', message}).value, 25, message);
+}
+for (const message of ['Generating audio: phrase 10 of 40', '[10/40] Generating audio', '[10/40] Generated audio']) {
+    assert.equal(timing.describe({...job, state: 'running', percent: null, message}).value, 25, message);
+}
+console.log('Progress bars read both the [step/max] and older wording');
+
+const training = {...job, action: 'lora_training', percent: 0, current_step: 83, total_steps: 1200,
+    message: '[83/1,200] Training LoRA · estimated remaining 4:06:48'};
+assert.equal(timing.describe(training, 9000).value, 83 / 1200 * 100);
+assert.equal(timing.describe(training).label, training.message);
+assert.equal(timing.describe(training, 0, true).compactLabel, '83/1,200 steps');
+assert.equal(timing.describe({...training, current_step: 1200, message: '[1,200/1,200] Finishing training'}).value, 99);
+assert.equal(timing.describe({...training, message: 'Starting AI Toolkit'}).value, null);
+assert.equal(timing.describe({...training, state: 'complete'}).value, 100);
+console.log('LoRA training progress follows actual steps');

@@ -203,7 +203,7 @@ def review_continuity(chapter, plan, catalog, source, reviewer=None, progress=No
     batches = continuity_batches(plan, **({"fits_prompt": context_fitter()} if reviewer is None else {}))
     for position, batch in enumerate(batches):
         key = f'continuity:group:{position + 1}'
-        label = f'Director planning scene and conversation continuity · group {position + 1}/{len(batches)}'
+        label = f'[{position + 1}/{len(batches)}] Director planning scene and conversation continuity'
         cached = load_group(key, label, batch['prompt']) if load_group else None
         if progress:
             progress(20 + 5 * position / len(batches), label)

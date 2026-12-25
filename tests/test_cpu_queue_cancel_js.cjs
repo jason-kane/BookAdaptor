@@ -140,10 +140,10 @@ assert.equal(elements['cpu-queue-renders'].children[0].querySelector('.cpu-queue
     'One Shot · Example · Chapter 2');
 assert.equal(elements['cpu-queue-toggle'].attributes['aria-expanded'], 'true');
 emit('cpu:queue-plan', {workers: 2, running_count: 0, queued_count: 0, render_count: 1,
-    renders: [{...oneShot, state: 'running', percent: 28, message: 'Step 4/12: Processing appearance changes'}]});
+    renders: [{...oneShot, state: 'running', percent: 28, message: '[4/12] Processing appearance changes'}]});
 assert.equal(elements['cpu-queue-renders'].children.length, 1);
 assert.equal(elements['cpu-queue-renders'].children[0].querySelector('.cpu-queue-message').textContent,
-    'Step 4/12: Processing appearance changes');
+    '[4/12] Processing appearance changes');
 console.log('One Shot CPU submission and progress passed');
 
 // A PID can arrive after the first running update; queued tasks must not show one.

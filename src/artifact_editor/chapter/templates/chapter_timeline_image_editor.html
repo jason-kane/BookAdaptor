@@ -4,10 +4,6 @@
     {% if sequence_segments|default([])|length > 1 %}
     <nav class="wa-stack wa-gap-xs" aria-label="Image sequence segments">
         <strong>Image {{ image.get('sequence_parent', image['index']) }} sequence</strong>
-        {% set extension_count = sequence_segments|length - 1 %}
-        {% if preferred_extensions is defined and extension_count >= preferred_extensions %}
-        <small>This sequence has {{ extension_count }} extensions. Consider a new base at the next cut to limit redraws.</small>
-        {% endif %}
         <div class="wa-cluster">
         {% for segment in sequence_segments %}
             <a href="#image=image+{{ segment.image['index'] }}"{% if segment.image['index'] == image['index'] %} aria-current="true"{% endif %}>
@@ -146,6 +142,17 @@
                         hx-include="#timeline-animation-description-{{ image['index'] }}, #timeline-animation-workflow-{{ image['index'] }}, #timeline-animation-quality-{{ image['index'] }}"
                         hx-target="#timeline-animation-status-{{ image['index'] }}" hx-swap="innerHTML"
                         hx-disabled-elt="this" variant="brand" {% if missing_sound_effects %}disabled title="Missing sound"{% endif %}>Re-render</wa-button>
+                    {% if repair_next_image %}
+                    <wa-button
+                        hx-post="{{ url_for('library.book.chapter.textoviva.regenerate_animation', image_index=image['index'], **chapter.kwargs) }}"
+                        hx-vals='{"repair_next":"1"}'
+                        hx-include="#timeline-animation-description-{{ image['index'] }}"
+                        hx-target="#timeline-animation-status-{{ image['index'] }}" hx-swap="innerHTML"
+                        hx-disabled-elt="this" {% if missing_sound_effects or not repair_next_ready %}disabled{% endif %}
+                        title="{% if not repair_next_ready %}Generate the next extension image first{% else %}Repair with this image as the first frame and the next extension image as the last frame{% endif %}">
+                        Repair
+                    </wa-button>
+                    {% endif %}
                     {% include 'chapter_missing_sounds.html' %}
                     <wa-button href="{{ animation_workflow_url }}" target="_blank"
                         data-workflow-url="{{ animation_workflow_url }}"

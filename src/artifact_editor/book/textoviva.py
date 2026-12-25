@@ -259,6 +259,11 @@ def plan(book):
         frames = root / 'frames' / aspect
         if not audio.is_file() or not frames.is_dir():
             raise ValueError(f'Chapter {chapter.number} needs its rendered frames and audio. Render this chapter again.')
+        if (frames / '.render-in-progress').exists():
+            raise ValueError(f'Chapter {chapter.number} needs a completed video render before assembly.')
+        from artifact_editor.frames.frame_cache import has_action_captions
+        if has_action_captions(frames) != (book.config.get('action_captions') is True):
+            raise ValueError(f'Chapter {chapter.number} needs a new render with the current Action captions setting.')
         with wave.open(str(audio), 'rb') as track:
             if abs(track.getnframes() / track.getframerate() - total / const.FPS) > 1 / const.FPS:
                 raise ValueError(f'Chapter {chapter.number}: rendered audio differs from the timeline. Render again.')

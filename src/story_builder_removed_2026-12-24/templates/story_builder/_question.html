@@ -1,0 +1,54 @@
+{% if question %}
+{% set conflict = question.group == 0 %}
+<form class="wa-stack wa-gap-m" id="story-question-form" method="post" action="{{ base }}/questions/answer"
+      hx-post="{{ base }}/questions/answer" hx-target="#story-question" hx-swap="outerHTML">
+  <input type="hidden" name="key" value="{{ question.key }}">
+  <input type="hidden" name="revision" value="{{ target.revision }}">
+  <input type="hidden" name="provider" value="{{ ai.provider }}">
+  <div class="wa-stack wa-gap-2xs">
+    <span class="wa-caption-m">{{ question.group_label }}{% if question.skipped %} · you skipped this earlier{% endif %}</span>
+    <h2 class="wa-heading-l">{{ question.text }}</h2>
+    <p class="wa-caption-l">{{ question.hint }}</p>
+  </div>
+  {% if error %}
+  <wa-callout variant="warning" size="s" role="alert">
+    <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ error }}
+  </wa-callout>
+  {% endif %}
+  {% if question.context %}
+  <div class="wa-stack wa-gap-2xs story-quote">
+    <strong class="wa-caption-m">{{ question.context_label }}</strong>
+    <span class="story-text">{{ question.context }}</span>
+    {% if conflict %}<div><wa-button size="s" appearance="outlined" hx-post="{{ base }}/questions/mine">Keep this one</wa-button></div>{% endif %}
+  </div>
+  {% endif %}
+  {% if conflict %}
+  <div class="wa-stack wa-gap-2xs story-quote">
+    <strong class="wa-caption-m">{{ 'Also in your notes' if question.evidence else 'The AI’s version' }}</strong>
+    <span class="story-text">{{ question.proposal }}</span>
+    <div><wa-button size="s" appearance="outlined" hx-post="{{ base }}/questions/proposal">Use this one</wa-button></div>
+  </div>
+  {% endif %}
+  {% if not conflict and target.name is defined and question.target in ('entry:main_character', 'entry:opposition') %}
+  <wa-input name="name" label="Name" hint="Leave this empty if you don’t have one yet." maxlength="200" autocomplete="off"
+            value="{{ draft.name if draft else target.name }}"></wa-input>
+  {% endif %}
+  <wa-textarea name="answer" label="{{ 'Or write a new version' if conflict else 'Your answer' }}" rows="5" resize="auto"
+               value="{{ draft.answer if draft else question.prefill }}"></wa-textarea>
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button type="submit" variant="brand">Save answer</wa-button>
+    <wa-button appearance="outlined" hx-post="{{ base }}/questions/skip">Skip</wa-button>
+    <wa-button appearance="outlined" hx-post="{{ base }}/questions/decide">You decide</wa-button>
+  </div>
+  <span class="wa-caption-s">
+    {%- if conflict %}“You decide” keeps what your story says now.
+    {%- elif ai.ready %}“You decide” asks the AI for a suggestion. You approve it before it counts as yours.
+    {%- else %}“You decide” leaves this to the AI, which can suggest something once it’s on.{% endif -%}
+  </span>
+</form>
+{% else %}
+<div class="wa-stack wa-gap-s">
+  <h2 class="wa-heading-l">No questions left</h2>
+  <p>Every part of the story has an answer or is with the AI. Select any card to change it.</p>
+</div>
+{% endif %}

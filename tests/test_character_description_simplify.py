@@ -25,6 +25,7 @@ def load_function(path, namespace):
 @pytest.fixture
 def endpoint(monkeypatch):
     record = {'tag': 'Jack', 'name': 'Jack Pumpkinhead', 'description': 'Original notes.',
+              'visual_design': 'Original design.', 'visual_design_enabled': True,
               'voices': [{'id': 'voice'}], 'description_timeline': [{'chapter': 1, 'phrase': 130}]}
     clean = Mock(return_value='A pumpkin-headed figure with a bark body.')
     monkeypatch.setitem(sys.modules, 'artifact_editor.characters.description_cleanup', SimpleNamespace(simplify_description=clean))
@@ -33,7 +34,9 @@ def endpoint(monkeypatch):
                             update_book_character=update)
     fn = load_function(ROOT / 'views.py', dict(__package__='artifact_editor.characters', characters=model,
         _update_book_character=lambda chapter, tag, changes: model.update_book_character(chapter, tag, changes),
-        request=request, g=g, log=Mock(), htmx=SimpleNamespace(character_description_response=lambda _c, _t, desc: desc)))
+        request=request, g=g, log=Mock(), htmx=SimpleNamespace(
+            character_description_response=lambda _c, _t, desc: desc,
+            character_design_panel=lambda _c, _t, updated: updated['attributes']['visual_design'])))
     app = Flask(__name__)
     app.config['TESTING'] = True
     @app.before_request
@@ -58,6 +61,25 @@ def test_missing_form_field_uses_saved_description(endpoint):
     client, _, clean, _, _ = endpoint
     assert client.post('/Jack/simplify').status_code == 200
     clean.assert_called_once_with('Jack Pumpkinhead', 'Original notes.')
+
+
+def test_simplifies_the_current_visual_design(endpoint):
+    client, record, clean, _, update = endpoint
+    response = client.post('/Jack/simplify', data={'visual_design': 'Edited design with repeats.'})
+    assert response.status_code == 200
+    assert response.text == clean.return_value
+    clean.assert_called_once_with('Jack Pumpkinhead', 'Edited design with repeats.')
+    update.assert_called_once_with('chapter', 'Jack', {
+        'attributes': {'visual_design': clean.return_value}})
+    assert record['description'] == 'Original notes.'
+    assert record['visual_design_enabled'] is True
+
+
+def test_visual_design_edited_during_simplification_is_preserved(endpoint):
+    client, record, clean, _, update = endpoint
+    clean.side_effect = lambda *_: (record.update(visual_design='Newer design.') or 'Cleaned design.')
+    assert client.post('/Jack/simplify', data={'visual_design': 'Edited design.'}).status_code == 409
+    update.assert_not_called()
 
 
 def test_blank_field_is_not_replaced_with_saved_notes(endpoint):

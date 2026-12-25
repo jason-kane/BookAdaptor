@@ -128,12 +128,13 @@ def run_job_process(task):
 
 
 def run_supervised_job(client, task):
+    from render_pause import requested, finish_pause
     process = mp.Process(target=run_job_process, args=(task,))
     process.start()
     try:
         while process.is_alive():
             process.join(timeout=0.25)
-            if cancellation_requested(client, task):
+            if cancellation_requested(client, task) or requested(client, task):
                 break
     finally:
         if process.is_alive():
@@ -144,6 +145,13 @@ def run_supervised_job(client, task):
             except ProcessLookupError:
                 process.kill()
         process.join()
+    if requested(client, task):
+        status = client.hget(f"video_job:{task['job_id']}", "state")
+        if status != 'complete':
+            finish_pause(client, task)
+            client.delete(RENDER_RUNNING)
+            return 0
+        client.delete('chapter_render:pause:' + task['job_id'])
     if cancellation_requested(client, task):
         cancel_dependents(client, task["job_id"])
         finish_cancelled_render(client, task)

@@ -222,6 +222,9 @@
       }
     </style>
 
+  <link rel="stylesheet" href="/static/styles/sticky-navbar.css?v=2">
+  <script defer src="/static/js/sticky-navbar.js?v=1"></script>
+  {% include "navbar-queue-assets.html" %}
   {% block scripts %}{% endblock %}
   {% block styles %}{% endblock %}
 
@@ -239,7 +242,7 @@
         </wa-drawer>    
     </div>
 
-    <header slot="header" class="wa-split">
+    <header slot="header" class="wa-split app-navbar">
 
       <div class="wa-split">
         <wa-breadcrumb>
@@ -399,11 +402,12 @@
           {% endif %}
           
         </wa-breadcrumb>
-        <wa-button id="todo" appearance="outlined" variant="neutral">Dev TODO</wa-button>
+        {% include "navbar-actions.html" %}
       </div>
 
     </header>
 
+    {% block navigation_slot %}
     <nav slot="navigation">
       {% block navigation %}
         <a href="#identification">Identification</a>
@@ -412,6 +416,7 @@
         <a href="#conservation">Conservation</a>
       {% endblock %}
     </nav>
+    {% endblock %}
 
     <main id="main">
       <div class="wa-stack">

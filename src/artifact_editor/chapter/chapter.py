@@ -634,6 +634,7 @@ class Chapter:
     def timeline(self):
         """Yield phrases and image slots in chapter document order."""
         from .timeline import image_timings, phrase_audio_missing, phrase_timings, sound_timings
+        from artifact_editor.images.extensions import stale_image_indices
 
         self.load_xml()
         if self.soup:
@@ -648,18 +649,18 @@ class Chapter:
                 animation_filename,
                 animation_frame_count,
             )
-            for image in self.soup.find_all("image"):
+            images = self.soup.find_all("image")
+            stale = stale_image_indices(self, images, image_times)
+            for image in images:
                 timing = image_times.get(str(image["index"]))
                 directory = Path(const.LIBRARY_DIR) / self.get_paragraph_dir(
                     int(image.find_parent("paragraph")["index"]))
                 image_animation_available[str(image["index"])] = bool(animation_filename(image, directory))
                 count = animation_frame_count(image, directory, const.FPS)
                 required = int(timing["frames"] if timing is not None else image.get("frames", 0))
-                image_animation_ready[str(image["index"])] = animation_is_complete(image, count, required)
-                if image.has_attr('sequence_parent'):
-                    from artifact_editor.images.extensions import is_stale
-                    if is_stale(self, image):
-                        image_animation_ready[str(image['index'])] = False
+                image_animation_ready[str(image["index"])] = (
+                    str(image["index"]) not in stale and animation_is_complete(image, count, required)
+                )
                 if timing is not None:
                     timing["animation_frames"] = count
                     timing["animation_shortfall"] = count is not None and count < timing["frames"]
@@ -686,11 +687,10 @@ class Chapter:
                            "timing": silence_times.get(str(tag["index"]))}
                 else:
                     image_filename = self.get_image_filename(tag)
-                    from artifact_editor.images.extensions import is_stale
                     yield {"type": "image", "image": tag,
                            "animation_ready": image_animation_ready.get(str(tag["index"]), False),
                            "animation_available": image_animation_available.get(str(tag["index"]), False),
-                           "missing_image": not image_filename or not os.path.isfile(image_filename) or is_stale(self, tag),
+                           "missing_image": not image_filename or not os.path.isfile(image_filename) or str(tag["index"]) in stale,
                            "timing": image_times.get(str(tag["index"]))}
 
     def speakers(self) -> list[Speaker]:
@@ -1032,7 +1032,8 @@ class Chapter:
         Get the prompt for a given image, if it exists.
         """
         from artifact_editor.props.props import include_in_prompt
-        return include_in_prompt(self, image_xml, as_str(image_xml.attrs.get("prompt") or ""))
+        from artifact_editor.images.script_shots import plain
+        return plain(image_xml, include_in_prompt(self, image_xml, as_str(image_xml.attrs.get("prompt") or "")))
 
     def get_last_frame(
         self,
@@ -1488,6 +1489,7 @@ class Chapter:
             workflow_name = os.path.splitext(os.path.basename(workflow_filename))[0]
 
         template_environment = dict(template_environment or {})
+        h3_last_frame = template_environment.pop("H3_LAST_FRAME_PATH", None)
         reference_template = workflow.get('extra', {}).get('bookadaptor', {}).get('character_references', False)
         if reference_template and image_xml.name == 'image' and video_index in (None, ''):
             from artifact_editor.characters.loras import template_references
@@ -1496,11 +1498,14 @@ class Chapter:
         if image_xml.name == "image":
             if video_index not in (None, ""):
                 from artifact_editor.images.animation_quality import (
+                    animation_output_size,
                     dimensions_for_quality,
                     prepare_animation_source,
                 )
 
-                target_size = prepare_animation_source(self, image_xml)
+                # Repair must leave both existing stills untouched.
+                target_size = (animation_output_size(self, image_xml) if h3_last_frame
+                               else prepare_animation_source(self, image_xml))
                 if workflow_name.split("_", 1)[0] == "h3turbo":
                     model_width, model_height = dimensions_for_quality(
                         image_xml.get("animation_quality", "low"), *target_size
@@ -1850,6 +1855,8 @@ class Chapter:
                         )
                         if image_xml.name == 'image' and image_xml.get('styler_sample') != 'true':
                             prompt += shot_plot_context(self, image_xml, animation=True)
+                    from artifact_editor.images.script_shots import plain
+                    prompt = plain(image_xml, prompt)
                     node["widgets_values"] = [prompt]
                     node["widgets_values_named"] = {"value": prompt}
 
@@ -1926,6 +1933,11 @@ class Chapter:
             out_nodes.append(node)
 
         workflow["nodes"] = out_nodes
+
+        if h3_last_frame:
+            from artifact_editor.images.h3_repair import connect_last_frame
+            connect_last_frame(workflow, h3_last_frame,
+                               const.COMFY_DIRS["artifactserver"]["INPUT_DIR"])
 
         # Final sizing for Library and Theater Generate Image workflows.
         # It stays inside the ComfyUI graph so the collected candidate is
@@ -3123,8 +3135,9 @@ class Chapter:
             chapter_configdict = {}
 
         # ultimate default with the path values
-        # Story continuity is controlled by the book, even for saved chapter snapshots.
+        # Book-wide settings override even previously saved chapter snapshots.
         chapter_configdict.pop("vignette_chapters", None)
+        chapter_configdict.pop("action_captions", None)
         unified_config.update(chapter_configdict)
 
         # feed some defaults
@@ -3288,12 +3301,12 @@ class Chapter:
         log.error("No word found for frame index %s", frame_index)
         return None
 
-    def get_all_audio_tracks(self) -> list[str]:
+    def get_all_audio_tracks(self, *, caption_tracks=None) -> list[str]:
         from artifact_editor.phrases.phrases import wav_append_delay
 
         from .timeline import chapter_audio_tracks
 
-        return chapter_audio_tracks(self, const.LIBRARY_DIR, wav_append_delay)
+        return chapter_audio_tracks(self, const.LIBRARY_DIR, wav_append_delay, caption_tracks=caption_tracks)
 
     def safe_title(self):
         full_title = self.config["title"]

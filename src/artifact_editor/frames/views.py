@@ -239,9 +239,9 @@ def base(aspect="widescreen", frame_index=0):
                 "No phrase found for frame %s, redirecting to last frame..", frame_index
             )
             # just go to the last frame
-            return redirect(
-                f"/{g.author.name}/{g.title}/{g.chapter_number}/frames/{max(0, frame_index - 1)}"
-            )
+            return redirect(url_for(
+                "library.book.chapter.frames.base", frame_index=max(0, frame_index - 1), **g.chapter.kwargs
+            ))
 
     book = g.chapter.get_xml().find("chapter")
 

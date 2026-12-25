@@ -39,12 +39,12 @@ def source_document(sections):
     return rows, cleaned, fingerprint
 
 
-def phrase_projection(soup, sections):
+def phrase_projection(soup, sections, *, exclude_phrase=None):
     """Resolve every phrase exactly, including repeated words and inline styles."""
     rows, cleaned, fingerprint = source_document(sections)
     positions = [n for n, row in enumerate(rows) if not row[0].isspace()]
     source = ''.join(rows[n][0] for n in positions)
-    phrases = [p for p in soup.find_all('phrase') if p.get('type') != 'dinkus']
+    phrases = [p for p in soup.find_all('phrase') if p.get('type') != 'dinkus' and p is not exclude_phrase]
     spoken = ''.join(c for p in phrases for c in p.get_text() if not c.isspace())
     if source != spoken:
         raise ValueError('Chapter text has changed. Import the current Text sections before editing phrase boundaries or generating Rainbow.')
@@ -197,3 +197,81 @@ def save_boundary_change(chapter, phrase_index, action, cut=None, expected_text=
         chapter.soup = original
         raise
     return changed
+
+
+def remove_phrase_words(soup, sections, phrase_index, expected_text):
+    from artifact_editor.book.pages import slice_ops
+    from artifact_editor.chapter.timeline import anchor_word, update_image_frames
+
+    phrase = soup.find('phrase', index=str(phrase_index))
+    if phrase is None or phrase.get('type') == 'dinkus' or phrase.get_text() != expected_text:
+        raise ValueError('Phrase changed while editing. Reload the chapter before deleting it.')
+    try:
+        projection, _ = phrase_projection(soup, sections)
+    except ValueError as mismatch:
+        # Text saves may already have removed these words. Only complete the
+        # timeline deletion if that one phrase accounts for the entire mismatch.
+        try:
+            phrase_projection(soup, sections, exclude_phrase=phrase)
+        except ValueError:
+            raise mismatch from None
+        updated, spans = sections, []
+    else:
+        spans = next(row['source_spans'] for row in projection if row['phrase'] is phrase)
+        updated = deepcopy(sections)
+    # Cut from right to left so offsets stay valid. Retain section endings
+    # and the whitespace separating the remaining phrases.
+    for span in reversed(spans):
+        section = updated[span['section']]
+        ops = section['ops']
+        text = ''.join(op['insert'] for op in ops)
+        start, end = span['start'], span['end']
+        end = start + len(text[start:end].rstrip())
+        if end > start:
+            section.pop('template', None)
+            section['ops'] = slice_ops(ops, 0, start) + slice_ops(ops, end, len(text))
+            if not section['ops']:
+                section['ops'] = [{'insert': '\n'}]
+
+    first = anchor_word(phrase, 0)
+    count = len(phrase.get_text().split())
+    remaining = sum(len(p.get_text().split()) for p in soup.find_all('phrase')
+                    if p.get('type') != 'dinkus') - count
+    for sound in soup.find_all('sound', anchor_word=True):
+        index = int(sound['anchor_word'])
+        if index >= first + count:
+            sound['anchor_word'] = str(index - count)
+        elif index >= first:
+            if remaining:
+                sound['anchor_word'] = str(min(first, remaining - 1))
+            else:
+                del sound['anchor_word']
+    owner = phrase.find_previous('image')
+    if owner is not None:
+        owner['animation_invalidated_ns'] = str(time.time_ns())
+        owner.attrs.pop('animation_prompt', None)
+    phrase.decompose()
+    update_image_frames(soup)
+    apply_projection(soup, updated)
+    return updated
+
+
+def delete_phrase_from_text(chapter, phrase_index, expected_text):
+    from bs4 import BeautifulSoup
+    from artifact_editor.book.pages import sections_snapshot, save_sections
+    from .sound_effects import invalidate_sound_outputs
+
+    sections, revision = sections_snapshot(chapter)
+    original = chapter.get_xml()
+    working = BeautifulSoup(str(original), 'xml')
+    updated = remove_phrase_words(working, sections, phrase_index, expected_text)
+    def save_timeline():
+        chapter.soup = working
+        try:
+            chapter.save_timeline()
+        except Exception:
+            chapter.soup = original
+            raise
+
+    save_sections(chapter, updated, revision, update_timeline=save_timeline)
+    invalidate_sound_outputs(chapter)

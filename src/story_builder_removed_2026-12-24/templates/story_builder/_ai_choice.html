@@ -1,0 +1,7 @@
+<wa-radio-group id="story-ai-choice" name="provider" label="AI help" size="s" orientation="horizontal" value="{{ ai.provider }}"
+                hint="Hosted sends story text to {{ ai.host or 'an outside service' }}. Local keeps it on this computer."{% if post_to %}
+
+                hx-post="{{ post_to }}" hx-trigger="change" hx-swap="none"{% endif %}>
+  <wa-radio value="hosted" appearance="button">Hosted</wa-radio>
+  <wa-radio value="local" appearance="button">Local</wa-radio>
+</wa-radio-group>

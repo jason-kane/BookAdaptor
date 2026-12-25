@@ -111,6 +111,12 @@ const {JSDOM} = require('jsdom');
     autoDetails.open = true;
     window.document.querySelector('.card-overview').id = 'card_joe_quesada';
     window.document.querySelector('.card-overview').append(autoDetails);
+    const beforeCompletion = socket.messages.length;
+    socket.dispatchEvent(new window.MessageEvent('message', {data: JSON.stringify({
+        state: 'complete', style_tag: 'joe_quesada', engine: 'zit', base_style_prompt: 'kid_friendly',
+        filename: '/styles/show_sample/child.png', image_tags: [], tagging_requested: true,
+    })}));
+    assert.equal(socket.messages.length, beforeCompletion, 'Worker-scheduled tags need no browser retag');
     socket.dispatchEvent(new window.MessageEvent('message', {data: JSON.stringify({
         state: 'loaded', style_tag: 'joe_quesada', engine: 'zit', base_style_prompt: 'kid_friendly',
         filename: '/styles/show_sample/child.png', image_tags: [],
@@ -151,7 +157,7 @@ const {JSDOM} = require('jsdom');
     assert.equal(scan.disabled, true);
     socket.dispatchEvent(new window.MessageEvent('message', {data:JSON.stringify({state:'stockpile_failed',job_id:'stock-2'})}));
     assert.equal(scan.disabled, false);
-    assert.match(window.document.querySelector('[data-stockpile-status]').textContent, /2\/2 processed, 1 failed/);
+    assert.match(window.document.querySelector('[data-stockpile-status]').textContent, /\[2\/2\] Stockpile processed, 1 failed/);
     assert.equal(connections.length, 1);
     const details = window.document.createElement('wa-details');
     window.document.querySelector('.card-overview').append(details);

@@ -209,11 +209,15 @@ def run_sample_job(client, task):
         workflow_progress.reset(token)
         client.delete(f"styler_progress:{task['job_id']}")
         client.delete(f"styler_pending:{task['job_id']}")
-    publish_queue_event(client, EVENTS, event)
     if event['state'] == 'complete' and not (task.get('idle_maintenance') or task.get('background_category')):
         from styler.image_tags import schedule
         try:
-            schedule(client, task, path)
+            # Queue the interactive follow-up before the worker chooses another
+            # provider. Waiting for the browser's retag would race that choice.
+            untagged = not event['image_tags']
+            schedule(client, task, path, priority=untagged, force=untagged)
+            event['tagging_requested'] = True
         except Exception:
             import logging
             logging.getLogger(__name__).exception('Unable to queue image tagging')
+    publish_queue_event(client, EVENTS, event)

@@ -22,12 +22,11 @@ def worker_task_context(**fields):
 
 
 def sentence_task_label(chapter_number=None, text_block=None, text_blocks=None):
-    """Describe which chapter and input block sentence detection is processing."""
-    chapter = f'chapter {chapter_number}' if chapter_number is not None else 'chapter text'
-    label = f'Splitting {chapter} into sentences'
+    """Show input-block progress, or the chapter when block counts are unknown."""
     if text_block is not None and text_blocks is not None:
-        label += f' · block {text_block} of {text_blocks}'
-    return label
+        return f'[{text_block}/{text_blocks}] Per sentence...'
+    chapter = f'chapter {chapter_number}' if chapter_number is not None else 'chapter text'
+    return f'Splitting {chapter} into sentences'
 
 
 def call_worker(operation, **arguments):

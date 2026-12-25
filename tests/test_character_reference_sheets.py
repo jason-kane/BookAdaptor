@@ -37,7 +37,7 @@ def test_sheet_panels_are_separate_views_with_consistent_identity_and_outfit():
         assert 'exactly once in one uninterrupted frame' in prompt
         assert 'exact same outfit in every view' in prompt
         assert 'entire head in frame' in prompt
-        assert 'plain light neutral backdrop' in prompt
+        assert 'plain light blue backdrop' in prompt
         assert 'soft even diffuse studio lighting' in prompt
     assert all('full-body' in view for view in sheets.VIEWS[:4])
     assert all('close-up' in view for view in sheets.VIEWS[4:])
@@ -102,23 +102,36 @@ def test_sheet_worker_renders_from_the_adapter_alone_and_resumes_panels(tmp_path
     output_dir.mkdir()
     character = {'name':'Alice', 'krea2_lora':'trained.safetensors'}
     chapter = SimpleNamespace(bookdir='Writer/Book', chapterdir='Writer/Book/chapter/0001')
-    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path),
+    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(LIBRARY_DIR=str(tmp_path), LORA_DIR=str(tmp_path / 'loras'),
         COMFY_DIRS={'artifactserver':{'INPUT_DIR':str(tmp_path / 'input'), 'OUTPUT_DIR':str(output_dir)}}))
     monkeypatch.setattr(characters, 'get_book_character', lambda *args: character)
     monkeypatch.setattr(characters, 'update_book_character', lambda chapter, tag, changes: character.update(changes['attributes']))
     monkeypatch.setattr(loras, 'catalog', lambda *args: [{'filename':'trained.safetensors', 'bookdir':'Writer/Book', 'character_tag':'Alice'}])
     applied, rendered = [], []
-    monkeypatch.setattr(loras, 'apply_to_workflow', lambda workflow, adapters, model: applied.append((adapters,model)))
+    from artifact_editor.characters import krea2_comfy_lora
+    monkeypatch.setattr(krea2_comfy_lora, 'comfy_adapter', lambda directory, name: 'converted/' + name)
+    def apply(workflow, adapters, model):
+        applied.append((adapters, model))
+        workflow['3'] = {'class_type': 'LoraLoaderModelOnly', 'inputs': {'lora_name': adapters[0], 'strength_model': 1}}
+        workflow['2']['inputs']['model'] = ['3', 0]
+    monkeypatch.setattr(loras, 'apply_to_workflow', apply)
     monkeypatch.setattr(reference_images, 'reference_workflow', lambda *args: (
         {'1':{'class_type':'CLIPTextEncode','inputs':{'clip':['2',0], 'text':'{{PROMPT}}'}},
          '2':{'class_type':'KSampler','inputs':{'seed':1}}}, {'FILENAME_PREFIX':'panel-'}))
     def render(workflow, template_environment):
         rendered.append(workflow)
         # Identity comes only from the LoRA: no reference image is loaded or encoded.
-        assert {node['class_type'] for node in workflow.values()} == {'CLIPTextEncode', 'KSampler'}
+        assert workflow['3']['inputs']['lora_name'] == 'converted/trained.safetensors'
+        assert workflow['2']['inputs']['model'] == ['3', 0]
         assert workflow['1']['inputs']['text'].startswith('identity_alice. ')
         assert 'Picture' not in template_environment['PROMPT']
-        Image.new('RGB',(64,96),(len(rendered)*25,50,75)).save(output_dir / f'panel-{len(rendered)}.png')
+        assert 'full-color character illustration' in template_environment['PROMPT']
+        output = output_dir / f'panel-{len(rendered)}.png'
+        from PIL import ImageDraw
+        image = Image.new('RGB', (64, 96), 'white')
+        ImageDraw.Draw(image).rectangle((20, 10, 44, 85), fill=(len(rendered)*25,50,75))
+        image.save(output)
+        return [str(output)]
     monkeypatch.setitem(sys.modules,'comfy',SimpleNamespace(run_workflow=render))
     draft = {'id':uuid4().hex, 'status':'complete', 'filename':'trained.safetensors'}
     lora_wizard.save(chapter,draft)
@@ -138,6 +151,73 @@ def test_sheet_worker_renders_from_the_adapter_alone_and_resumes_panels(tmp_path
     next(folder.rglob('source.txt')).unlink()
     sheets.generate(chapter,task,lambda *args:None)
     assert len(rendered) == 8
+
+
+def test_krea2_adapter_keys_are_translated_without_changing_tensor_bytes(tmp_path):
+    import struct
+    from artifact_editor.characters.krea2_comfy_lora import comfy_adapter, comfy_key
+    source_key = 'diffusion_model.blocks.0.attn.wq.lora_A.weight'
+    assert comfy_key(source_key) == 'diffusion_model.transformer_blocks.0.attn.to_q.lora_A.weight'
+    assert comfy_key('diffusion_model.txtfusion.refiner_blocks.1.mlp.down.lora_B.weight') == (
+        'diffusion_model.text_fusion.refiner_blocks.1.ff.down.lora_B.weight')
+    with pytest.raises(ValueError, match='Unsupported'):
+        comfy_key('diffusion_model.unknown.lora_A.weight')
+    header = json.dumps({source_key: {'dtype': 'U8', 'shape': [2], 'data_offsets': [0, 2]},
+                         '__metadata__': {'test': 'value'}}).encode()
+    (tmp_path / 'test.safetensors').write_bytes(struct.pack('<Q', len(header)) + header + b'AB')
+    converted = tmp_path / comfy_adapter(tmp_path, 'test.safetensors')
+    with converted.open('rb') as f:
+        size = struct.unpack('<Q', f.read(8))[0]
+        translated = json.loads(f.read(size))
+        assert f.read() == b'AB'
+    assert translated[comfy_key(source_key)]['data_offsets'] == [0, 2]
+    assert translated['__metadata__'] == {'test': 'value'}
+    assert tmp_path / comfy_adapter(tmp_path, 'test.safetensors') == converted
+
+
+def test_sheet_requires_a_connected_nonzero_adapter():
+    workflow = {'1': {'class_type': 'LoraLoaderModelOnly', 'inputs': {'lora_name': 'test', 'strength_model': 1}},
+                '2': {'class_type': 'KSampler', 'inputs': {'model': ['0', 0]}}}
+    with pytest.raises(ValueError, match='feed'):
+        sheets.prepare_sheet_adapter(workflow, 'test', '/unused')
+    workflow['1']['inputs']['strength_model'] = 0
+    workflow['2']['inputs']['model'] = ['1', 0]
+    with pytest.raises(ValueError, match='feed'):
+        sheets.prepare_sheet_adapter(workflow, 'test', '/unused')
+
+
+def test_color_check_rejects_gray_figure_on_blue_background(tmp_path):
+    from PIL import ImageDraw
+    image = Image.new('RGB', (100, 200), '#99bbdd')
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((30, 15, 70, 185), fill='#777777')
+    path = tmp_path / 'panel.png'
+    image.save(path)
+    assert not sheets.has_subject_color(path)
+    draw.rectangle((35, 30, 65, 100), fill='#b77958')
+    image.save(path)
+    assert sheets.has_subject_color(path)
+
+
+def test_color_guide_uses_vision_encoder_without_reference_latents(tmp_path, monkeypatch):
+    from PIL import ImageDraw
+    from artifact_editor.book import lora_wizard
+    dataset = tmp_path / 'dataset'
+    dataset.mkdir()
+    image = Image.new('RGB', (100, 200), 'white')
+    ImageDraw.Draw(image).rectangle((25, 15, 75, 185), fill='#a76544')
+    image.save(dataset / 'color.png')
+    monkeypatch.setattr(lora_wizard, 'directory', lambda *args: tmp_path)
+    monkeypatch.setitem(sys.modules, 'const', SimpleNamespace(
+        COMFY_DIRS={'artifactserver': {'INPUT_DIR': str(tmp_path / 'input')}}))
+    with sheets.color_guide(None, {'id': 'draft', 'images': [{'filename': 'color.png'}]}) as guide:
+        assert (tmp_path / 'input' / guide).is_file()
+        workflow = {'1': {'class_type': 'CLIPTextEncode', 'inputs': {'clip': ['2', 0], 'text': '{{PROMPT}}'}}}
+        sheets.add_color_guide(workflow, guide)
+        assert workflow['1']['class_type'] == 'TextEncodeQwenImageEditPlus'
+        assert 'vae' not in workflow['1']['inputs']
+        assert workflow[workflow['1']['inputs']['image1'][0]]['inputs']['image'] == guide
+    assert not (tmp_path / 'input' / guide).exists()
 
 
 def test_sheet_from_an_older_method_is_queued_again(tmp_path, monkeypatch):

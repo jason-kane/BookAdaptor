@@ -1,0 +1,41 @@
+[data-character-queue-slot] {
+    position: sticky;
+    top: var(--book-character-queues-top, 4.5rem);
+}
+#book-character-queues {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    min-width: 0;
+}
+#book-character-queues :is(#cpu-job-queue, #styler-job-queue) {
+    position: relative !important;
+    inset: auto !important;
+    width: 100% !important;
+    min-width: 0;
+    height: auto;
+    max-height: 36dvh;
+    box-sizing: border-box;
+    z-index: auto;
+    overflow: auto;
+}
+#book-character-queues #cpu-job-queue { order: -1; }
+#book-character-queues #styler-job-queue:not(.is-minimized) { height: 40dvh; }
+#book-character-queues [data-queue-drag-handle] { cursor: default; }
+.character-training-output {
+    border: 1px solid var(--wa-color-surface-border, #555);
+    border-radius: .5rem;
+    padding: .65rem;
+    background: var(--wa-color-surface-default, #222);
+    min-width: 0;
+}
+.character-training-output h3, .character-training-output p { margin: 0 0 .4rem; }
+.character-training-output p { font-size: .8rem; }
+.character-training-output pre {
+    max-height: 18rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: .75rem;
+    margin: 0;
+}

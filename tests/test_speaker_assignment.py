@@ -403,3 +403,54 @@ def test_pronoun_evidence_excerpts_must_each_occur_in_source_order(tmp_path, evi
 
     run(chapter, tmp_path, response=request, target_phrase_index='1')
     assert chapter.get_xml().find_all('phrase')[1]['speaker'] == expected
+
+
+def monologue():
+    chapter = chapter_for([
+        ['The Elegy of Bob'], ['Chapter 1'],
+        ['I was asleep, ', 'which at my age is an achievement.'],
+        ['“No,” ', 'I said, ', 'and went to my door.'],
+        ['“How deep?” ', 'it asked me.'],
+    ])
+    phrases = chapter.get_xml().find_all('phrase')
+    for phrase, role in zip(phrases, ['book_page', 'chapter_page'] + ['chapter_text'] * 7):
+        phrase['section_type'] = role
+    return chapter
+
+
+def storyteller_response(speaker, evidence=('I was asleep,',)):
+    def respond(prompt, **kwargs):
+        if 'storyteller' in kwargs['label']:
+            return {'reasoning': '', 'speaker': speaker, 'evidence': list(evidence)}
+        return []
+    return respond
+
+
+def test_first_person_monologue_belongs_to_storyteller_but_headings_do_not(tmp_path):
+    chapter = monologue()
+    _, request = run(chapter, tmp_path, response=storyteller_response('Bob'), reassign_all=True)
+    phrases = chapter.get_xml().find_all('phrase')
+    assert [p['speaker'] for p in phrases[:7]] == ['Narrator', 'Narrator', 'Bob', 'Bob', 'Bob', 'Bob', 'Bob']
+    assert [p['speaker_source'] for p in phrases[:7]] == [
+        'narration_rule', 'narration_rule', 'first_person_rule', 'first_person_rule',
+        'quote_rule', 'first_person_rule', 'first_person_rule']
+    # Another being's quotation is still reviewed, never given to the storyteller by default.
+    assert phrases[7]['speaker_source'] == 'llm_unresolved'
+    assert phrases[8]['speaker'] == 'Bob'
+    assert 'told in the first person by Bob' in request.call_args.args[0]
+
+
+@pytest.mark.parametrize('speaker,evidence', [
+    ('Narrator', ['I was asleep,']), ('Unknown', ['I was asleep,']),
+    ('NotInCatalog', ['I was asleep,']), ('Bob', ['invented words'])])
+def test_unidentified_storyteller_keeps_narration_with_narrator(tmp_path, speaker, evidence):
+    chapter = monologue()
+    run(chapter, tmp_path, response=storyteller_response(speaker, evidence), reassign_all=True)
+    phrases = chapter.get_xml().find_all('phrase')
+    assert {phrases[i]['speaker'] for i in (0, 1, 2, 3, 5, 6, 8)} == {'Narrator'}
+
+
+def test_first_person_inside_quotations_does_not_ask_for_a_storyteller(tmp_path):
+    chapter = chapter_for([['“I lost my hat and I want my hat,”', 'said Bob.']])
+    _, request = run(chapter, tmp_path)
+    request.assert_not_called()
