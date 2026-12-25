@@ -34,6 +34,8 @@ src/todo/polish-worker.lock
 .env
 # Local secrets written by `elevenlabs onboard`
 /.env.local
+# StoryBuilder's hosted text service key (read by story_worker only)
+/.env.story
 
 # Isolated local audiobook alignment toolchain and build logs
 /tmp/source-alignment/
