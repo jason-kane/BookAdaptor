@@ -1,0 +1,9 @@
+{% if there %}
+<div class="wa-stack wa-gap-2xs">
+  <a href="/library/{{ link.author|urlencode }}/{{ link.title|urlencode }}/{{ state.number }}/english/">Open {{ shape.word|lower }} {{ state.number }} in the book</a>
+  {% if edited %}<span class="wa-caption-m">{{ 'The text in the book was edited after it was put there.' if state.in_book != 'no' else 'The book already has text for this ' ~ shape.word|lower ~ ' that didn’t come from here.' }} You’ll be asked before it’s replaced.</span>{% endif %}
+  {% if titled is defined and titled and titled.current != titled.wanted %}
+  <span class="wa-caption-m">The book calls it “{{ titled.current }}”. Here it’s “{{ titled.wanted }}”. {{ 'It was renamed in the book, so putting it in again keeps the book’s title.' if titled.edited else 'Putting it in the book again updates the title.' }}</span>
+  {% endif %}
+</div>
+{% endif %}

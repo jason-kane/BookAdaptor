@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}<title>New story</title>{% endblock %}
+{% block breadcrumbs %}
+<wa-breadcrumb-item href="/">Home</wa-breadcrumb-item>
+<wa-breadcrumb-item href="{{ url_for('story_builder.index') }}">StoryBuilder</wa-breadcrumb-item>
+<wa-breadcrumb-item>New story</wa-breadcrumb-item>
+{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/story-builder.css', v='4') }}">{% endblock %}
+{% block scripts %}<script defer src="{{ url_for('static', filename='js/story-new.js', v='1') }}"></script>{% endblock %}
+{% block body %}
+<main class="story-page story-narrow wa-stack wa-gap-l">
+  <div class="wa-stack wa-gap-2xs">
+    <h1 class="wa-heading-xl">What’s your story?</h1>
+    <p>One sentence is enough. Pages of notes are fine too. Your words are kept exactly as you write them.</p>
+  </div>
+  <form class="wa-stack wa-gap-m" method="post" action="{{ url_for('story_builder.create') }}">
+    {% if error %}
+    <wa-callout variant="danger" role="alert"><wa-icon slot="icon" name="circle-exclamation"></wa-icon>{{ error }}</wa-callout>
+    {% endif %}
+    {% for problem in broken %}
+    <wa-callout variant="warning" size="s"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>A template can’t be used. {{ problem }}</wa-callout>
+    {% endfor %}
+    <wa-radio-group name="template" label="Template" orientation="vertical" value="{{ chosen }}" id="story-template">
+      {% for template in templates %}
+      <wa-radio value="{{ template.key }}"><strong>{{ template.name }}</strong><br><span class="wa-caption-m">{{ template.description }}</span></wa-radio>
+      {% endfor %}
+    </wa-radio-group>
+    {% for template in templates if template.sizes %}
+    <fieldset class="wa-cluster wa-gap-s" data-sizes="{{ template.key }}"{% if template.key != chosen %} hidden disabled{% endif %}>
+      <legend class="wa-visually-hidden">How long is it?</legend>
+      {% for name, label, usual, least, most in template.sizes %}
+      <wa-number-input name="{{ name }}" label="{{ label }}" size="s" min="{{ least }}" max="{{ most }}" value="{{ sizes.get(name, usual) }}"></wa-number-input>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+    <wa-textarea name="notes" label="Your idea" rows="12" resize="auto" value="{{ notes }}"></wa-textarea>
+    <wa-input name="title" label="Title" maxlength="120" autocomplete="off" value="{{ title }}"
+              hint="Optional. An empty book is made in the Library under {{ author }}."></wa-input>
+    {% with post_to = '' %}{% include 'story_builder/_ai_choice.html' %}{% endwith %}
+    <span class="wa-caption-s">{{ ai.reason or 'Your notes are sorted by the AI you choose as soon as you start.' }}</span>
+    <div><wa-button type="submit" variant="brand">Start building</wa-button></div>
+  </form>
+</main>
+{% endblock %}

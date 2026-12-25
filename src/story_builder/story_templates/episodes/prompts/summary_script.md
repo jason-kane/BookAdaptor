@@ -1,0 +1,1 @@
+The episode is written as film scripts, so prose holds a script for each scene. Sum up what is seen and said as a story. Leave out framing, light, and timing. If what everyone wears, or where they left something, will matter later, make it a fact.

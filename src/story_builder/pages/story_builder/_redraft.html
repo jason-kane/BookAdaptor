@@ -1,0 +1,46 @@
+{%- if passages -%}
+{%- set word = shape.word|lower -%}
+{%- set again = state.done == passages|length -%}
+{%- from 'story_builder/_upcoming.html' import upcoming as first_undrafted -%}
+{%- set upcoming = first_undrafted(story, shape)|trim -%}
+{%- set next = upcoming == state.number|string -%}
+{%- set reason = ('A script is being written. Wait for it to finish, or stop it on the Script tab.' if shape.script|default(none) else 'This story is being drafted. Wait for it to finish, or stop it on the Draft tab.') if busy
+     else 'You wrote or edited every scene here, and a redraft leaves those alone.' if again and passages|map(attribute='person')|min
+     else ai.draft_reason -%}
+{%- set scripted = shape.script|default(none) -%}
+{%- set elsewhere = scripted and not on_script|default(false) -%}
+{% if elsewhere and state.done %}
+<div class="wa-cluster wa-gap-xs story-redraft">
+  <wa-button size="s" variant="brand" href="{{ base }}/scripts/{{ state.number }}"><wa-icon slot="start" name="file-lines"></wa-icon>Open script</wa-button>
+  <span class="wa-caption-s">Read it, change it, and put it in the book.</span>
+</div>
+{% endif %}
+<div class="wa-cluster wa-gap-xs story-redraft">
+  <wa-button size="s" {% if next and not reason %}variant="brand"{% else %}appearance="outlined"{% endif %}{% if reason %} disabled{% else %} hx-get="{{ base }}/drafts/estimate?scope={{ 'again' if again else 'chapter' }}:{{ state.number }}" hx-target="#story-editor-body"{% endif %}>
+    <wa-icon slot="start" name="{{ 'rotate' if again else 'wand-magic-sparkles' }}"></wa-icon>{% if shape.script|default(none) %}{{ 'Write the rest of this' if state.done and not again else 'Write this' }} {{ word }}’s script{{ ' again' if again }}{% else %}{{ 'Redraft this' if again else 'Draft the rest of this' if state.done else 'Draft this' }} {{ word }}{% endif %}</wa-button>
+  {% if elsewhere and not state.done %}<a href="{{ base }}/scripts/{{ state.number }}">Write it yourself</a>{% endif %}
+  <span class="wa-caption-s">
+    {%- if reason %}{{ reason }}
+    {%- elif again and scripted %}The AI writes a new script. Shows the cost first, and the version you have now is kept.
+    {%- elif again %}Shows the cost first. The version you have now is kept.
+    {%- elif next %}Next to {{ 'write' if shape.script|default(none) else 'draft' }}. Shows the cost first.
+    {%- elif upcoming %}{{ shape.word }} {{ upcoming }} comes first. {{ 'Written' if shape.script|default(none) else 'Drafted' }} now, this one won’t know what happens there.
+    {%- else %}Shows the cost first.{% endif -%}
+  </span>
+</div>
+{% if state.in_book != 'no' and not on_script|default(false) %}
+<div class="wa-cluster wa-gap-xs story-redraft">
+  {% if state.in_book == 'older' and again and not shape.script|default(none) %}
+  <wa-button size="s" appearance="outlined" hx-get="{{ base }}/chapters/{{ state.number }}/replace?updating=1" hx-target="#story-editor-body">
+    <wa-icon slot="start" name="book"></wa-icon>Replace the book’s text with this draft</wa-button>
+  <span class="wa-caption-s">Shows what would be removed and the estimated re-render time.</span>
+  {% elif scripted %}
+  <wa-button size="s" appearance="outlined" hx-get="{{ base }}/chapters/{{ state.number }}/replace" hx-target="#story-editor-body">
+    <wa-icon slot="start" name="book"></wa-icon>Put all of it in again</wa-button>
+  <span class="wa-caption-s">Puts this script in the book again. Shows what is replaced first. Earlier copies are there too.</span>
+  {% else %}
+  <wa-button size="s" appearance="plain" hx-get="{{ base }}/chapters/{{ state.number }}/replace" hx-target="#story-editor-body">Earlier copies in the book</wa-button>
+  {% endif %}
+</div>
+{% endif %}
+{%- endif -%}

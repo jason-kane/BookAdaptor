@@ -1,0 +1,111 @@
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/items/{{ card.ref }}" data-title="{{ heading }}"
+      hx-post="{{ base }}/items/{{ card.ref }}" hx-target="#story-editor-body">
+  <input type="hidden" name="revision" value="{{ item.revision }}">
+  <input type="hidden" name="provider" value="{{ ai.provider }}">
+  {% if fixed %}<div class="wa-stack wa-gap-3xs"><strong>{{ fixed.question }}</strong><span class="wa-caption-m">{{ fixed.hint }}</span></div>{% endif %}
+  {% if error %}
+  <wa-callout variant="warning" size="s" role="alert">
+    <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ error }}
+  </wa-callout>
+  {% endif %}
+  {% if draft and draft.value != item.value and item.value %}
+  <div class="wa-stack wa-gap-2xs story-quote"><strong class="wa-caption-m">In your story now</strong><span class="story-text">{{ item.value }}</span></div>
+  {% endif %}
+  {% if card.state == 'suggested' %}
+  <wa-callout size="s" variant="warning"><wa-icon slot="icon" name="wand-magic-sparkles"></wa-icon>The AI suggested this. Keep it or write your own.</wa-callout>
+  {% endif %}
+  {% if named %}
+  <wa-input name="name" label="Name" maxlength="200" autocomplete="off" value="{{ draft.get('name', item.name) }}"></wa-input>
+  {% endif %}
+  <wa-textarea name="value" label="{{ 'What we see at first' if setup else 'How it’s set up, or the rule' if joke else 'Description' if named else card.label }}" rows="6" resize="auto" value="{{ draft.get('value', item.value) }}"></wa-textarea>
+  {% if speaks %}
+  <wa-textarea name="lines" label="Lines they might say" rows="3" resize="auto" value="{{ draft.get('lines', item.lines) }}"
+               hint="One to a line, in your own words. They show the AI how this character talks and jokes in scenes they tell or are in. It may use each one once in the whole season."></wa-textarea>
+  {% endif %}
+  {% if joke %}
+  <wa-textarea name="payoff" label="How it’s delivered" rows="3" resize="auto" value="{{ draft.get('payoff', item.payoff) }}"
+               hint="What happens, played completely straight. Kept from the AI while it writes anything before that."></wa-textarea>
+  <span class="wa-caption-m">{{ card.used ~ ' (' ~ shape.word|lower ~ ' and scene)' if card.used else 'Not in any scene yet' }}. Choose its scenes in each scene’s own editor.</span>
+  <input type="hidden" name="always" value="">
+  <wa-checkbox name="always" value="1" hint="It’s a rule, not only for the scenes you choose. Every scene’s draft is told about it, and the check looks for it."{% if draft.get('always', item.always) %} checked{% endif %}>Happens every time</wa-checkbox>
+  {% endif %}
+  {% if setup %}
+  <wa-textarea name="payoff" label="What it turns out to mean" rows="3" resize="auto" value="{{ draft.get('payoff', item.payoff) }}"
+               hint="Kept from the AI while it writes anything before the payoff."></wa-textarea>
+  <div class="wa-cluster">
+    <wa-number-input name="planted_in" label="Planted in {{ shape.word|lower }}" min="1" max="{{ shape.parts|length }}" value="{{ draft.get('planted_in', item.planted_in or '') }}"></wa-number-input>
+    <wa-number-input name="pays_off_in" label="Pays off in {{ shape.word|lower }}" min="1" max="{{ shape.parts|length }}" value="{{ draft.get('pays_off_in', item.pays_off_in or '') }}"></wa-number-input>
+  </div>
+  {% endif %}
+  {% if item.evidence and item.evidence != item.value %}
+  <div class="wa-stack wa-gap-2xs story-quote"><strong class="wa-caption-m">From your notes</strong><span class="story-text">{{ item.evidence }}</span></div>
+  {% endif %}
+  {% if is_beat %}
+  {% if shape.told_from %}
+  <wa-input name="told_from" label="Told from" maxlength="200" autocomplete="off" value="{{ draft.get('told_from', item.told_from) }}"
+            hint="{{ 'The AI suggested this. ' if card.told_from_state == 'suggested' }}Whose perspective this scene has. Leave it empty to follow “How it’s told”."></wa-input>
+  {% endif %}
+  {% if funny %}
+  <wa-textarea name="gag" label="Visual gag" rows="2" resize="auto" value="{{ draft.get('gag', item.gag) }}"
+               hint="{{ 'The AI suggested this. ' if card.gag_state == 'suggested' }}Something funny to see. The prose describes it, so the pictures can show it."></wa-textarea>
+  <fieldset class="wa-stack wa-gap-s">
+    <legend>Jokes in this scene{{ ' (suggested)' if card.jokes_state == 'suggested' }}</legend>
+    <input type="hidden" name="jokes_shown" value="">
+    {% for entry, part, how in jokes if part %}
+    <input type="hidden" name="jokes_shown" value="{{ entry.id }}">
+    <div class="wa-stack wa-gap-2xs">
+      <wa-select name="joke_{{ entry.id }}_part" label="{{ entry.name or entry.value }}" value="{{ part }}">
+        {% for key, label in joke_parts.items() %}<wa-option value="{{ key }}">{{ label }}</wa-option>{% endfor %}
+        <wa-option value="none">Take it out of this scene</wa-option>
+      </wa-select>
+      <wa-input name="joke_{{ entry.id }}_how" label="How" maxlength="1000" autocomplete="off" value="{{ how }}"></wa-input>
+    </div>
+    {% endfor %}
+    {% if jokes|rejectattr(1)|list %}
+    <div class="wa-stack wa-gap-2xs">
+      <wa-select name="joke_new" label="Add a joke" placeholder="Choose a joke" with-clear>
+        {% for entry, part, how in jokes if not part %}<wa-option value="{{ entry.id }}">{{ entry.name or entry.value }}</wa-option>{% endfor %}
+      </wa-select>
+      <wa-select name="joke_new_part" label="What this scene does" value="setup">
+        {% for key, label in joke_parts.items() %}<wa-option value="{{ key }}">{{ label }}</wa-option>{% endfor %}
+      </wa-select>
+      <wa-input name="joke_new_how" label="How" maxlength="1000" autocomplete="off"></wa-input>
+    </div>
+    {% endif %}
+  </fieldset>
+  {% endif %}
+  <wa-number-input name="target_words" label="Target words" min="1" max="5000" step="1" value="{{ draft.get('target_words', item.target_words) }}"
+                   hint="{{ shape.words_per_minute }} words is about one minute of narration."></wa-number-input>
+  {% if choices %}
+  <fieldset class="wa-stack wa-gap-xs">
+    <legend>Who and what this beat uses</legend>
+    <input type="hidden" name="links_shown" value="1">
+    <div class="wa-cluster">
+      {% for entry, other, chosen in choices %}
+      <wa-checkbox name="links" value="{{ entry.id }}"{% if chosen %} checked{% endif %}>{{ other.name or other.label }}</wa-checkbox>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% endif %}
+  {% endif %}
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button type="submit" variant="brand">Save</wa-button>
+    {% if 'suggested' in (card.state, card.told_from_state, card.gag_state, card.jokes_state) %}
+    <wa-button appearance="outlined" hx-post="{{ base }}/items/{{ card.ref }}/keep">Keep the suggestion</wa-button>
+    {% endif %}
+    {% if ai.ready and can_suggest and card.state != 'yours' %}
+    <wa-button appearance="outlined" hx-post="{{ base }}/items/{{ card.ref }}/suggest">
+      <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ 'Suggest something else' if card.state == 'suggested' else 'Suggest something' }}</wa-button>
+    {% endif %}
+    {% if card.waiting %}
+    <wa-button appearance="outlined" hx-post="{{ base }}/items/{{ card.ref }}/ask">Ask me instead</wa-button>
+    {% endif %}
+    {% if free %}
+    <wa-button appearance="plain" variant="danger" hx-post="{{ base }}/items/{{ card.ref }}/delete"
+               hx-confirm="Delete this from the story?">Delete</wa-button>
+    {% endif %}
+  </div>
+  {% if can_suggest and card.state != 'yours' %}
+  <span class="wa-caption-s">{{ ai.reason or ('A suggestion comes from Hosted AI, which gets your story text.' if ai.hosted else 'A suggestion comes from Local AI on this computer.') }}</span>
+  {% endif %}
+</form>

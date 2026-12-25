@@ -1,0 +1,25 @@
+<div class="wa-stack wa-gap-m">
+{% if shape.repeats %}{% include 'story_builder/_next.html' %}{% endif %}
+<div class="wa-stack wa-gap-xs">
+  {% with post_to = base ~ '/ai' %}{% include 'story_builder/_ai_choice.html' %}{% endwith %}
+  {% if ai.reason %}
+  <wa-callout size="s" variant="neutral">
+    <wa-icon slot="icon" name="circle-info"></wa-icon>{{ ai.reason }}
+  </wa-callout>
+  {% endif %}
+  {% if ai.hosted %}
+  <span class="wa-caption-s">
+    {%- if ai.model %}{{ ai.model }} · {% endif %}${{ '%.2f'|format(ai.spent) }}
+    {%- if ai.limit is not none %} of ${{ '%.2f'|format(ai.limit) }}{% endif %} used this month</span>
+  {% endif %}
+  {% if used %}
+  <wa-details summary="Hosted use for this story" appearance="plain">
+    <ul class="wa-stack wa-gap-2xs wa-list-plain">
+      {% for job in used %}
+      <li class="wa-caption-s">{{ job.name }}: {{ '{:,}'.format(job.tokens) }} tokens, {{ '' if job.exact else 'up to ' }}${{ '%.4f'|format(job.cost) }}</li>
+      {% endfor %}
+    </ul>
+  </wa-details>
+  {% endif %}
+</div>
+</div>

@@ -1,0 +1,24 @@
+{%- macro clock(seconds) -%}{{ (seconds|round|int) // 60 }}:{{ '%02d'|format((seconds|round|int) % 60) }}{%- endmacro -%}
+{%- macro count_of(count, one) -%}{{ '{:,}'.format(count) }} {{ one }}{{ '' if count == 1 else 's' }}{%- endmacro -%}
+<p>About {{ clock(preview.seconds) }}: {{ count_of(preview.pictures, 'picture') }}, {{ count_of(preview.lines, 'line') }}
+  {%- if preview.phrases != preview.lines %} in {{ count_of(preview.phrases, 'phrase') }}{% endif %}, {{ clock(preview.pauses) }} of pauses, and {{ count_of(preview.sounds, 'sound') }}.</p>
+<div class="wa-stack wa-gap-2xs"><strong>Voices</strong>
+  <ul class="wa-stack wa-gap-3xs">
+    {% for voice in preview.voices %}<li>{{ voice.name }}: {% if voice.new %}new character, added to the book{% elif voice.book != voice.name %}the book’s {{ voice.book }}{% else %}already in the book{% endif %}</li>{% endfor %}
+  </ul></div>
+{% if preview.long %}<span class="wa-caption-m">{{ count_of(preview.long, 'picture') }} would stay up for more than 8 seconds. BookAdaptor can add pictures between their phrases once the lines are recorded.</span>{% endif %}
+{% for scene in preview.scenes %}
+<wa-details summary="{{ scene.heading }} ({{ count_of(scene.shots|length, 'picture') }})">
+  <ol class="wa-stack wa-gap-s">
+    {% for shot in scene.shots %}
+    <li><strong>{{ shot.see }}</strong> <span class="wa-caption-s">{{ shot.framing }}, {{ clock(shot.seconds) }}</span>
+      {% for row in shot.rows %}
+      <div>{% if row.kind == 'line' %}{{ row.who }}{% if row.how %} <span class="wa-caption-s">({{ row.how }})</span>{% endif %}: {{ row.text }}
+        {%- elif row.kind == 'pause' %}<span class="wa-caption-s">Pause, {{ row.seconds|round(1) }} s</span>
+        {%- else %}<span class="wa-caption-s">Sound: {{ row.text }}</span>{% endif %}</div>
+      {% endfor %}
+    </li>
+    {% endfor %}
+  </ol>
+</wa-details>
+{% endfor %}

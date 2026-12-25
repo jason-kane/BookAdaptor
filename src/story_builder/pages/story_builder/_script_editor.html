@@ -1,0 +1,73 @@
+{%- macro names(name, label, chosen) -%}
+<wa-select name="{{ name }}" label="{{ label }}" value="{{ chosen|urlencode }}">
+  {% if not chosen %}<wa-option value="">Nobody</wa-option>{% endif %}
+  {% for person in people %}<wa-option value="{{ person|urlencode }}">{{ person }}</wa-option>{% endfor %}
+</wa-select>
+{%- endmacro -%}
+{%- macro choice(name, label, values, chosen) -%}
+<wa-select name="{{ name }}" label="{{ label }}" value="{{ chosen }}">
+  {% for value in values %}<wa-option value="{{ value }}">{{ value|replace('_', ' ') }}</wa-option>{% endfor %}
+</wa-select>
+{%- endmacro -%}
+{%- set act = base ~ '/scripts/' ~ key -%}
+<div class="wa-stack wa-gap-m">
+<form class="wa-stack wa-gap-m" method="post" action="{{ act }}" data-title="{{ title }}" hx-post="{{ act }}" hx-target="#story-editor-body">
+  <input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="part" value="{{ part }}">
+  <input type="hidden" name="action" value="{{ 'scene' if part == 'scene' else 'add' if add else 'save' }}"><input type="hidden" name="kind" value="{{ row.kind }}">
+  {% if error %}<wa-callout variant="warning" size="s" role="alert"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ error }}</wa-callout>{% endif %}
+  {% if now %}<div class="wa-stack wa-gap-2xs story-quote"><strong class="wa-caption-m">Saved now</strong><span class="story-text">{{ now }}</span></div>{% endif %}
+  {% if part == 'scene' %}
+  <wa-input name="place" label="Place" value="{{ row.heading.place }}" required></wa-input>
+  <div class="wa-cluster wa-gap-s">
+    {{ choice('inside', 'Inside or outside', places, row.heading.inside) }}{{ choice('time', 'Time of day', times, row.heading.time) }}
+  </div>
+  <wa-textarea name="set" label="The set, with nobody in it" rows="3" value="{{ row.set }}"></wa-textarea>
+  <div class="wa-cluster wa-gap-s">
+    {% for name, values in lights.items() %}{{ choice('light_' ~ name, 'Light ' ~ name, values, row.light[name]) }}{% endfor %}
+  </div>
+  <wa-textarea name="props" label="Props, one on each line" rows="3" value="{{ row.props|join('\n') }}"></wa-textarea>
+  <wa-textarea name="wears" label="What everyone wears" hint="One person on each line, as “Name: clothes”." rows="4" value="{% for one in row.wears %}{{ one.name }}: {{ one.clothes }}{% if not loop.last %}{{ '\n' }}{% endif %}{% endfor %}"></wa-textarea>
+  {% elif row.kind == 'action' %}
+  <wa-textarea name="see" label="What we see" rows="4" value="{{ row.see }}" required></wa-textarea>
+  <div class="wa-cluster wa-gap-s">
+    {{ choice('framing', 'Framing', framings, row.framing) }}
+    <wa-number-input name="seconds" label="Seconds with nobody speaking" hint="0 if the next lines are spoken over it" min="0" max="60" value="{{ row.seconds }}"></wa-number-input>
+  </div>
+  {% for one in row.who + [{'name': '', 'doing': '', 'pose': 'standing'}] %}
+  <fieldset class="wa-cluster wa-gap-s wa-align-items-end story-who">
+    {{ names('who_' ~ loop.index0, 'Who' if not loop.last else 'Somebody else', one.name) }}
+    {{ choice('pose_' ~ loop.index0, 'Pose', poses, one.pose) }}
+    <wa-input name="doing_{{ loop.index0 }}" label="Doing" value="{{ one.doing }}"></wa-input>
+    {% if one.name %}<wa-checkbox name="gone_{{ loop.index0 }}" value="1">Not in it</wa-checkbox>{% endif %}
+  </fieldset>
+  {% endfor %}
+  <wa-checkbox name="gag" value="1"{% if row.gag %} checked{% endif %}>This is the visual gag</wa-checkbox>
+  {% elif row.kind == 'line' %}
+  <wa-textarea name="text" label="What is said" rows="4" value="{{ row.text }}" required></wa-textarea>
+  <div class="wa-cluster wa-gap-s">
+    {{ names('speaker', 'Who says it', row.speaker) }}
+    <wa-select name="mode" label="How we hear it" value="{{ row.mode }}">{% for value, label in modes.items() %}<wa-option value="{{ value }}">{{ label }}</wa-option>{% endfor %}</wa-select>
+  </div>
+  <wa-input name="delivery" label="Delivery" value="{{ row.delivery }}"></wa-input>
+  {% elif row.kind == 'sound' %}
+  <wa-input name="see" label="What we hear" value="{{ row.see }}" required></wa-input>
+  {% else %}
+  <wa-number-input name="seconds" label="Seconds" min="1" max="60" value="{{ row.seconds }}"></wa-number-input>
+  {% endif %}
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button type="submit" variant="brand">{{ 'Add it' if add else 'Save' }}</wa-button>
+    {% if part != 'scene' and not add %}
+    {% for action, label in (('up', 'Move up'), ('down', 'Move down'), ('delete', 'Delete')) %}
+    <wa-button appearance="plain" hx-post="{{ act }}" hx-vals='{"action": "{{ action }}"}' hx-include="closest form">{{ label }}</wa-button>
+    {% endfor %}
+    {% endif %}
+  </div>
+</form>
+{% if not add and seen %}
+<div class="wa-cluster wa-gap-xs"><span class="wa-caption-m">Add after this:</span>
+  {% for kind, label in kinds.items() %}
+  <wa-button size="s" appearance="outlined" hx-get="{{ act }}/edit?part={{ 0 if part == 'scene' else part + 1 }}&amp;add={{ kind }}&amp;seen={{ seen }}" hx-target="#story-editor-body">{{ label }}</wa-button>
+  {% endfor %}
+</div>
+{% endif %}
+</div>

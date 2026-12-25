@@ -1,0 +1,1 @@
+This season is a comedy. jokes lists what each scene was meant to do for its running jokes. For each one that is in the prose, add a fact with the exact object, phrase, number, or action used, so a later scene can bring it back. Say only what happened, not why it is funny.

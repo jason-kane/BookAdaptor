@@ -1,0 +1,43 @@
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/chapters/{{ number }}/replace"
+      data-title="Update {{ 'phrases and shots' if patch.changes and patch.shots else 'shots' if patch.shots else 'phrases' }} in {{ word }} {{ number }}?"
+      hx-post="{{ base }}/chapters/{{ number }}/replace" hx-target="#story-editor-body" hx-disabled-elt="find .story-replace-go">
+  {% if notice %}<wa-callout variant="warning" size="s" role="alert">{{ notice }}</wa-callout>{% endif %}
+  <input type="hidden" name="seen" value="{{ contents.seen }}">
+  <input type="hidden" name="updating" value="1">
+  <input type="hidden" name="scope" value="phrases">
+  <input type="hidden" name="draft_revision" value="{{ draft_revision }}">
+  <p>Your edit is saved in StoryBuilder. Updating the book will change {{ patch.changes|length }} of {{ contents.phrases }} phrases{% if patch.shots %} and {{ patch.shots|length }} of {{ contents.planned }} shots{% endif %}.
+     {% if patch.recordings %}{{ patch.recordings }} existing {{ 'recording needs' if patch.recordings == 1 else 'recordings need' }} to be regenerated.{% endif %}</p>
+  <wa-callout variant="warning" size="s">
+    <wa-icon slot="icon" name="clock"></wa-icon>
+    <strong>Estimated re-render time</strong> {{ rerender_time }}
+  </wa-callout>
+  {% if patch.changes %}
+  <wa-details summary="Review changed phrases" open>
+    <ul class="wa-stack wa-gap-s">
+    {% for index, previous, new, _ in patch.changes %}
+      <li><strong>Phrase {{ index }}</strong><br><del>{{ previous }}</del><br>{{ new }}</li>
+    {% endfor %}
+    </ul>
+  </wa-details>
+  {% endif %}
+  {% if patch.shots %}
+  <wa-details summary="Review changed shot descriptions" open>
+    <ul class="wa-stack wa-gap-s">
+    {% for index, previous, new, still, clip in patch.shots %}
+      <li><strong>Shot {{ index }}</strong><br><del>{{ previous }}</del><br>{{ new }}
+        {% if still or clip %}<br><small>Its selected media will need to be regenerated.</small>{% endif %}</li>
+    {% endfor %}
+    </ul>
+  </wa-details>
+  {% endif %}
+  {% if contents.paused %}
+  <p>Paused {{ contents.paused|join(' and ') }} runs will close because their checkpoints use the earlier wording.</p>
+  {% endif %}
+  <p>A chapter backup is kept before the update.</p>
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button class="story-replace-go" type="submit" variant="brand">Update BookAdaptor</wa-button>
+    <wa-button appearance="outlined" data-dialog="close">Keep what’s there</wa-button>
+  </div>
+  {% set opened = false %}{% include 'story_builder/_copies.html' %}
+</form>

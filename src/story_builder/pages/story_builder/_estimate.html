@@ -1,0 +1,34 @@
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/drafts" data-title="{{ name }}"
+      hx-post="{{ base }}/drafts" hx-target="#story-editor-body">
+  <input type="hidden" name="scope" value="{{ estimate.scope }}"><input type="hidden" name="provider" value="{{ ai.provider }}">
+  <input type="hidden" name="agreed" value="1">
+  {% if ai.draft_reason %}
+  <wa-callout size="s" variant="neutral"><wa-icon slot="icon" name="circle-info"></wa-icon>{{ ai.draft_reason }}</wa-callout>
+  {% elif not estimate.requests %}
+  <p>{{ 'You wrote or edited every scene here, so there is nothing to ' ~ ('write' if script else 'draft') ~ ' again.' if estimate.kept else 'Everything here is already ' ~ ('written' if script else 'drafted') ~ ', summed up, and checked.' }}</p>
+  {% else %}
+  <p>{{ estimate.passages }} scene{{ '' if estimate.passages == 1 else 's' }} to write, about {% if not script %}{{ '{:,}'.format(estimate.words) }} words or {% endif %}{{ minutes }} minutes. With {{ 'one correction for each scene, ' if script }}plans, summaries, and checks, that’s {{ estimate.requests }} request{{ '' if estimate.requests == 1 else 's' }}.</p>
+  {% if estimate.scope.startswith('again:') %}
+  <p>Each new scene takes the place of the one there now, and the old version is kept under “Earlier versions”.
+    {%- if estimate.kept %} {{ estimate.kept }} scene{{ '' if estimate.kept == 1 else 's' }} you wrote or edited will stay as {{ 'it is' if estimate.kept == 1 else 'they are' }}.{% endif %} The book doesn’t change until you put the {{ word }} in it again.</p>
+  {% endif %}
+  {% if estimate.usual is not none %}
+  <div class="wa-stack wa-gap-2xs">
+    <strong class="wa-heading-m">About ${{ '%.2f'|format([estimate.usual, 0.01]|max) }}</strong>
+    <span class="wa-caption-m">Up to ${{ '%.2f'|format([estimate.most, 0.01]|max) }} if every answer is as long as it’s allowed to be. Requests that have to be repeated cost extra. ${{ '%.2f'|format(estimate.left) }} is left of this month’s limit, and {{ 'writing' if script else 'drafting' }} stops there.</span>
+  </div>
+  {% if estimate.short %}
+  <wa-callout size="s" variant="warning"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>This month’s limit may run out before it’s finished. Finished scenes are kept.</wa-callout>
+  {% endif %}
+  {% elif ai.hosted %}
+  <p>The price isn’t known, because story_worker hasn’t said what it pays.</p>
+  {% else %}
+  <p>Local AI costs nothing, but it uses the GPU until it’s done.</p>
+  {% endif %}
+  {% if ai.hosted %}<span class="wa-caption-s">Hosted: the season plan and {{ 'the scripts so far' if script else 'this prose' }} are sent out for each request.</span>{% endif %}
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button type="submit" variant="brand"><wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ 'Start writing' if script else 'Start redrafting' if estimate.scope.startswith('again:') else 'Start drafting' }}</wa-button>
+    <wa-button appearance="outlined" data-dialog="close">Not now</wa-button>
+  </div>
+  {% endif %}
+</form>

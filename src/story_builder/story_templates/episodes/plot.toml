@@ -1,0 +1,17 @@
+# How full an episode is: the time its plot beats need, against its running time. See ../README.md.
+# Changes count for every season made with this template as soon as the page is loaded again. Nothing here reaches the AI.
+
+# How many minutes of narration one beat needs, jokes and asides included. Change these if your drafts run differently.
+# Small and medium come from the only episode drafted so far, at 150 words a minute: 11 small beats took about 0.95
+# minutes each and 9 medium ones about 1.4. That draft was written to a set length, so it is a guide and not proof.
+# It has no large beat, so large is only a guess: twice a medium one.
+[minutes]
+small = 1.0   # One action, line, or discovery. It has happened as soon as it starts.
+medium = 1.5  # An exchange or a piece of action that has to be played out.
+large = 3.0   # Something with several turns, which carries most of its scene.
+
+# In percent.
+[bands]
+thin = 75         # Less than this is thin: over a quarter of the episode has nothing happening in it.
+overstuffed = 110 # More than this is overstuffed. A tenth over is what a draft can absorb.
+lopsided = 25     # Season plot or episode plot with less of the plot than this is lopsided.

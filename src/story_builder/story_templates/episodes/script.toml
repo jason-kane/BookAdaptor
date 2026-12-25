@@ -1,0 +1,10 @@
+# With this file, every season made with this template is written as a film script instead of prose, old seasons too.
+# Take it away and they are written as prose again; scripts already written stay readable. See ../README.md.
+# It has its own file, so a service running older code can ignore it.
+
+worker = 4   # The oldest worker code that can write a script.
+silent = 33  # Percent of the running time with nobody speaking, voice-over included. The rest is speech.
+action = 8   # Seconds an action may run with nobody speaking over it. One generated clip is about this long.
+picture = 12 # Seconds one picture may stay up, speech included, before the script has to cut to another.
+asides = 2   # The most asides from the narrator in one scene.
+clean = true # Check for swearing and nudity.

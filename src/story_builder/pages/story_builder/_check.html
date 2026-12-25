@@ -1,0 +1,32 @@
+<div class="wa-stack wa-gap-xs">
+  {% if state.check == 'needed' %}
+  <strong>Check the continuity before this {{ shape.word|lower }} is finished</strong>
+  <div class="wa-cluster wa-gap-xs">
+    {% if ai.ready %}
+    <wa-button size="s" appearance="outlined" hx-post="{{ base }}/jobs" hx-vals='{"kind": "check", "target": "{{ state.number }}", "provider": "{{ ai.provider }}"}' hx-swap="none"{% if checking or busy %} disabled{% endif %}>
+      <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>Check it</wa-button>
+    {% endif %}
+    <wa-button size="s" appearance="plain" hx-post="{{ base }}/chapters/{{ state.number }}/checked" hx-swap="none">I’ve checked it myself</wa-button>
+  </div>
+  {% elif state.problems %}
+  <strong>The continuity check found {{ state.problems|length }} thing{{ '' if state.problems|length == 1 else 's' }} to look at</strong>
+  {% for problem in state.problems %}
+  <div class="wa-stack wa-gap-2xs story-quote">
+    <strong class="wa-caption-m">{{ kinds[problem.kind] }}</strong>
+    <span>{{ problem.problem }}</span>
+    {% if problem.quote %}<span class="story-text wa-caption-m">“{{ problem.quote }}”</span>{% endif %}
+  </div>
+  {% endfor %}
+  <span class="wa-caption-s">Editing a scene means checking again. You can also leave these as they are.</span>
+  {% else %}
+  <span class="wa-caption-s">{{ 'You checked the continuity' if state.checked_by == 'person' else 'The continuity check found nothing wrong' }}</span>
+  {% endif %}
+  {% if state.summary_old %}
+  <div class="wa-cluster wa-gap-xs">
+    <span class="wa-caption-s">This {{ shape.word|lower }} changed after “What happened” was written.</span>
+    {% if ai.ready %}
+    <wa-button size="s" appearance="plain" hx-post="{{ base }}/jobs" hx-vals='{"kind": "summary", "target": "{{ state.number }}", "provider": "{{ ai.provider }}"}' hx-swap="none"{% if summing or busy %} disabled{% endif %}>Sum it up again</wa-button>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>

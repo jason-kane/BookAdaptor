@@ -1,0 +1,31 @@
+<section class="wa-stack wa-gap-m story-plot">
+  <div class="wa-stack wa-gap-3xs">
+    <h3 class="wa-heading-s" tabindex="-1">Plot beats</h3>
+    <span class="wa-caption-m">{{ mins(part.needs) }} min of plot for {{ part.running }} min: {{ mins(part.season) }} season, {{ mins(part.episode) }} {{ shape.word|lower }}. These only measure the plan. The AI never sees them.</span>
+  </div>
+  {% for scene in part.scenes %}
+  {% set url = base ~ '/plot/' ~ scene.beat.key %}
+  <div class="wa-stack wa-gap-2xs">
+    <div class="wa-split wa-gap-xs">
+      <strong>{{ scene.label }}</strong>
+      <span class="wa-caption-s">Plot {{ mins(scene.needs) }} min · planned {{ mins(scene.planned) }} min{% if scene.drafted is not none %} · drafted {{ mins(scene.drafted) }} min{% endif %}</span>
+    </div>
+    {% if scene.outdated %}
+    <wa-callout size="s" variant="warning"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+      <div class="wa-split wa-gap-xs">The outline has changed, so these may be out of date.
+        <wa-button size="s" appearance="outlined" hx-post="{{ url }}/fits" hx-swap="none">They still fit</wa-button></div></wa-callout>
+    {% endif %}
+    {% if scene.beat.plot %}
+    <ul class="wa-list-plain wa-stack wa-gap-2xs">
+      {% for row in scene.beat.plot %}
+      <li><a class="story-plot-beat" href="{{ url }}/{{ row.id }}" hx-get="{{ url }}/{{ row.id }}" hx-target="#story-editor-body">
+        <span>{{ row.value }}</span>
+        <span class="wa-caption-s">{{ 'Both plots' if row.kind == 'both' else kinds[row.kind] ~ ' plot' }} · {{ sizes[row.size] }}, {{ mins(measure.minutes[row.size]) }} min · {{ 'Suggested' if row.state == 'suggested' else 'Yours' }}</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <div><wa-button size="s" appearance="plain" hx-get="{{ url }}" hx-target="#story-editor-body" aria-label="Add a plot beat to {{ scene.label|lower }}"><wa-icon slot="start" name="plus"></wa-icon>Add a plot beat</wa-button></div>
+  </div>
+  {% endfor %}
+</section>

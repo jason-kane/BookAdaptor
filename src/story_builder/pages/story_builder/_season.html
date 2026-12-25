@@ -1,0 +1,10 @@
+<div class="wa-stack wa-gap-xs">
+  <p>Settle the season first, then the purpose of each episode, then its scenes. A plan from the AI is only a proposal: it fills what’s empty, replaces its own earlier proposals, and never changes your words.</p>
+  {% if ai.ready %}
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button size="s" appearance="outlined" hx-post="{{ base }}/jobs" hx-vals='{"kind": "plan_season", "provider": "{{ ai.provider }}"}' hx-swap="none"{% if busy %} disabled{% endif %}>
+      <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ 'Plan the season again' if planned else 'Plan all %d episodes'|format(shape.parts|length) }}</wa-button>
+    <span class="wa-caption-s">{{ planned }} of {{ shape.parts|length }} episodes have a purpose</span>
+  </div>
+  {% endif %}
+</div>

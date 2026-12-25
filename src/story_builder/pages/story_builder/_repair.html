@@ -1,0 +1,32 @@
+{%- macro some(count, one, many='') -%}{{ '{:,}'.format(count) }} {{ one if count == 1 else many or one ~ 's' }}{%- endmacro -%}
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/chapters/{{ number }}/repair" data-title="Put {{ word }} {{ number }} right in the book?"
+      hx-post="{{ base }}/chapters/{{ number }}/repair" hx-target="#story-editor-body" hx-disabled-elt="find .story-replace-go">
+  {% if notice %}<wa-callout variant="warning" size="s" role="alert"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ notice }}</wa-callout>{% endif %}
+  {% if repair is none %}<p>{{ reason }}</p>{% else %}
+  <input type="hidden" name="seen" value="{{ contents.seen }}">
+  <input type="hidden" name="draft_revision" value="{{ draft_revision }}">
+  <div class="wa-stack wa-gap-2xs"><strong>Changes</strong>
+    <ul class="wa-stack wa-gap-3xs">
+      <li>{{ some(repair.voices|length, 'line gets its script speaker back', 'lines get their script speaker back') }}, and {{ 'is' if repair.voices|length == 1 else 'are' }} recorded again</li>
+      <li>{{ some(repair.pauses, 'pause moves', 'pauses move') }} to the picture {{ 'it was' if repair.pauses == 1 else 'they were' }} written for</li>
+      <li>{{ some(repair.prompts, 'picture gets', 'pictures get') }} new prompts</li>
+      {% if repair.clips %}<li>{{ some(repair.clips, 'animation') }} to make again</li>{% endif %}
+    </ul></div>
+  <div class="wa-stack wa-gap-2xs"><strong>Stays</strong>
+    <span>{{ some(repair.kept, 'recording') }}, every picture already made, and all the words.
+      {%- if repair.whole %} {{ some(repair.whole, 'recorded line is', 'recorded lines are') }} long and would be split in a new {{ word }}, but stay{{ 's' if repair.whole == 1 }} whole here to keep the recording.{% endif %}
+      {%- if repair.chosen %} {{ some(repair.chosen, 'speaker') }} you chose by hand stay{{ 's' if repair.chosen == 1 }}.{% endif %}</span></div>
+  {% if repair.voices %}
+  <wa-details summary="Lines to record again">
+    <ul class="wa-stack wa-gap-s">{% for index, now, wanted, text, _ in repair.voices %}
+      <li><strong>Phrase {{ index }}</strong>, {{ now|replace('_', ' ') }} becomes {{ wanted|replace('_', ' ') }}<br>{{ text }}</li>{% endfor %}</ul>
+  </wa-details>
+  {% endif %}
+  {% if contents.paused %}<p>The paused {{ contents.paused|join(' and ') }} run is closed, because it would carry on from the old timeline. Start a new one afterwards.</p>{% endif %}
+  <p>First, a complete copy of the {{ word }} is kept and checked. You can put it back from here.</p>
+  {% endif %}
+  <div class="wa-cluster wa-gap-xs">
+    {% if repair is not none %}<wa-button class="story-replace-go" type="submit" variant="brand">Put it right</wa-button>{% endif %}
+    <wa-button appearance="outlined" data-dialog="close">{{ 'Close' if repair is none else 'Not now' }}</wa-button>
+  </div>
+</form>

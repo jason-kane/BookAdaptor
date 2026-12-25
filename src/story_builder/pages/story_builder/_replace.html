@@ -1,0 +1,11 @@
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/chapters/{{ number }}/book" data-title="Replace {{ word }} {{ number }} in the book?"
+      hx-post="{{ base }}/chapters/{{ number }}/book" hx-target="#story-editor-body">
+  <input type="hidden" name="seen" value="{{ seen }}">
+  <p>{{ 'The book has text for this ' ~ word ~ ' that StoryBuilder didn’t put there, or that was edited since.' if edited else 'The book already has a draft of this ' ~ word ~ '.' }} Replacing it keeps a copy of the old text in the chapter’s folder.</p>
+  <p><strong>Estimated re-render time</strong> No generated media to rebuild.</p>
+  <div class="wa-stack wa-gap-2xs story-quote"><strong class="wa-caption-m">In the book now, {{ '{:,}'.format(count(current)) }} words</strong><div class="story-text story-in-book">{{ current }}</div></div>
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button type="submit" variant="danger">Replace it with this draft</wa-button>
+    <wa-button appearance="outlined" data-dialog="close">Keep what’s there</wa-button>
+  </div>
+</form>
