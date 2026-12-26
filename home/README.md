@@ -266,6 +266,12 @@ Report links use run IDs, so an open report remains stable when another run
 starts. `/tests/unit/latest` and `/tests/ui/latest` always select the latest
 completed run for that suite; `/tests/` shows live status and output.
 
+When `TEST_RUNS_KEEP_DAYS` is set on the `home` service, Home removes old runs
+once a day. Unset or 0 turns this off. The days are counted back from each
+suite's newest finished run, not from today, so results stay until a newer run
+replaces them. Active runs and the runs behind the latest links are never
+removed. `test-runs/rotation.json` records the last rotation and what it removed.
+
 The video worker delegates GPU provider handoffs to Home through
 `POST /api/gpu/provider/switch`. Before a sibling handoff, the worker asks the
 current provider to unload its model and verifies at least 8 GiB of free VRAM.

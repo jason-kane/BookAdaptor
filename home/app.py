@@ -8,6 +8,7 @@ from flask import Flask, request
 from home.views import bp
 from home.code_viewer import bp as code_viewer_bp
 from home.test_views import bp as tests_bp
+from home import test_rotation
 from home.polish import bp as polish_bp
 from home.service_info import PANEL_SERVICES, TABLE_ROWS
 from home.service_members import MEMBER_METADATA
@@ -21,6 +22,7 @@ def create_app(config=None):
     app.config["POLISH_WORKSPACE"] = os.environ.get("POLISH_WORKSPACE")
     app.config["OLLAMA_BASE_URL"] = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
     app.config["OPENAI_API_KEY"] = os.environ.get("OPENAI_API_KEY", "")
+    app.config["TEST_RUNS_KEEP_DAYS"] = int(os.environ.get("TEST_RUNS_KEEP_DAYS") or 0)
     if config:
         app.config.update(config)
     app.register_blueprint(bp)
@@ -84,5 +86,6 @@ def create_app(config=None):
         content = filename.read_text() if filename.exists() else "{}"
         return app.response_class(content, mimetype="application/json")
 
-
+    if app.config["TEST_RUNS_KEEP_DAYS"] > 0:
+        test_rotation.start(app, app.config["TEST_RUNS_KEEP_DAYS"])
     return app
