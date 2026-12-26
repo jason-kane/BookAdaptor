@@ -507,6 +507,7 @@ services:
       - *book-shelf
       - *library-locks
       - ./assets:/assets
+      - ./comfy/ComfyUI/models/diffusers:/models/diffusers
       - ./comfy/ComfyUI/input:/input
       - ./comfy/ComfyUI/output:/output
       - ./comfy/ComfyUI/user/default/workflows:/workflows
