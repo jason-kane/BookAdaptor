@@ -66,6 +66,8 @@ services:
     environment:
       - POLISH_WORKSPACE=/polish-workspace
       - BOOKADAPTOR_ENV_FILE=/polish-workspace/.env.local
+      # Daily test-runs cleanup, counted back from each suite's newest run; 0 turns it off.
+      - TEST_RUNS_KEEP_DAYS=2
       # Home's Compose launches must retain the selected context model.
       - LLAMA_CONTEXT_MODEL_PATH=${LLAMA_CONTEXT_MODEL_PATH:-/models/Qwen_Qwen3.5-9B-Q5_K_M.gguf}
       - LLAMA_CONTEXT_MODEL_NAME=${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}
