@@ -112,8 +112,10 @@ services:
     profiles: ["on-demand", "test"]
     image: redis:8.8
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     command: [ "redis-server", "--bind", "0.0.0.0", "--port", "6379" ]
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 2s
@@ -694,6 +696,7 @@ volumes:
   library_locks:
   ai_toolkit_cache:
   postgres_data:
+  redis_data:
   pgadmin_data:
 
 networks:

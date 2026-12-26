@@ -5,15 +5,16 @@
 | Data | Where | Look at it with |
 | --- | --- | --- |
 | Chapter text, phrases, characters, stories | Postgres, volume `postgres_data` | `docker compose exec postgres psql -U bookadaptor -d bookadaptor` |
-| Queues, job status, styles | Redis | `docker compose exec redis redis-cli` |
+| Queues, job status, styles, style tags | Redis, volume `redis_data` | `docker compose exec redis redis-cli` |
 | Book folders (the library catalog), audio, images, video | `active/` (`/active`), or Shelf and Storage; see `docs/library-locations.md` | the filesystem |
 | ComfyUI inputs and outputs | `comfy/ComfyUI/input` and `output` | the filesystem |
 | Todo and Polish data | `src/todo/` | the filesystem |
 | Settings | `configuration.toml`, `docker-compose.yaml`, `.env*` | never print `.env*` values |
 
-Redis has no volume, so do not run `docker compose down` or recreate `redis`:
-its data would be lost. Use `docker compose restart <service>`, or
-`docker compose up -d --no-deps <service>` when a service must be recreated.
+`docker compose down` keeps the data in `postgres_data` and `redis_data`, but
+`docker compose down -v` deletes it, so never use `-v`. To restart one service,
+use `docker compose restart <service>`, or
+`docker compose up -d --no-deps <service>` when it must be recreated.
 
 ## What each service does
 
