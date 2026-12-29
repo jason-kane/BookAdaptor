@@ -3,20 +3,49 @@
         'chapter_missing_animations']);
     const observed = new Map();
     let cpuInitialized = false, gpuInitialized = false;
-    const storageKey = 'bookadaptor-animation-announcements';
+    let announcementDatabase;
 
-    function announce(key, message = 'Animation complete') {
-        // Queue snapshots arrive in every open tab. Let the first tab announce.
+    function openAnnouncementDatabase() {
+        return new Promise((resolve, reject) => {
+            const request = window.indexedDB.open('bookadaptor-announcements', 1);
+            request.onupgradeneeded = () => request.result.createObjectStore('announcements');
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    async function claimAnnouncement(key) {
+        announcementDatabase ??= openAnnouncementDatabase();
+        const database = await announcementDatabase;
+        // Read and write in one transaction so tabs cannot claim the same event.
+        return new Promise((resolve, reject) => {
+            const transaction = database.transaction('announcements', 'readwrite');
+            const store = transaction.objectStore('announcements');
+            const request = store.get('recent');
+            let claimed = false;
+            request.onsuccess = () => {
+                const saved = request.result || {};
+                const now = Date.now();
+                for (const [id, time] of Object.entries(saved)) {
+                    if (now - time > 86400000) delete saved[id];
+                }
+                if (saved[key]) return;
+                saved[key] = now;
+                store.put(saved, 'recent');
+                claimed = true;
+            };
+            transaction.oncomplete = () => resolve(claimed);
+            transaction.onabort = () => reject(transaction.error);
+        });
+    }
+
+    async function announce(key, message = 'Animation complete') {
         try {
-            const now = Date.now();
-            const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
-            if (saved[key]) return;
-            for (const [id, time] of Object.entries(saved)) {
-                if (now - time > 86400000) delete saved[id];
-            }
-            saved[key] = now;
-            localStorage.setItem(storageKey, JSON.stringify(saved));
-        } catch (_) { /* Page-local tracking still suppresses repeated snapshots. */ }
+            if (!await claimAnnouncement(key)) return;
+        } catch (_) {
+            // Without a shared claim, several tabs could speak the same event.
+            return;
+        }
         const speak = () => {
             if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
             const speech = new window.SpeechSynthesisUtterance(message);
@@ -64,7 +93,8 @@
             (started ? Number(task.completed_at || Date.now() / 1000) - started : 0));
         if (state === 'complete' && (previous ? previous.state !== 'complete' : freshEvent)) {
             const chapterVideo = ['encode_video', 'video_render', 'textoviva_rerender'].includes(task.action);
-            if (chapterVideo || (duration > 300 && !actions.has(task.action))) {
+            const delegatedWorkflow = task.action === 'gpu_workflow' && task.parent_job_id;
+            if (chapterVideo || (duration > 300 && !actions.has(task.action) && !delegatedWorkflow)) {
                 const key = task.action === 'encode_video' ? task.parent_job_id || task.job_id : task.job_id;
                 announce(`${key}:complete`, chapterVideo ? 'Chapter video assembled' : `${label} complete`);
             }
