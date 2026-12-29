@@ -10,7 +10,7 @@ from artifact_editor.characters import reference_sheets as sheets
 
 
 def test_sheet_layout_preserves_distinct_panels_and_full_source_frames(tmp_path):
-    colors = ['red', 'green', 'blue', 'yellow', 'cyan', 'magenta', 'orange', 'black']
+    colors = ['red', 'green', 'blue', 'yellow', 'cyan', 'magenta']
     panels = []
     for index, color in enumerate(colors):
         path = tmp_path / f'{index}.png'
@@ -19,10 +19,13 @@ def test_sheet_layout_preserves_distinct_panels_and_full_source_frames(tmp_path)
     destination = tmp_path / 'sheet.png'
     sheets.compose_sheet(panels, destination)
     with Image.open(destination) as sheet:
-        assert sheet.size == (2108, 1572)
+        assert sheet.size == (1584, 1572)
         for index, color in enumerate(colors):
-            assert sheet.getpixel((12 + index % 4 * 524 + 256, 12 + index // 4 * 780 + 384)) == Image.new('RGB', (1, 1), color).getpixel((0, 0))
-    sheets.compose_portrait_sheet(panels[4:7], tmp_path / 'portrait.png')
+            x, y = 12 + index % 3 * 524, 12 + index // 3 * 780
+            expected = Image.new('RGB', (1, 1), color).getpixel((0, 0))
+            assert sheet.getpixel((x, y)) == expected
+            assert sheet.getpixel((x + 511, y + 767)) == expected
+    sheets.compose_portrait_sheet(panels[3:], tmp_path / 'portrait.png')
     with Image.open(tmp_path / 'portrait.png') as portrait:
         assert portrait.size == (1584, 792)
     with pytest.raises(ValueError):
@@ -30,17 +33,27 @@ def test_sheet_layout_preserves_distinct_panels_and_full_source_frames(tmp_path)
 
 
 def test_sheet_panels_are_separate_views_with_consistent_identity_and_outfit():
-    assert len(sheets.VIEWS) == len(set(sheets.VIEWS)) == 8
-    for view in sheets.VIEWS:
-        prompt = sheets.panel_prompt('A traveler.\n\nA full-body reference.', view)
+    views = sheets.FULL_BODY_VIEWS + sheets.PORTRAIT_VIEWS
+    assert len(views) == len(set(views)) == 6
+    for index, view in enumerate(views):
+        portrait = index >= len(sheets.FULL_BODY_VIEWS)
+        prompt = sheets.panel_prompt('A traveler.\n\nA red coat. Holds a lantern.', view, portrait=portrait)
         assert '\n' not in prompt
-        assert 'exactly once in one uninterrupted frame' in prompt
-        assert 'exact same outfit in every view' in prompt
-        assert 'entire head in frame' in prompt
-        assert 'plain light blue backdrop' in prompt
-        assert 'soft even diffuse studio lighting' in prompt
-    assert all('full-body' in view for view in sheets.VIEWS[:4])
-    assert all('close-up' in view for view in sheets.VIEWS[4:])
+        assert 'one character centered in a single uninterrupted frame' in prompt
+        assert view in prompt
+        assert 'A traveler. A red coat. Holds a lantern.' in prompt
+        assert prompt.index('entire head in frame') < prompt.index('A traveler.')
+        assert prompt.index('hands are empty and relaxed') < prompt.index('Holds a lantern.')
+        assert 'Leave out any handheld objects' in prompt
+        assert 'worn accessories only' in prompt
+        assert 'hair, ears and any headwear' in prompt
+        assert '10% of the image height' in prompt
+        assert ('to the upper chest' in prompt) == portrait
+        assert ('to below the soles' in prompt) != portrait
+        assert 'plain light blue studio backdrop' in prompt
+        assert 'soft even diffuse lighting' in prompt
+    assert 'nose clearly points left' in sheets.PORTRAIT_VIEWS[1]
+    assert 'nose clearly points right' in sheets.PORTRAIT_VIEWS[2]
 
 
 def test_successful_training_sheet_queue_reuses_active_job(tmp_path, monkeypatch):
@@ -107,7 +120,7 @@ def test_sheet_worker_renders_from_the_adapter_alone_and_resumes_panels(tmp_path
     monkeypatch.setattr(characters, 'get_book_character', lambda *args: character)
     monkeypatch.setattr(characters, 'update_book_character', lambda chapter, tag, changes: character.update(changes['attributes']))
     monkeypatch.setattr(loras, 'catalog', lambda *args: [{'filename':'trained.safetensors', 'bookdir':'Writer/Book', 'character_tag':'Alice'}])
-    applied, rendered = [], []
+    applied, rendered, prompts = [], [], []
     from artifact_editor.characters import krea2_comfy_lora
     monkeypatch.setattr(krea2_comfy_lora, 'comfy_adapter', lambda directory, name: 'converted/' + name)
     def apply(workflow, adapters, model):
@@ -120,6 +133,7 @@ def test_sheet_worker_renders_from_the_adapter_alone_and_resumes_panels(tmp_path
          '2':{'class_type':'KSampler','inputs':{'seed':1}}}, {'FILENAME_PREFIX':'panel-'}))
     def render(workflow, template_environment):
         rendered.append(workflow)
+        prompts.append(template_environment['PROMPT'])
         # Identity comes only from the LoRA: no reference image is loaded or encoded.
         assert workflow['3']['inputs']['lora_name'] == 'converted/trained.safetensors'
         assert workflow['2']['inputs']['model'] == ['3', 0]
@@ -139,18 +153,21 @@ def test_sheet_worker_renders_from_the_adapter_alone_and_resumes_panels(tmp_path
             'sheet_trigger':'identity_alice','description':'A traveler'}
     folder = tmp_path / chapter.bookdir / 'characters/minimax'
     sheets.generate(chapter,task,lambda *args:None)
-    assert applied == [(['trained.safetensors'],'krea2')]*4
+    assert applied == [(['trained.safetensors'],'krea2')]*6
+    assert len(set(prompts)) == 6
+    assert all('to below the soles' in prompt for prompt in prompts[:3])
+    assert all('to the upper chest' in prompt for prompt in prompts[3:])
     assert len({workflow['2']['inputs']['seed'] for workflow in rendered}) == 1
     assert (tmp_path / chapter.bookdir / character['minimax_reference_sheet']).is_file()
     assert (tmp_path / chapter.bookdir / character['minimax_portrait_sheet']).is_file()
     saved = lora_wizard.load(chapter,draft['id'])
     assert saved['minimax_sheet_state'] == 'complete' and saved['minimax_sheet_source'] == sheets.SHEET_SOURCE
     sheets.generate(chapter,task,lambda *args:None)
-    assert len(rendered) == 4  # Resume reuses the finished full-body views.
+    assert len(rendered) == 6  # Resume reuses all finished renders.
     # Panels left by the older reference-image method are redrawn, not resumed.
     next(folder.rglob('source.txt')).unlink()
     sheets.generate(chapter,task,lambda *args:None)
-    assert len(rendered) == 8
+    assert len(rendered) == 12
 
 
 def test_krea2_adapter_keys_are_translated_without_changing_tensor_bytes(tmp_path):
@@ -240,21 +257,3 @@ def test_sheet_from_an_older_method_is_queued_again(tmp_path, monkeypatch):
     assert queued == []
     sheets.queue_sheet(book, draft)
     assert len(queued) == 1
-
-
-def test_detail_panels_enlarge_faces_and_outfits_without_cutting_full_views(tmp_path):
-    views = []
-    for index in range(4):
-        path = tmp_path / f'full-{index}.png'
-        Image.new('RGB', (768,1152), (index*60,20,40)).save(path)
-        views.append(path)
-    details = sheets.detail_panels(views,tmp_path)
-    assert len(details) == 4
-    for source in views:
-        with Image.open(source) as image:
-            assert image.size == (768,1152)
-    with Image.open(details[0]) as image:
-        assert image.width == 384
-        assert image.height == 461
-    with Image.open(details[1]) as image:
-        assert image.getpixel((0,0)) == (120,20,40)

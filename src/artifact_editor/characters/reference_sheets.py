@@ -7,44 +7,52 @@ from pathlib import Path
 import shutil
 from uuid import uuid4
 
-from artifact_editor.reference_images import HEADROOM
+from artifact_editor.reference_images import EMPTY_HANDS, HEADROOM
 
-VIEWS = (
-    'a full-body front view in a relaxed neutral standing pose, head and feet entirely inside the frame',
-    'a full-body back view in the same neutral standing pose and at the same camera distance',
-    'a full-body strict left profile at exactly 90 degrees, with the far limbs behind the near limbs',
-    'a full-body strict right profile at exactly 90 degrees, with the far limbs behind the near limbs',
-    'a straight-on head-and-shoulders close-up with a neutral expression and crisp facial structure',
-    'a head-and-shoulders three-quarter close-up with a small natural smile',
-    'a close-up of the side of the head showing the hair shape or species-specific head markings',
-    'a close-up of the upper torso showing the exact reference outfit construction or natural body markings',
+FULL_BODY_VIEWS = (
+    'The character faces the camera squarely, with both shoulders and both feet facing forward.',
+    'The character stands in strict side profile, with head, shoulders and hips turned 90 degrees '
+    'from the camera and the nose pointing toward the left edge of the image.',
+    'The character faces directly away from the camera, showing the back of the head and outfit.',
+)
+PORTRAIT_VIEWS = (
+    'The face and shoulders are square to the camera, with both sides of the face equally visible.',
+    'The face and shoulders turn 45 degrees toward the left edge of the image. '
+    'Both eyes are visible and the nose clearly points left of camera.',
+    'The face and shoulders turn 45 degrees toward the right edge of the image. '
+    'Both eyes are visible and the nose clearly points right of camera.',
 )
 
 
-def panel_prompt(description, view, *, guided=False):
+def panel_prompt(description, view, *, portrait=False, guided=False):
+    framing = (
+        'Frame from above the crown to the upper chest, with the shoulders and neck visible. '
+        'Use an eye-level camera and a calm, neutral expression. '
+        if portrait else
+        'Frame the complete standing figure from above the crown to below the soles. '
+        'Leave visible floor below both feet and space on both sides. '
+        'Use a level camera and a relaxed stance with arms slightly clear of the torso. '
+    )
     # The LoRA supplies identity. A color guide can inform the vision encoder
     # without adding reference latents that constrain the pose.
-    color = ('Use Picture 1 as the color palette for the face, hair and clothing. '
-             'Preserve its natural hues while drawing the requested new view. ' if guided else '')
+    color = ('Match the skin, hair and clothing colors to Picture 1. ' if guided else '')
+    identity = ' '.join(description.split())
+    if identity and not identity.endswith(('.', '!', '?')):
+        identity += '.'
     return (
-        color +
-        'A character design reference of one single person shown exactly once in one uninterrupted frame. '
-        'The identity description is: ' + ' '.join(description.split()) + '. '
-        'Ignore any framing, action or expression in that description; this panel shows ' + view + '. '
-        + HEADROOM + 'Document the character design faithfully: the same face, age, proportions, hair, colors, '
-        'markings, garment shapes and accessories. Keep the exact same outfit in every view. '
-        'Render a full-color character illustration with natural skin hues, distinct hair color '
-        'and visibly colored fabric and leather where appropriate. Use warm highlights and cool shadows. '
-        'Use a plain light blue backdrop, soft even diffuse studio lighting and neutral white balance. '
-        'Keep the subject centered, upright, fully readable and unobstructed, with generous clean margins. '
-        'No props unless already part of the identity, no other figures, '
-        'no repeated subjects, inset portraits, panels, reflections, lettering or watermarks.'
+        'A full-color character illustration of one character centered in a single uninterrupted frame. '
+        f'{view} {framing}{HEADROOM}{EMPTY_HANDS}'
+        f'Use the following description for physical appearance, clothing and worn accessories only. {identity} '
+        'Preserve the character’s facial structure, age, proportions, hair, markings, garment shapes and worn accessories. '
+        f'{color}'
+        'Use a plain light blue studio backdrop, soft even diffuse lighting and neutral white balance. '
+        'Keep the silhouette and visible identity details clear and unobstructed.'
     )
 
 
 # Bump when panel generation changes so sheets made the old way are redrawn
 # rather than resumed.
-SHEET_SOURCE = 'lora-color-guide-v3'
+SHEET_SOURCE = 'lora-color-guide-v5'
 
 
 def has_subject_color(path):
@@ -187,50 +195,27 @@ def current_status(book, character):
 
 
 def compose_sheet(panels, destination):
-    from PIL import Image, ImageOps
-    if len(panels) != 8:
-        raise ValueError('A MiniMax character sheet needs eight distinct panels.')
-    # Fixed cells preserve the entire rendered frame rather than cropping feet,
-    # hair or costume details. Gaps separate panels without text or drop shadows.
-    width, height, gap = 512, 768, 12
-    sheet = Image.new('RGB', (width * 4 + gap * 5, height * 2 + gap * 3), '#eeeeee')
-    for index, filename in enumerate(panels):
-        with Image.open(filename) as source:
-            panel = ImageOps.contain(ImageOps.exif_transpose(source).convert('RGB'), (width, height))
-            x = gap + (index % 4) * (width + gap) + (width - panel.width) // 2
-            y = gap + (index // 4) * (height + gap) + (height - panel.height) // 2
-            sheet.paste(panel, (x, y))
-    destination = Path(destination)
-    temporary = destination.with_suffix('.tmp.png')
-    sheet.save(temporary)
-    os.replace(temporary, destination)
-
-
-def detail_panels(full_views, folder):
-    """Enlarge known full-body views rather than trusting a model to reframe them."""
-    from PIL import Image
-    # Front face, left/right hair and face profiles, and front outfit details.
-    # Generous head boxes include the hair and shoulders; full figures are
-    # centered with margins by the four full-view prompts above.
-    regions = ((0, (.25, 0, .75, .40)), (2, (.20, 0, .80, .45)),
-               (3, (.20, 0, .80, .45)), (0, (.15, .20, .85, .65)))
-    result = []
-    for index, (source_index, bounds) in enumerate(regions, 5):
-        destination = Path(folder) / f'panel-{index:02d}.png'
-        with Image.open(full_views[source_index]) as source:
-            box = tuple(round(value * (source.width if axis % 2 == 0 else source.height)) for axis, value in enumerate(bounds))
-            source.crop(box).save(destination)
-        result.append(destination)
-    return result
+    if len(panels) != 6:
+        raise ValueError('A MiniMax character sheet needs three full-body views and three portraits.')
+    _compose_panels(panels, destination)
 
 
 def compose_portrait_sheet(panels, destination):
+    _compose_panels(panels, destination)
+
+
+def _compose_panels(panels, destination):
     from PIL import Image, ImageOps
-    sheet = Image.new('RGB', (1584, 792), '#eeeeee')
+    # Fit each complete render inside its cell so headroom and feet survive assembly.
+    width, height, gap = 512, 768, 12
+    rows = (len(panels) + 2) // 3
+    sheet = Image.new('RGB', (width * 3 + gap * 4, height * rows + gap * (rows + 1)), '#eeeeee')
     for index, filename in enumerate(panels):
         with Image.open(filename) as source:
-            panel = ImageOps.contain(ImageOps.exif_transpose(source).convert('RGB'), (512, 768))
-            sheet.paste(panel, (12 + index * 524 + (512 - panel.width) // 2, 12 + (768 - panel.height) // 2))
+            panel = ImageOps.contain(ImageOps.exif_transpose(source).convert('RGB'), (width, height))
+            x = gap + (index % 3) * (width + gap) + (width - panel.width) // 2
+            y = gap + (index // 3) * (height + gap) + (height - panel.height) // 2
+            sheet.paste(panel, (x, y))
     temporary = Path(destination).with_suffix('.tmp.png')
     sheet.save(temporary)
     os.replace(temporary, destination)
@@ -264,15 +249,18 @@ def generate(chapter, task, progress):
     # One seed for the views keeps the outfit consistent.
     seed = int.from_bytes(os.urandom(4), 'big')
     panels = []
+    views = FULL_BODY_VIEWS + PORTRAIT_VIEWS
     with color_guide(chapter, draft) as guide:
-        for index, view in enumerate(VIEWS[:4]):
+        for index, view in enumerate(views):
             panel = folder / f'panel-{index + 1:02d}.png'
             panels.append(panel)
             if panel.is_file():
                 continue
-            progress(index * 100 / 4, f'Generating MiniMax full-body view {index + 1}/4')
+            portrait = index >= len(FULL_BODY_VIEWS)
+            kind = 'portrait' if portrait else 'full-body view'
+            progress(index * 100 / len(views), f'Generating MiniMax {kind} · panel {index + 1}/{len(views)}')
             workflow, environment = reference_workflow('characters', task['description'])
-            environment['PROMPT'] = panel_prompt(task['description'], view, guided=bool(guide))
+            environment['PROMPT'] = panel_prompt(task['description'], view, portrait=portrait, guided=bool(guide))
             for node in workflow.values():
                 if node.get('class_type') == 'KSampler':
                     node['inputs']['seed'] = seed
@@ -286,10 +274,9 @@ def generate(chapter, task, progress):
             if not has_subject_color(outputs[0]):
                 raise RuntimeError('MiniMax produced a grayscale panel. Completed color panels are saved; retry the sheet.')
             shutil.copyfile(outputs[0], panel)
-    panels += detail_panels(panels, folder)
     destination = folder / 'sheet.png'
     compose_sheet(panels, destination)
-    compose_portrait_sheet(panels[4:7], folder / 'portrait.png')
+    compose_portrait_sheet(panels[len(FULL_BODY_VIEWS):], folder / 'portrait.png')
     with lora_training.locked(chapter, task['sheet_draft']):
         draft = lora_wizard.load(chapter, task['sheet_draft'])
         draft.update(minimax_sheet_state='complete', minimax_sheet_path=str(relative / 'sheet.png'),

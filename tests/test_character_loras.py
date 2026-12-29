@@ -93,6 +93,13 @@ def test_reference_template_connects_character_data_to_prompt_and_loads_adapters
     workflow = json.loads((ROOT / 'templates/ui.t2i.krea2-references_Krea 2 Character References.json').read_text())
     assert workflow['extra']['bookadaptor']['character_references'] is True
     nodes = {n['id']: n for n in workflow['nodes']}
+    master_prompt = next(n for n in nodes.values() if n.get('title') == 'Master Prompt')
+    guidance = master_prompt['widgets_values_named']['string']
+    assert master_prompt['widgets_values'][0] == guidance
+    assert 'every object visibly held in this shot' in guidance
+    assert 'same clause as the holder’s action' in guidance
+    assert 'prop name and relevant physical details' in guidance
+    assert 'only objects still in hand' in guidance
     references = next(n for n in nodes.values() if n.get('title') == 'CHARACTER_REFERENCES')
     framing = next(n for n in nodes.values() if n.get('type') == 'StringConcatenate')
     assert 'headroom' in framing['widgets_values_named']['string_a']
