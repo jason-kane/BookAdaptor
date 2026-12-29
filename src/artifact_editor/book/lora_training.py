@@ -296,8 +296,10 @@ def run_job(book, draft_id, toolkit, client=None):
             from threading import Event, Thread
             stop_watcher = Event()
             def publish_progress_changes():
-                previous_progress = None
+                import training_clock
+                previous_progress, counted = None, time.monotonic()
                 while not stop_watcher.wait(2):
+                    counted = training_clock.count(client, folder / 'training.log', counted)
                     progress = training_progress(folder)
                     signature = (progress['percent'], progress['message'])
                     if signature != previous_progress:

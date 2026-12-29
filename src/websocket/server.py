@@ -1485,6 +1485,7 @@ def run_tracked_task(client, callback, *args):
         None,
     )
     if task:
+        import training_clock
         from task_queue import with_task_provider
         from gpu_service import (
             service_switching_enabled,
@@ -1493,8 +1494,14 @@ def run_tracked_task(client, callback, *args):
 
         task.update(with_task_provider(task))
         provider = task["provider"]
+        # A request whose caller has given up goes straight to its handler,
+        # which rejects it, instead of loading a model for it first.
+        given_up = task.get("action") in (
+            "gpu_workflow", "gpu_llama", "gpu_llama_tokens", "worker_rpc",
+        ) and training_clock.expired(client, task)
         if (
-            service_switching_enabled()
+            not given_up
+            and service_switching_enabled()
             and task.get("action") != "gpu_service_switch"
             and provider in ("llama", "llama_context", "comfyui", "python")
         ):
@@ -1937,7 +1944,8 @@ def run_worker_rpc(client, task):
     from worker_operations import execute_isolated as execute
 
     # Do not start requests whose caller has already timed out.
-    if time.time() >= task["deadline"]:
+    import training_clock
+    if training_clock.expired(client, task):
         return
     response = {"job_id": task["job_id"]}
     try:

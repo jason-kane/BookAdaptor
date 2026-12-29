@@ -65,6 +65,7 @@ def call_worker_via_queue(operation, arguments):
     from cpu_queue import connection, cancellation_requested, TaskCancelled
     from gpu_tasks import render_context
     from task_queue import VIDEO_QUEUE, enqueue_task
+    import training_clock
 
     client = connection()
     job_id = uuid.uuid4().hex
@@ -73,12 +74,13 @@ def call_worker_via_queue(operation, arguments):
     context = _task_context.get()
     task = {**render_context.get(), **context, "job_id": job_id,
             "action": "worker_rpc", "operation": operation,
-            "arguments": arguments, "deadline": deadline}
+            "arguments": arguments, "deadline": deadline,
+            "training_mark": training_clock.seconds(client)}
     if operation == "sentences":
         task["job_type"] = sentence_task_label(**context)
     try:
         enqueue_task(client, VIDEO_QUEUE, task)
-        while time.time() < deadline:
+        while not training_clock.expired(client, task):
             if cancellation_requested(client, task):
                 raise TaskCancelled("Parent task cancelled by user")
             response = client.blpop(result_key, timeout=5)
