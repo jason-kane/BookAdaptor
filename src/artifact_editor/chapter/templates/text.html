@@ -1,8 +1,8 @@
 {% extends "base.html" %}
+{% set numbered_chapter_title = 'Chapter ' ~ chapter.number %}
 
 {% block title %}
-{% set numbered_chapter_title = 'Chapter ' ~ chapter.number|string %}
-<title>{% if chapter_title == numbered_chapter_title %}{{ numbered_chapter_title }}{% else %}{{ numbered_chapter_title }}: {{ chapter_title }}{% endif %}</title>
+<title>{{ numbered_chapter_title }}{% if chapter_title and chapter_title != numbered_chapter_title %}: {{ chapter_title }}{% endif %}</title>
 {% endblock %}
 
 {% block styles %}
@@ -1228,7 +1228,7 @@
 
 <script type="module">
     // import Quill from "/static/js/quill.js";
-    import {createSectionSaver} from '{{ url_for("static", filename="js/chapter-sections.mjs", v="section-authority-1") }}';
+    import {createSectionSaver} from '{{ url_for("static", filename="js/chapter-sections.mjs", v="section-authority-2") }}';
     import {registerDinkus, editorDinkuses, storedDinkuses, insertDinkus} from '{{ url_for("static", filename="js/chapter-dinkus.mjs", v="1") }}';
     registerDinkus(Quill);
     const Parchment = Quill.import('parchment');
@@ -1308,6 +1308,67 @@
         }
     };
 
+    const applyText = document.getElementById('apply-text-to-phrase');
+    applyText?.addEventListener('click', async () => {
+        const status = document.getElementById('apply-text-to-phrase-status');
+        applyText.disabled = true;
+        status.textContent = 'Applying text…';
+        try {
+            await window.saveChapterSectionsNow();
+            const response = await fetch(applyText.dataset.url, {
+                method: 'POST',
+                headers: {'If-Match': sectionSaver.revision}
+            });
+            if (!response.ok) throw new Error(await response.text());
+            const result = await response.json();
+            status.textContent = result.message;
+            if (result.phrase_index !== undefined) {
+                htmx.trigger(document.querySelector('wa-tab-panel[name="timeline"]'), 'load-column');
+            }
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            applyText.disabled = false;
+        }
+    });
+
+    const regeneratePageButtons = document.querySelectorAll('[data-regenerate-page-url]');
+    for (const button of regeneratePageButtons) {
+        button.addEventListener('click', async () => {
+            const status = document.getElementById('chapter-regenerate-page-status');
+            const label = button.dataset.pageLabel;
+            regeneratePageButtons.forEach(control => { control.disabled = true; });
+            status.textContent = `Loading the ${label} template…`;
+            try {
+                const response = await fetch(button.dataset.regeneratePageUrl, {cache: 'no-store'});
+                if (!response.ok) throw new Error(await response.text());
+                const template = await response.json();
+                const existing = chapterSections.filter(section => section.section_type === template.section_type);
+                if (existing.some(section => !section.template)
+                        && !window.confirm(`Replace the edited ${label} with the saved template?`)) {
+                    status.textContent = '';
+                    return;
+                }
+
+                const nextSection = existing[0] || chapterSections.find(section =>
+                    template.section_type === 'book_page' || section.section_type !== 'book_page');
+                addChapterSection(template, nextSection, 'before');
+                for (const section of existing) {
+                    chapterSections.splice(chapterSections.indexOf(section), 1);
+                    section.element.remove();
+                }
+                updateChapterSectionControls();
+                status.textContent = `Saving ${label}…`;
+                await window.saveChapterSectionsNow();
+                status.textContent = `${label} regenerated and saved.`;
+            } catch (error) {
+                status.textContent = `Could not regenerate ${label}. ${error.message}`;
+            } finally {
+                regeneratePageButtons.forEach(control => { control.disabled = false; });
+            }
+        });
+    }
+
     window.showPhraseSource = (ranges, expectedText) => {
         if (window.showScriptLine) { window.showScriptLine(ranges, expectedText); return; }
         const range = ranges[0];
@@ -1315,7 +1376,7 @@
         if (!section) throw new Error('Import or typeset the chapter to map this phrase to {{ text_name(chapter) }}.');
         const source = ranges.map(span => Array.from(storedDinkuses(chapterSections[span.section]?.editor.getContents().ops || []).map(op => op.insert).join('')).slice(span.start, span.end).join('')).join('');
         if (source.replace(/\s/g, '') !== expectedText.replace(/\s/g, '')) {
-            throw new Error('Text has changed. Import the current sections before locating this phrase.');
+            throw new Error('{{ text_name(chapter) }} and the timeline differ. For a wording edit within one phrase, choose Text actions → Apply Text to Phrase, then try again.');
         }
         const characters = Array.from(storedDinkuses(section.editor.getContents().ops).map(op => op.insert).join(''));
         const start = characters.slice(0, range.start).join('').length;
@@ -1468,6 +1529,7 @@
             // Quill normalizes its terminal newline on load. That normalization
             // is not a user edit and must not trigger a save during timeline work.
             sectionSaver.initialize(window.getChapterSectionsPayload(), revision);
+            regeneratePageButtons.forEach(button => { button.disabled = false; });
         }).catch(error => {
             console.error('Could not load chapter sections:', error);
             if (!chapterSections.length) addChapterSection();
@@ -1566,6 +1628,7 @@
             <wa-tab panel="text">Text</wa-tab>
             <wa-tab panel="mood">Mood</wa-tab>
             <wa-tab panel="theme">Theme</wa-tab>
+            <wa-tab panel="meta">Meta</wa-tab>
             <wa-tab-panel name="text">
                 <div class="chapter-tab-scroll-area" data-custom-scrollbar data-scrollbar-shape="sphere" data-scrollbar-label="Scroll chapter {{ text_name(chapter)|lower }}">
                     <div id="chapter-text-scroll" class="chapter-text-scroll" data-scroll-viewport tabindex="0" aria-label="Chapter {{ text_name(chapter)|lower }}">
@@ -1597,6 +1660,33 @@
                     <p id="chapter-theme-status" role="status" aria-live="polite"></p>
                 </div>
             </wa-tab-panel>
+            <wa-tab-panel name="meta">
+                <form class="wa-stack" data-numbered-title="{{ numbered_chapter_title }}"
+                      hx-put="{{ url_for('library.book.chapter.update_title', **chapter.kwargs) }}"
+                      hx-swap="none" hx-disabled-elt="find wa-button"
+                      hx-on::before-request="this.querySelector('[role=status]').textContent = 'Saving chapter name…'"
+                      hx-on::after-request="
+                          const status = this.querySelector('[role=status]');
+                          if (!event.detail.successful) {
+                              status.textContent = 'Could not save the chapter name. Try again.';
+                              return;
+                          }
+                          const name = event.detail.xhr.responseText;
+                          const numberedTitle = this.dataset.numberedTitle;
+                          const label = name && name !== numberedTitle ? numberedTitle + ': ' + name : numberedTitle;
+                          document.getElementById('navbar-chapters-title').textContent = label;
+                          document.querySelector('#navbar-chapters [aria-current=page]').textContent = label;
+                          document.title = label;
+                          status.textContent = 'Chapter name saved.';
+                      ">
+                    <wa-input id="chapter_title" name="chapter_title" label="Chapter name"
+                              value="{{ chapter_title or '' }}"></wa-input>
+                    <div class="wa-cluster">
+                        <wa-button type="submit" variant="brand">Save name</wa-button>
+                        <span role="status"></span>
+                    </div>
+                </form>
+            </wa-tab-panel>
         </wa-tab-group>
         </div>
         <button type="button" class="chapter-actions-trigger" data-drawer="chapter-text-actions" aria-label="Open {{ text_name(chapter) }} actions" title="{{ text_name(chapter) }} actions" onclick="const d=document.getElementById(this.dataset.drawer),r=this.closest('.chapter-column').getBoundingClientRect();d.style.setProperty('--chapter-drawer-left',r.left+'px');d.style.setProperty('--chapter-drawer-width',r.width+'px');d.style.setProperty('--chapter-trigger-bottom',(innerHeight-this.getBoundingClientRect().bottom)+'px');d.open=true"><wa-icon name="chevron-up" aria-hidden="true"></wa-icon></button>
@@ -1605,15 +1695,37 @@
                 <section class="chapter-actions-section" aria-labelledby="text-actions-heading">
                     <h3 id="text-actions-heading">{{ text_name(chapter) }}</h3>
                     <div class="chapter-actions-grid">
+                        {%- if script %}
+                        <wa-button href="{{ script.base }}/scripts/{{ script.number }}" variant="neutral" appearance="accent" size="medium">Open in StoryBuilder</wa-button>
+                        {%- else %}
+                        <wa-button id="apply-text-to-phrase" variant="neutral" appearance="accent" size="medium"
+                            data-url="{{ url_for('library.book.chapter.apply_sections_to_phrase', **chapter.kwargs) }}"
+                            aria-describedby="apply-text-to-phrase-status">Apply Text to Phrase</wa-button>
+                        <div id="apply-text-to-phrase-status" class="chapter-action-status" role="status"></div>
                         <wa-button
                             id="reflow_btn"
                             data-reflow-url="{{ url_for('library.book.chapter.reflow_paragraphs') }}"
                             onclick="reflowChapterParagraphs(this)"
                             variant="neutral" appearance="accent" size="medium"
                         >Reflow Paragraphs</wa-button>
+                        {%- endif %}
                         {{import_button|safe}}
                     </div>
                 </section>
+                {% if not chapter.config.get('story_script') %}
+                <section class="chapter-actions-section" aria-labelledby="chapter-page-templates-heading">
+                    <h3 id="chapter-page-templates-heading">Page templates</h3>
+                    <div class="chapter-actions-grid">
+                        {% for kind, label in [('book_page', 'Book Page'), ('chapter_page', 'Chapter Page')] %}
+                        <wa-button type="button" variant="neutral" appearance="accent" size="medium" disabled
+                            data-page-label="{{ label }}"
+                            data-regenerate-page-url="{{ url_for('library.book.chapter.chapter_page_template', kind=kind, **chapter.kwargs) }}"
+                            aria-describedby="chapter-regenerate-page-status">Regenerate {{ label }}</wa-button>
+                        {% endfor %}
+                        <div id="chapter-regenerate-page-status" class="chapter-action-status" role="status"></div>
+                    </div>
+                </section>
+                {% endif %}
                 <section class="chapter-actions-section" aria-labelledby="chapter-analysis-heading">
                     <h3 id="chapter-analysis-heading">Chapter analysis</h3>
                     <div class="chapter-actions-grid">

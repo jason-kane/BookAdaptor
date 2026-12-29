@@ -1856,6 +1856,8 @@ def _chapter_script(chapter):
 @bp.route("")
 @bp.route("/")
 def chapter_base():
+    from artifact_editor.book.book import Book
+    from artifact_editor.book.textoviva import chapter_numbers
     from artifact_editor.phrases import htmx as phrases_htmx
     preview_dir = os.path.join(const.LIBRARY_DIR, g.chapter.chapterdir, g.chapter.language)
     typeset_previews_ready = all(os.path.isfile(os.path.join(preview_dir, filename)) for filename in (
@@ -1910,6 +1912,7 @@ def chapter_base():
         pretty_title=g.chapter.config.get("title", g.title),
         chapter_title=g.chapter.chapter_title,
         chapter=g.chapter,
+        chapter_choices=chapter_choices,
         is_chapter=True,
     )
 
@@ -3554,9 +3557,23 @@ def finish_chapter_import(chapter, sections_fingerprint, progress=None):
 #  /update_title
 @bp.route("/update_title", methods=["PUT"])
 def update_title():
-    new_title = request.form.get("chapter_title")
+    new_title = request.form["chapter_title"]
     g.chapter.set_chapter_title(new_title)
-    return "", 200
+    return flask.Response(new_title, mimetype="text/plain")
+
+
+@bp.get("/sections/page-template/<kind>")
+def chapter_page_template(kind):
+    from artifact_editor.book.pages import book_for, enabled_pages, template_section
+
+    if kind not in ('book_page', 'chapter_page'):
+        flask.abort(404)
+    book = book_for(g.chapter)
+    if kind not in enabled_pages(book, g.chapter):
+        return 'This page template is disabled or empty.', 422
+    response = flask.jsonify(template_section(kind, book, g.chapter))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @bp.route("/sections", methods=["GET", "POST"])
@@ -3592,6 +3609,32 @@ def chapter_sections():
     response = flask.make_response('', 200)
     response.set_etag(revision)
     return response
+
+
+@bp.post("/sections/apply-to-phrase")
+def apply_sections_to_phrase():
+    from filelock import Timeout
+    from artifact_editor.book.pages import SectionsChangedError
+    from .phrase_text import apply_saved_phrase_text
+
+    revision = request.headers.get('If-Match', '').strip('"')
+    try:
+        result = apply_saved_phrase_text(
+            g.chapter, revision,
+            lambda ops: html.escape(t.ops_to_internal_representation(ops)
+                                    .render_tree(mode='latex').replace('\n', r'\n')),
+        )
+    except Timeout:
+        return 'A chapter job is running. Apply the edit after it finishes.', 409
+    except SectionsChangedError as error:
+        return str(error), 409
+    except ValueError as error:
+        return str(error), 400
+    if result is None:
+        return jsonify(message='Phrases are already up to date.')
+    index, audio_kept = result
+    audio_message = 'Kept the existing audio.' if audio_kept else 'This phrase needs updated audio.'
+    return jsonify(phrase_index=index, message=f'Updated phrase {index}. {audio_message}')
 
 
 @bp.route("/delta", methods=["GET"])

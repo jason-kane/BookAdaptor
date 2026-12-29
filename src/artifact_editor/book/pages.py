@@ -62,7 +62,7 @@ def templates(book):
 def expand(delta, chapter):
     """Replace macros even when Quill split a token across formatting runs."""
     result = deepcopy(delta)
-    title = chapter.chapter_title
+    title = chapter.chapter_title or ''
     # The default title is already represented by the chapter number line.
     if title == f'Chapter {chapter.number}':
         title = ''

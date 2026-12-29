@@ -23,6 +23,7 @@
     href="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/styles/color/palettes/elegant.css"
   />
 
+  {% if is_chapter %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/navbar-chapters.css', v='1') }}">{% endif %}
   <!-- Native styles/CSS reset -->
   <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/styles/native.css" />
 
@@ -307,18 +308,7 @@
             
             {% if is_chapter %}
               <wa-breadcrumb-item>
-                <wa-input
-                  id="chapter_title"
-                  name="chapter_title"
-                  value="{{chapter.cosmetic}}"
-                  hx-put="update_title"
-                  hx-trigger="change"
-                  hx-include="#chapter_title"
-                  hx-swap="none"
-                  placeholder="Chapter Title"
-                  size="small"
-                  style="width: 15em;"
-                ></wa-input>
+                {% include "navbar-chapters.html" %}
             {% else %}
               <wa-breadcrumb-item href="{{ url_for('library.book.chapter.chapter_base', author=author.name, title=title, chapter_number=chapter.number, language=chapter.language) }}">
                 {% if chapter.cosmetic %}

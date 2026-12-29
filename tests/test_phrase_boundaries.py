@@ -41,6 +41,27 @@ def test_exact_projection_tracks_repeated_words_to_original_quill_offsets():
     assert projected[1]['character_start']==len('Redredblue.')
 
 
+def test_apply_saved_number_heading_only_changes_one_phrase():
+    soup = BeautifulSoup(
+        '<chapter><phrase section_type="chapter_page" src="one.wav">\nChapter 1\n\n</phrase>'
+        '<phrase>Without, </phrase><phrase>the night was cold.</phrase></chapter>', 'xml')
+    source = [
+        {'section_type': 'chapter_page', 'typesetting_method': 'plain', 'ops': [{'insert': '1\n\n'}]},
+        {'section_type': 'chapter_text', 'typesetting_method': 'plain',
+         'ops': [{'insert': 'Without, the night was cold.'}]},
+    ]
+    phrase, updated = boundaries.phrase_text_edit(soup, source)
+    assert phrase is soup.phrase
+    assert updated == '\n1\n\n'
+    assert phrase['src'] == 'one.wav'
+    phrase.string = updated
+    assert boundaries.phrase_text_edit(soup, source) is None
+    source[0]['ops'][0]['insert'] = '2\n\n'
+    source[1]['ops'][0]['insert'] = 'Outside, the night was cold.'
+    with pytest.raises(ValueError, match='one existing phrase'):
+        boundaries.phrase_text_edit(soup, source)
+
+
 @pytest.mark.parametrize('left,right,source', [
     ('"deck"', ', ', '"deck", '), ('"', 'most pessimum"', '"most pessimum"'),
     ('One', 'word.', 'One word.'),
@@ -130,7 +151,7 @@ def test_delete_phrase_already_removed_from_text(phrase_removal_timeline):
     soup = chapter()
     source[0]['ops'] = [{'insert': 'Green gold.\n'}]
     before = str(soup)
-    with pytest.raises(ValueError, match='Import the current Text'):
+    with pytest.raises(ValueError, match='Apply Text to Phrase'):
         boundaries.remove_phrase_words(soup, source, 0, 'Red red blue.')
     assert str(soup) == before
 
@@ -157,7 +178,7 @@ def test_stale_phrase_and_unimported_editor_words_are_rejected_without_mutation(
     with pytest.raises(ValueError,match='changed while editing'):
         boundaries.change_boundary(soup,sections(),0,'split',1,'Outdated text')
     source=sections();source[0]['ops'][-1]['insert']+='Added text.'
-    with pytest.raises(ValueError,match='Import the current Text'):
+    with pytest.raises(ValueError,match='Apply Text to Phrase'):
         boundaries.change_boundary(soup,source,0,'split',1)
     assert str(soup)==before
 

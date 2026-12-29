@@ -39,6 +39,46 @@ def source_document(sections):
     return rows, cleaned, fingerprint
 
 
+def phrase_text_edit(soup, sections):
+    """Find the one phrase that can absorb the edit with its neighbors intact."""
+    rows, _, _ = source_document(sections)
+    positions = [index for index, row in enumerate(rows) if not row[0].isspace()]
+    current = ''.join(rows[index][0] for index in positions)
+    phrases = [p for p in soup.find_all('phrase') if p.get('type') != 'dinkus']
+    originals = [''.join(p.get_text().split()) for p in phrases]
+    previous = ''.join(originals)
+    if previous == current:
+        return None
+    if not phrases:
+        raise ValueError('Split the chapter into phrases first.')
+
+    prefix = 0
+    while prefix < min(len(previous), len(current)) and previous[prefix] == current[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < min(len(previous), len(current)) and previous[-1 - suffix] == current[-1 - suffix]:
+        suffix += 1
+    start = 0
+    candidates = []
+    for phrase, original in zip(phrases, originals):
+        end = start + len(original)
+        tail = len(previous) - end
+        stop = len(current) - tail
+        if original and start <= prefix and tail <= suffix and start < stop:
+            first, last = positions[start], positions[stop - 1]
+            section = rows[first][2]
+            if rows[last][2] == section and sections[section]['section_type'] == phrase.get('section_type', 'chapter_text'):
+                text = ''.join(row[0] for row in rows[first:last + 1])
+                old = phrase.get_text()
+                leading = old[:len(old) - len(old.lstrip())]
+                trailing = old[len(old.rstrip()):]
+                candidates.append((phrase, leading + text + trailing))
+        start = end
+    if len(candidates) != 1:
+        raise ValueError('Apply an edit within one existing phrase at a time. Use the Timeline controls to change phrase boundaries.')
+    return candidates[0]
+
+
 def phrase_projection(soup, sections, *, exclude_phrase=None):
     """Resolve every phrase exactly, including repeated words and inline styles."""
     rows, cleaned, fingerprint = source_document(sections)
@@ -47,7 +87,7 @@ def phrase_projection(soup, sections, *, exclude_phrase=None):
     phrases = [p for p in soup.find_all('phrase') if p.get('type') != 'dinkus' and p is not exclude_phrase]
     spoken = ''.join(c for p in phrases for c in p.get_text() if not c.isspace())
     if source != spoken:
-        raise ValueError('Chapter text has changed. Import the current Text sections before editing phrase boundaries or generating Rainbow.')
+        raise ValueError('Text and the timeline differ. For a wording edit within one phrase, choose Text actions → Apply Text to Phrase, then try again.')
     result, consumed = [], 0
     for phrase in phrases:
         count = sum(not c.isspace() for c in phrase.get_text())

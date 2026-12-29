@@ -1,0 +1,44 @@
+#navbar-chapters-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wa-space-xs);
+    font-size: var(--wa-font-size-s);
+    padding: var(--wa-space-2xs) var(--wa-space-s);
+}
+
+#navbar-chapters-title {
+    max-inline-size: min(15rem, 35vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#navbar-chapters {
+    position-area: bottom span-right;
+    position-try-fallbacks: flip-inline, flip-block;
+    margin: var(--wa-space-2xs) 0;
+    max-inline-size: min(24rem, 90vw);
+    max-block-size: min(55vh, 24rem);
+    overflow: auto;
+    padding: var(--wa-space-2xs);
+    background: var(--wa-color-surface-raised);
+    border: 1px solid var(--wa-color-surface-border);
+    border-radius: var(--wa-border-radius-m);
+    box-shadow: var(--wa-shadow-m);
+}
+
+#navbar-chapters a {
+    display: block;
+    padding: var(--wa-space-xs) var(--wa-space-s);
+    border-radius: var(--wa-border-radius-s);
+    color: var(--wa-color-text-normal);
+    text-decoration: none;
+}
+
+#navbar-chapters a[aria-current="page"] {
+    font-weight: var(--wa-font-weight-bold);
+}
+
+#navbar-chapters a:is(:hover, :focus-visible) {
+    background: var(--wa-color-surface-lowered);
+}

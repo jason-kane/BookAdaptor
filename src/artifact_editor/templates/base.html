@@ -13,6 +13,7 @@
   <!-- HTMX -->
   <script defer src="{{ url_for('static', filename='js/source-images.js', v='7') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles/source-images.css', v='3') }}">
+  {% if is_chapter %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/navbar-chapters.css', v='1') }}">{% endif %}
   <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/htmx-ext-ws@2.0.4"
     integrity="sha384-1RwI/nvUSrMRuNj7hX1+27J8XDdCoSLf0EjEyF69nacuWyiJYoQ/j39RT1mSnd2G"
@@ -311,18 +312,7 @@
           
           {% if is_chapter %}
             <wa-breadcrumb-item>
-              <wa-input
-                id="chapter_title"
-                name="chapter_title"
-                value="{{chapter.cosmetic}}"
-                hx-put="update_title"
-                hx-trigger="change"
-                hx-include="#chapter_title"
-                hx-swap="none"
-                placeholder="Chapter Title"
-                size="small"
-                style="width: 15em;"
-              ></wa-input>
+              {% include "navbar-chapters.html" %}
           {% else %}
             <wa-breadcrumb-item href="{{ url_for('library.book.chapter.chapter_base', author=author.name, title=title, chapter_number=chapter.number, language=chapter.language) }}">
               {% if chapter.cosmetic %}

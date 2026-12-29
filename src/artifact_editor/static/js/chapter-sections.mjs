@@ -4,6 +4,9 @@ export function createSectionSaver({getPayload, request}) {
     let savedPayload = null;
     let pending = Promise.resolve();
     return {
+        get revision() {
+            return revision;
+        },
         initialize(payload, sourceRevision) {
             if (!sourceRevision) throw new Error('Reload the chapter to safely save Text sections.');
             revision = sourceRevision;
