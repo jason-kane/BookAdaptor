@@ -7,7 +7,23 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from artifact_editor.tts.source_audio import alignment_tokens, extract, fingerprint, index_phrases, tokens, reuse_title_author
+from artifact_editor.tts.source_audio import (
+    alignment_tokens, extract, fingerprint, index_phrases, matches_numbered_heading, tokens, reuse_title_author,
+)
+
+
+def test_editing_a_heading_reuses_only_a_verified_number_only_recording():
+    from bs4 import BeautifulSoup
+
+    chapter = SimpleNamespace(number=1)
+    phrase = BeautifulSoup('<phrase section_type="chapter_page">1</phrase>', 'xml').phrase
+    record = {'tokens': ['chapter', '1'], 'recorded_text': 'one', 'heading_match': {'chapter': 1}}
+    assert matches_numbered_heading(chapter, phrase, record)
+    assert not matches_numbered_heading(chapter, phrase, dict(record, recorded_text='chapter one'))
+    assert not matches_numbered_heading(chapter, phrase, dict(record, heading_match={'chapter': 2}))
+    assert not matches_numbered_heading(chapter, phrase, dict(record, reuse_from={'chapter': 0}))
+    phrase['section_type'] = 'chapter_text'
+    assert not matches_numbered_heading(chapter, phrase, record)
 
 
 def test_repeated_phrases_and_missing_passages_keep_chapter_order():
