@@ -215,3 +215,19 @@ def test_every_service_running_checkout_code_is_stopped():
         mounts = [volume.split(':')[0].rstrip('/') for volume in service.get('volumes', []) if isinstance(volume, str)]
         if {'./src', './home'} & set(mounts) and 'test' not in service.get('profiles', []):
             assert f"'{name}'" in names, name
+
+
+def test_save_and_load_pass_the_chosen_folder_to_the_app(installed, tmp_path):
+    folder = tmp_path / 'my books/fables'
+    result = installed.run('save-book', 'Aesop', 'Fables', str(folder), '--chapters', '1-3', '--license', 'CC0-1.0')
+    assert result.returncode == 0, result.stderr
+    line = installed.log[installed.called('artifact_editor.share')[0]]
+    assert f'-v {folder}:/share ' in line and line.endswith('save --chapters=1-3 --license=CC0-1.0 -- Aesop Fables')
+    assert installed.run('load-book', str(folder), '--as', 'Copy').returncode == 0
+    line = installed.log[installed.called('artifact_editor.share')[0]]
+    assert f'-v {folder}:/share:ro ' in line and line.endswith('load --as=Copy')
+
+
+def test_load_needs_an_existing_folder(installed, tmp_path):
+    result = installed.run('load-book', str(tmp_path / 'nowhere'))
+    assert result.returncode == 1 and not installed.called('artifact_editor.share')

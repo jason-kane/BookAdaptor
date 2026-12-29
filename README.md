@@ -65,6 +65,11 @@ the files in `active/`, and are never deleted for you.
 
 ComfyUI is not updated by this command.
 
+## Share books
+
+`./bookadaptor save-book` and `load-book` move a book between installs through a git
+repository. See [Sharing books](docs/sharing-books.md).
+
 ## ComfyUI
 
 from the repo directory:
