@@ -7,13 +7,17 @@
   <input type="hidden" name="draft_revision" value="{{ draft_revision }}">
   <div class="wa-stack wa-gap-2xs"><strong>Changes</strong>
     <ul class="wa-stack wa-gap-3xs">
-      <li>{{ some(repair.voices|length, 'line gets its script speaker back', 'lines get their script speaker back') }}, and {{ 'is' if repair.voices|length == 1 else 'are' }} recorded again</li>
-      <li>{{ some(repair.pauses, 'pause moves', 'pauses move') }} to the picture {{ 'it was' if repair.pauses == 1 else 'they were' }} written for</li>
-      <li>{{ some(repair.prompts, 'picture gets', 'pictures get') }} new prompts</li>
+      {% if repair.voices %}<li>{{ some(repair.voices|length, 'line gets its script speaker back', 'lines get their script speaker back') }}, and {{ 'is' if repair.voices|length == 1 else 'are' }} recorded again</li>{% endif %}
+      {% if repair.pauses %}<li>{{ some(repair.pauses, 'pause moves', 'pauses move') }} to the picture {{ 'it was' if repair.pauses == 1 else 'they were' }} written for</li>{% endif %}
+      {% if repair.shots %}<li>{{ some(repair.shots, 'picture shows', 'pictures show') }} what the script says again, with its people and clothes</li>{% endif %}
+      {% if repair.added %}<li>{{ some(repair.added, 'picture') }} between the script’s shots {{ 'is' if repair.added == 1 else 'are' }} placed again, each as another angle on the shot before it</li>{% endif %}
+      {% if repair.movements %}<li>{{ some(repair.movements, 'movement text') }} {{ 'is' if repair.movements == 1 else 'are' }} taken out, and Score writes {{ 'it' if repair.movements == 1 else 'them' }} again from the script</li>{% endif %}
+      <li>The Video Director reviews this {{ word }} from its script from now on</li>
+      {% if repair.redrawn %}<li>{{ some(repair.redrawn, 'finished picture') }} to make again</li>{% endif %}
       {% if repair.clips %}<li>{{ some(repair.clips, 'animation') }} to make again</li>{% endif %}
     </ul></div>
   <div class="wa-stack wa-gap-2xs"><strong>Stays</strong>
-    <span>{{ some(repair.kept, 'recording') }}, every picture already made, and all the words.
+    <span>{{ some(repair.kept, 'recording') }}, every other picture already made, and all the words.
       {%- if repair.whole %} {{ some(repair.whole, 'recorded line is', 'recorded lines are') }} long and would be split in a new {{ word }}, but stay{{ 's' if repair.whole == 1 }} whole here to keep the recording.{% endif %}
       {%- if repair.chosen %} {{ some(repair.chosen, 'speaker') }} you chose by hand stay{{ 's' if repair.chosen == 1 }}.{% endif %}</span></div>
   {% if repair.voices %}
@@ -22,7 +26,7 @@
       <li><strong>Phrase {{ index }}</strong>, {{ now|replace('_', ' ') }} becomes {{ wanted|replace('_', ' ') }}<br>{{ text }}</li>{% endfor %}</ul>
   </wa-details>
   {% endif %}
-  {% if contents.paused %}<p>The paused {{ contents.paused|join(' and ') }} run is closed, because it would carry on from the old timeline. Start a new one afterwards.</p>{% endif %}
+  {% if contents.paused %}<p>The paused {{ contents.paused|join(' and ') }} run is closed, because it would carry on from the old timeline. Press Score afterwards to start a new one.</p>{% endif %}
   <p>First, a complete copy of the {{ word }} is kept and checked. You can put it back from here.</p>
   {% endif %}
   <div class="wa-cluster wa-gap-xs">

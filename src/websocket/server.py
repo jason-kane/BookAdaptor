@@ -236,16 +236,15 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None, c
         extract_characters, assign_phrase_speakers, extract_all_description_timelines,
     )
     from artifact_editor.props.props import extract_props
-    from artifact_editor.images.images import generate_missing_metadata
+    from artifact_editor import directors
     from artifact_editor.phrases.phrases import generate_all_audio
-    from artifact_editor.chapter.timeline import place_image_slots
     from gpu_tasks import task_label
     from artifact_editor.chapter.workflow import complete_step
     from artifact_editor.images.source_layout import prepare_chapter_sources
-    from artifact_editor.chapter.director_changes import prepare_and_process
     from artifact_editor.chapter.director_media import generate_missing_media
 
     prepare_chapter_sources(chapter)
+    director = directors.of(chapter)
 
     def process_appearances(report):
         result = extract_all_description_timelines(chapter, progress=report)
@@ -259,10 +258,10 @@ def run_chapter_add_all(chapter, progress, *, step_offset=0, total_steps=None, c
         ('chapter_assign_characters', "Assigning characters", lambda report: assign_phrase_speakers(chapter, reassign_all=True, progress=report)),
         ('chapter_character_appearances', "Processing appearance changes for all characters", process_appearances),
         ('chapter_missing_audio', "Generating missing audio", lambda report: generate_all_audio(chapter, force=False, batch=True, progress=report)),
-        ('chapter_place_image_slots', "Placing image slots", lambda report: place_image_slots(chapter)),
+        ('chapter_place_image_slots', "Placing image slots", lambda report: director.place_pictures(report)),
         ('chapter_missing_props', "Finding missing props", lambda report: extract_props(chapter)),
-        ('chapter_missing_metadata', "Generating missing metadata", lambda report: generate_missing_metadata(chapter, progress=report)),
-        (None, "Director reviewing visual plan", lambda report: prepare_and_process(chapter, progress=report)),
+        ('chapter_missing_metadata', "Generating missing metadata", lambda report: director.describe_pictures(report)),
+        (None, "Director reviewing visual plan", lambda report: director.review_all(report)),
         ('chapter_missing_images', "Generating missing images", lambda report: generate_missing_media(chapter, 'image', progress=report)),
         ('chapter_missing_animations', "Generating missing animations", lambda report: generate_missing_media(chapter, 'animation', progress=report)),
     ]
@@ -556,14 +555,13 @@ def run_video_job(client, task):
             report_progress(client, job_id, 100, result['message'], 'complete')
             return
         if task.get("action") == "chapter_director":
-            from artifact_editor.chapter.director import direct_chapter
+            from artifact_editor import directors
 
             from query_trace import capture
             with capture(chapter, job_id):
-                result = direct_chapter(chapter, prepare_only=True, progress=lambda percent, message: report_progress(
+                result = directors.of(chapter).analyse(lambda percent, message: report_progress(
                     client, job_id, percent, message))
-            report_progress(client, job_id, 100,
-                            'Director analysis ready. Use Process Changes to apply prepared proposals.', "complete")
+            report_progress(client, job_id, 100, result, "complete")
             return
         if task.get("action") == "chapter_missing_scenes":
             from artifact_editor.chapter.missing_scenes import add_missing_scenes
@@ -571,10 +569,9 @@ def run_video_job(client, task):
             report_progress(client, job_id, 100, f"Added {result['added']} scenes; described {result['described']} existing scenes", "complete")
             return
         if task.get("action") == "chapter_missing_metadata":
-            from artifact_editor.images.images import generate_missing_metadata
+            from artifact_editor import directors
 
-            generate_missing_metadata(
-                chapter,
+            directors.of(chapter).describe_pictures(
                 progress=lambda percent, message: report_progress(
                     client, job_id, percent, message
                 ),
@@ -650,9 +647,9 @@ def run_video_job(client, task):
             report_progress(client, job_id, 100, "Missing audio complete", "complete")
             return
         if task.get("action") == "chapter_place_image_slots":
-            from artifact_editor.chapter.timeline import place_image_slots
+            from artifact_editor import directors
 
-            place_image_slots(chapter)
+            directors.of(chapter).place_pictures()
             report_progress(client, job_id, 100, "Image slot placement complete", "complete")
             return
         if task.get("action") == "chapter_add_all":

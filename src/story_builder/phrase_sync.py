@@ -72,6 +72,8 @@ def _shots(timeline, edits):
         index = image['index']
         changes.append((index, previous, wording, image.get('src'), image.get('animated_src')))
         image['description'] = wording
+        if image.get('script_see'):
+            image['script_see'] = wording
         image['animation_invalidated_ns'] = str(time.time_ns())
         for field in ('src', 'animated_src', 'prompt', 'styled_prompt', 'negative_prompt',
                       'animation_prompt', 'image_generation_id'):

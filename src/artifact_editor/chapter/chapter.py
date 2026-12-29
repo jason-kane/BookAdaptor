@@ -10,6 +10,7 @@ import traceback
 import uuid
 from hashlib import md5
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Generator, Iterable
 
 import comfy
@@ -27,6 +28,7 @@ import artifact_editor.db.session as session
 from artifact_editor import (
     camera,
     config,
+    presentation,
     tools,
 )
 from artifact_editor.author.author import Author as AuthorOld
@@ -1495,6 +1497,7 @@ class Chapter:
             from artifact_editor.characters.loras import template_references
             template_environment['CHARACTER_REFERENCES'] = template_references(
                 self, image_xml, strength_scale=workflow['extra']['bookadaptor'].get('character_lora_strength_scale', 1.0))
+        from artifact_editor import presentation
         if image_xml.name == "image":
             if video_index not in (None, ""):
                 from artifact_editor.images.animation_quality import (
@@ -1512,9 +1515,19 @@ class Chapter:
                     )
                     template_environment.setdefault("WIDTH", model_width)
                     template_environment.setdefault("HEIGHT", model_height)
+                elif presentation.is_video(self) and workflow_name.split("_", 1)[0] != "h3ref":
+                    # H3 Reference takes its shape from the still. The others would draw a square.
+                    model_width, model_height = presentation.drawing_size(target_size)
+                    template_environment.setdefault("WIDTH", model_width)
+                    template_environment.setdefault("HEIGHT", model_height)
             elif os.path.basename(workflow_filename).split(".")[1] in ("t2i", "ti2i", "ref2i"):
-                template_environment.setdefault("UPSCALE_WIDTH", const.IMG_TARGET_WIDTH)
-                template_environment.setdefault("UPSCALE_HEIGHT", const.IMG_TARGET_HEIGHT)
+                picture_width, picture_height = presentation.picture_size(self)
+                template_environment.setdefault("UPSCALE_WIDTH", picture_width)
+                template_environment.setdefault("UPSCALE_HEIGHT", picture_height)
+                if presentation.is_video(self):
+                    model_width, model_height = presentation.drawing_size((picture_width, picture_height))
+                    template_environment.setdefault("WIDTH", model_width)
+                    template_environment.setdefault("HEIGHT", model_height)
 
         height = int(template_environment.get("HEIGHT", 1024))
         width = int(template_environment.get("WIDTH", 1024))
@@ -1607,6 +1620,13 @@ class Chapter:
                         template_environment['PROMPT'] += '\n' + redraw_instructions(references, final_cast)
                     else:
                         template_environment['PROMPT'] += '\n' + reference_instructions(references)
+            elif template_environment.get('CAST_REPAIR_IMAGE'):
+                repair_image = template_environment['CAST_REPAIR_IMAGE']
+                template_environment['IMAGE_1'] = repair_image
+                references = [{'slot': 'IMAGE_1', 'image': '<image1>', 'kind': 'continuation',
+                               'name': 'Still being corrected', 'path': Path(repair_image)}]
+                references += [{'slot': f'IMAGE_{number}', 'image': f'<image{number}>', 'kind': kind, 'name': name, 'path': Path(path)}
+                               for number, (kind, name, path) in enumerate(template_environment.pop('CAST_REPAIR_ALSO', ()), 2)]
             else:
                 from artifact_editor.characters.narrator import narrator_is_character
                 from artifact_editor.characters.characters import get_book_catalog
@@ -2027,6 +2047,14 @@ class Chapter:
                 apply_to_workflow(workflow, image_selection(self, image_xml))
                 if image_xml.attrs.get("styler_sample") != "true":
                     self.save_image(image_xml)
+            if presentation.is_video(self) and image_xml.attrs.get("styler_sample") != "true":
+                from artifact_editor.directors.video import scene as settled
+                from artifact_editor.directors.video.people import facts
+                from artifact_editor.images.still_prompt import for_video
+                for_video(workflow, correction=template_environment.get("STILL_CORRECTION", ""),
+                          name=template_environment.get("FILENAME_PREFIX", ""), people=(known := facts(self, image_xml)),
+                          place=settled.told(image_xml),
+                          wears=' '.join(settled.wears(image_xml, [tag for tag, row in known.items() if row['seen']])))
 
         if force_name:
             workflow_fn = os.path.join(
@@ -2573,6 +2601,8 @@ class Chapter:
             "camera": as_str(image_xml.attrs.get("camera") or ""),
             "lighting": lighting(image_xml),
         })
+        from artifact_editor import directors
+        out.update(directors.of(self).scene_notes(image_xml))
 
         # deep-remove every key with an empty value,
         # we want to descent into dicts inside 'out' and remove empty values there too.
@@ -2628,6 +2658,12 @@ class Chapter:
         """
         self.load_xml()  # cached load
         return self.soup.find("sound", index=str(sound_index))
+
+    @property
+    def outlines(self) -> bool:
+        """Whether this chapter's director works from an outline of the narration."""
+        from artifact_editor import directors
+        return directors.of(self).outlines
 
     def get_aspect(self) -> aspect:
         """
@@ -3138,7 +3174,13 @@ class Chapter:
         # Book-wide settings override even previously saved chapter snapshots.
         chapter_configdict.pop("vignette_chapters", None)
         chapter_configdict.pop("action_captions", None)
+        for setting in presentation.BOOK_SETTINGS:
+            chapter_configdict.pop(setting, None)
+        book_aspect = unified_config.get("aspect_ratio")
         unified_config.update(chapter_configdict)
+        if book_aspect and presentation.is_video(SimpleNamespace(config=unified_config)):
+            # A chapter's saved copy may be from before the book's shape was changed.
+            unified_config["aspect_ratio"] = book_aspect
 
         # feed some defaults
         if "author" not in unified_config:

@@ -602,7 +602,10 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
     if embedded:
         from artifact_editor.chapter.six_shooter import read as read_six_shooter
         workflow_state = read_six_shooter(chapter)
-        active_action = 'textoviva_score' if workflow_state.get('rounds') == 20 else 'textoviva_six_shooter'
+        from artifact_editor import directors
+        director = directors.of(chapter)
+        stopped = director.obstacle(workflow_state)
+        active_action = director.action_of(workflow_state)
         workflow_job = {}
         client = redis.Redis(host=os.environ.get("REDIS_HOST", "redis"), decode_responses=True)
         try:
@@ -631,10 +634,12 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
         finally:
             client.close()
         pending = workflow_state.get('status') in ('running', 'paused')
-        for rounds, label, slug, action in (
-            (6, 'Six Shooter', 'textoviva-six-shooter', 'textoviva_six_shooter'),
-            (20, 'Score', 'textoviva-score', 'textoviva_score'),
-        ):
+        one_shot += render_template('textoviva_director.html', chapter=chapter, director=director, stopped=stopped,
+                                    others=directors.others(chapter), running=pending or workflow_job.get('state') in ('queued', 'running', 'pausing'))
+        if stopped and workflow_job.get('state') not in ('queued', 'running', 'pausing'):
+            pending, workflow_state, workflow_job = False, {}, {}
+        for action, (label, rounds) in director.runs.items():
+            slug = action.replace('_', '-')
             run_state = workflow_state if pending and workflow_state.get('rounds', 6) == rounds else {}
             run_job = workflow_job if active_action == action else {}
             blocked = (pending or workflow_job.get('state') in ('queued', 'running')) and active_action != action
@@ -652,8 +657,8 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
             run_label = f'Resume {label}' if run_state and not run_busy else label
             one_shot += f"""<div id="{slug}" class="wa-stack" hx-ext="ws" ws-connect="{websocket_url()}">
                 <wa-button ws-send hx-trigger="click" hx-vals='{run_task}' data-workflow-action="{action}"
-                    variant="brand" appearance="accent"{' disabled' if run_busy or blocked else ''}>{run_label}</wa-button>
-                <small>{rounds} Director passes, then a complete video. Resume from saved checkpoints after a failure.</small>
+                    variant="brand" appearance="accent"{' disabled' if run_busy or blocked or stopped else ''}>{run_label}</wa-button>
+                <small>{escape(director.passes.format(rounds=rounds))}</small>
                 {run_status or f'<div id="video-progress-{run_id}" role="status" aria-live="polite"></div>'}
             </div>"""
 
@@ -728,6 +733,17 @@ def playback_timeline():
         "phrases": phrases,
         "images": [image for image in images if image["end"] >= image["start"]],
     }
+
+
+@bp.post("/director")
+def choose_director():
+    """Have the other director make this chapter's video."""
+    from artifact_editor import directors
+    try:
+        directors.choose(g.chapter, request.form.get('director', ''))
+    except ValueError as error:
+        return escape(str(error))
+    return '', 200, {'HX-Refresh': 'true'}
 
 
 @bp.get("/player")

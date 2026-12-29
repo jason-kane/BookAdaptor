@@ -8,7 +8,9 @@ def _animation_is_disabled(image):
 
 
 def animation_is_complete(image, frame_count, required_frames):
-    return _animation_is_disabled(image) or (
+    from artifact_editor.images.cast_quality import still_state
+    # A clip the second director held back is left out: the still is shown until somebody releases it.
+    return _animation_is_disabled(image) or still_state(image) == 'held' or (
         frame_count is not None and frame_count > 0 and frame_count >= required_frames
     )
 

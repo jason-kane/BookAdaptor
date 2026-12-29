@@ -1,0 +1,5 @@
+APPLICATION REQUIREMENTS (take precedence over the guide's examples):
+The workflow connects exactly one starting picture, with no last frame and no audio. Begin with this exact line, then a blank line:
+{anchor}
+
+Then output exactly these three nonempty sections in order: {sections}. Use plain section_name: headings, without Markdown or a preface. Use [Shot 1] for one continuous shot. Keep the starting picture's people, clothes, place, style and light. Only speech given as EXACT SEGMENT DIALOGUE is spoken in the picture, by its own speaker, in <d> syntax; anything else is heard with every visible person's lips naturally closed. The recorded speech is added separately. Nobody sings or hums. Use overall_soundscape for sounds the script has, or N/A, and non_diegetic_music: N/A. Add no reference labels. This is a shot of a paced comedy film, not an illustration.

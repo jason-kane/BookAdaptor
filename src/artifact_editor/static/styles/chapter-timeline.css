@@ -302,3 +302,10 @@
     text-overflow: ellipsis;
 }
 #chapter-phrase-list [data-marker][data-sound-ready="false"] .chapter-timeline-timing { display: none; }
+
+.chapter-still-attempts { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .75rem; }
+.chapter-still-attempts figure { display: flex; flex-direction: column; gap: .4rem; margin: 0; padding: .4rem; border: 1px solid transparent; border-radius: .4rem; }
+.chapter-still-attempts figure[aria-current] { border-color: currentColor; }
+.chapter-still-attempts img { width: 100%; height: auto; border-radius: .3rem; }
+.chapter-still-attempts figcaption > * { display: block; }
+.chapter-still-attempts wa-button { margin-block-start: auto; align-self: start; }

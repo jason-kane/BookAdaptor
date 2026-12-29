@@ -6,20 +6,17 @@
 <wa-breadcrumb-item href="{{ base }}/">{{ story.title }}</wa-breadcrumb-item>
 <wa-breadcrumb-item>{{ heading_text }}</wa-breadcrumb-item>
 {% endblock %}
-{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/story-builder.css', v='7') }}">{% endblock %}
-{% block scripts %}<script defer src="{{ url_for('static', filename='js/story-builder.js', v='4') }}"></script>{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/story-builder.css', v='8') }}">{% endblock %}
+{% block scripts %}<script defer src="{{ url_for('static', filename='js/story-builder.js', v='5') }}"></script>{% endblock %}
 {% block body %}
 <main class="story-page story-script-page wa-stack wa-gap-l" id="story-builder" data-live="{{ shape.live }}"
-      data-socket="{{ websocket_url('/story-builder-ws') }}?story={{ story.id }}&amp;script={{ number }}">
+      data-socket="{{ websocket_url('/story-builder-ws') }}?story={{ story.id }}&amp;script={{ number }}" hx-headers='{"X-Story-Script": "{{ number }}"}'>
   <nav class="wa-cluster wa-gap-xs" aria-label="{{ shape.word }}s">
     <wa-button size="s" appearance="outlined" href="{{ base }}/"><wa-icon slot="start" name="arrow-left"></wa-icon>Back to the season</wa-button>
     {% if number > 1 %}<a href="{{ base }}/scripts/{{ number - 1 }}">Script of {{ shape.word|lower }} {{ number - 1 }}</a>{% endif %}
     {% if number < shape.parts|length %}<a href="{{ base }}/scripts/{{ number + 1 }}">Script of {{ shape.word|lower }} {{ number + 1 }}</a>{% endif %}
   </nav>
-  <p class="wa-caption-s" id="story-offline" hidden>Live updates are off. Reload to see changes made elsewhere.</p>
-  {{ parts['story-script-head'] }}
-  {% for passage in shape.in_part(number) %}{{ parts['story-script-' ~ passage.key] }}{% endfor %}
-  {{ parts['story-script-check'] }}
+  {% include 'story_builder/_script_view.html' %}
 </main>
-<wa-dialog id="story-editor" label="{{ heading or 'Edit' }}"{% if editor %} open{% endif %}><div id="story-editor-body">{{ editor }}</div></wa-dialog>
+{% include 'story_builder/_script_dialog.html' %}
 {% endblock %}

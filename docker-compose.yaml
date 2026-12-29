@@ -466,6 +466,7 @@ services:
     volumes:
       - ./src/:/app
       - ./active:/active:ro
+      - ./configuration.toml:/app/configuration.toml:ro
       - *book-storage
       - *book-shelf
       - *library-locks

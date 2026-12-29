@@ -20,6 +20,7 @@ from flask import url_for
 from bs4 import Tag
 from worker_client import sentence_pipeline
 
+from artifact_editor import directors
 from artifact_editor.phrases import phrases
 import const
 import logger
@@ -362,12 +363,7 @@ class Textoviva:
                     report(10, f"{image_label} {message}")
 
                 report_metadata(0, "Preparing metadata")
-                images.generate_metadata_from_text(
-                    chapter=self.chapter,
-                    image_xml=image_xml,
-                    force_all=False,
-                    progress=report_metadata,
-                )
+                directors.of(self.chapter).complete(image_xml, progress=report_metadata)
             self.chapter.save_images()
 
         self.generate_missing_images(progress=progress)
@@ -404,12 +400,13 @@ class Textoviva:
             prefix = f"image_{int(image_xml['index']):06d}_"
             frame_dir = os.path.join(animation_root, prefix + "00")
             from artifact_editor.images.animation_quality import prepare_animation_source, upscale_animation
+            from artifact_editor.presentation import is_video
             target_size = prepare_animation_source(self.chapter, image_xml)
             if extracted_frames_are_current(animation_path, frame_dir, const.FPS, target_size):
                 log.info("Reusing extracted animation frames", image_index=image_xml["index"])
                 continue
 
-            upscale_animation(animation_path, target_size)
+            upscale_animation(animation_path, target_size, crop=is_video(self.chapter))
             for directory in glob.glob(os.path.join(animation_root, prefix + "*")):
                 if os.path.isdir(directory):
                     shutil.rmtree(directory)
@@ -428,7 +425,8 @@ class Textoviva:
 
         # generate text scrolling rate
         report(65, "Preparing camera movement")
-        if getattr(self.chapter, 'config', {}).get('action_captions') is not True:
+        from artifact_editor import presentation
+        if not presentation.fills_frame(self.chapter):
             self.chapter.build_frame_to_camera(aspect=self.chapter.get_aspect())
 
         # if everything is where it belongs, this should assemble it into a
@@ -477,6 +475,12 @@ class Textoviva:
         self.prepare_missing_image_prompts()
 
         report = progress or (lambda percent, message: None)
+        from artifact_editor import directors, presentation
+        filmed, names = presentation.is_video(self.chapter), {}
+        if filmed:
+            undrawn = [image for image in self.chapter.images() if not image.has_attr("sequence_parent")
+                       and not os.path.isfile(self.chapter.get_image_filename(image) or "")]
+            directors.of(self.chapter).before_drawing(undrawn, report)
         from artifact_editor.chapter.plot_outline import ensure_plot_outline
         report(0, 'Checking required plot outline')
         ensure_plot_outline(self.chapter)
@@ -548,6 +552,11 @@ class Textoviva:
                 seed=image_seed,
             )
             template_environment = {"SEED": image_seed}
+            if filmed:
+                image_xml.attrs["seed"] = str(image_seed)
+                template_environment["FILENAME_PREFIX"] = (
+                    f"{self.chapter.nice}_img_{int(image_xml['index'])}_{workflow_template}_{uuid.uuid4().hex}")
+                names[image_xml["index"]] = template_environment["FILENAME_PREFIX"]
             if image_xml.attrs.get("render_profile") == "theater":
                 # Keep the diffusion pass modest while using the final film
                 # aspect from the outset. ComfyUI then scales the saved image
@@ -610,6 +619,9 @@ class Textoviva:
                     # progress view can then reveal it while later GPU tasks
                     # remain queued.
                     image_xml.attrs['image_generation_id'] = uuid.uuid4().hex
+                    if filmed:
+                        from artifact_editor.images.still_prompt import final_prompt
+                        image_xml.attrs['final_prompt'] = final_prompt(names[image_index])
                     try:
                         self.chapter.save_image(image_xml)
                     except RecordDeletedError:
@@ -686,6 +698,12 @@ class Textoviva:
         else:
             # Bulk preparation honors per-image opt-outs. Explicit per-image
             # re-renders remain available when the user requests one directly.
+            if not prepare_prompts_only:
+                from artifact_editor.images.cast_quality import clip_held
+                from artifact_editor.images.jobs import check_stills
+                if check_stills(self.chapter, progress=lambda percent, message: report(0, message)):
+                    animation_images = list(self.chapter.images())
+                animation_images = [image for image in animation_images if not clip_held(image)]
             animation_images = [image for image in animation_images
                                 if image.get('do_not_animate') != '1']
         missing = [image for image in animation_images
@@ -725,7 +743,7 @@ class Textoviva:
             if stale_starts:
                 self.chapter.load_xml(force=True)
                 animation_images = [image for image in self.chapter.images()
-                                    if image.get('do_not_animate') != '1']
+                                    if image.get('do_not_animate') != '1' and not clip_held(image)]
         from artifact_editor.chapter.timeline import image_timings
         from artifact_editor.images.animation_source import animation_frame_count, animation_filename
 
@@ -815,10 +833,8 @@ class Textoviva:
                 )
                 report(start, image_label)
                 if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml, self.chapter, draft=True):
-                    image_xml.attrs["animation_prompt"] = images.generate_animation_prompt(
-                        chapter=self.chapter,
-                        image_xml=image_xml, draft=True,
-                    )
+                    image_xml.attrs["animation_prompt"] = directors.of(self.chapter).movement(
+                        image_xml, draft=True)
                     self.chapter.save_image(image_xml)
                 report(end, image_label)
             return
@@ -831,10 +847,7 @@ class Textoviva:
 
             if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml, self.chapter):
                 report(chunk_start, f"{image_label} · Preparing prompt")
-                image_xml.attrs["animation_prompt"] = images.generate_animation_prompt(
-                    chapter=self.chapter,
-                    image_xml=image_xml,
-                )
+                image_xml.attrs["animation_prompt"] = directors.of(self.chapter).movement(image_xml)
                 self.chapter.save_image(image_xml)
 
             # Theater and multi-shot edits can enqueue all independent shot
@@ -843,10 +856,7 @@ class Textoviva:
             if _allow_batch and selected is not None and len(animation_images) > 1:
                 for batch_image, _ in work_items:
                     if not batch_image.attrs.get("animation_prompt") or needs_h3_prompt(batch_image, self.chapter):
-                        batch_image.attrs["animation_prompt"] = images.generate_animation_prompt(
-                            chapter=self.chapter,
-                            image_xml=batch_image,
-                        )
+                        batch_image.attrs["animation_prompt"] = directors.of(self.chapter).movement(batch_image)
                         self.chapter.save_image(batch_image)
                 return self._generate_animation_batch(
                     [image for image, _ in work_items], progress=progress, force=True,
@@ -1087,8 +1097,9 @@ class Textoviva:
                 )
                 if animation_target_size:
                     from artifact_editor.images.animation_quality import upscale_animation
+                    from artifact_editor.presentation import is_video
 
-                    upscale_animation(candidate, animation_target_size)
+                    upscale_animation(candidate, animation_target_size, crop=is_video(self.chapter))
                 shutil.move(candidate, animated_path)
                 image_xml['animated_src'] = animated_src
                 self.chapter.save_image(image_xml)
@@ -1256,7 +1267,8 @@ class Textoviva:
                     return
                 candidate = max(candidates, key=os.path.getmtime)
                 from artifact_editor.images.animation_quality import upscale_animation
-                upscale_animation(candidate, item["target_size"])
+                from artifact_editor.presentation import is_video
+                upscale_animation(candidate, item["target_size"], crop=is_video(self.chapter))
                 shutil.move(candidate, item["animated_path"])
                 image_xml["animated_src"] = item["animated_src"]
                 self.chapter.save_image(image_xml)

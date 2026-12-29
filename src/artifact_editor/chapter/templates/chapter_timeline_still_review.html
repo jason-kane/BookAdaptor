@@ -1,0 +1,35 @@
+{% set still = still_note(image) if still_note is defined else none %}
+{% set attempts = still_attempts(image) if still_attempts is defined else [] %}
+{% if still or attempts|length > 1 %}
+<section class="chapter-still-review wa-stack wa-gap-s" aria-label="Second director">
+    {% if still %}
+    <wa-callout variant="{{ 'danger' if still.state == 'held' else 'neutral' if still.state == 'checking' else 'warning' }}">
+        <strong>{{ still.label }}</strong>{% if still.reason %} · {{ still.reason }}{% endif %}
+        {% if still.state == 'held' %}<br>No clip is made until you choose a picture.{% endif %}
+    </wa-callout>
+    {% endif %}
+    {% if attempts %}
+    <div class="chapter-still-attempts">
+        {% for attempt in attempts %}
+        <figure{% if attempt.file == image.get('src') %} aria-current="true"{% endif %}>
+            <img loading="lazy" draggable="false" alt="Attempt {{ loop.index }}"
+                src="{{ url_for('library.book.chapter.images.selector.get_alternate_image', image_index=image['index'], filename=attempt.file, **chapter.kwargs) }}">
+            <figcaption>
+                <strong>{{ loop.index }} · {{ {'first drawing': 'First drawing', 'edit': 'Edited', 'seed': 'New drawing', 'prompt': 'New prompt'}.get(attempt.how, attempt.how) }}</strong>
+                {% if attempt.verdict == 'pass' %}Fine{% else %}{{ attempt.reason or 'Not checked yet' }}{% endif %}
+                {% if attempt.seed %}<small>Seed {{ attempt.seed }}</small>{% endif %}
+            </figcaption>
+            {% if attempt.file != image.get('src') or (still and still.state != 'checking') %}
+            <wa-button size="small" type="button" hx-post="{{ editor_url }}" hx-vals='{{ {"action": "select", "filename": attempt.file}|tojson }}'
+                hx-target="#timeline-image-editor-{{ image['index'] }}" hx-swap="innerHTML" hx-disabled-elt="this">Use this one</wa-button>
+            {% endif %}
+        </figure>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% if not still or still.state != 'checking' %}
+    <wa-button size="small" type="button" appearance="outlined" hx-post="{{ editor_url }}" hx-vals='{"action": "generate"}'
+        hx-target="#timeline-image-status-{{ image['index'] }}" hx-swap="innerHTML" hx-disabled-elt="this">Try again</wa-button>
+    {% endif %}
+</section>
+{% endif %}

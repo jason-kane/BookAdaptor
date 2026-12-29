@@ -160,6 +160,9 @@ def create_app(config_dict: t.Optional[dict] = None) -> Flask:
 
     from artifact_editor.websocket_url import websocket_url
     app.jinja_env.globals["websocket_url"] = websocket_url
+    from artifact_editor.presentation import fills_frame, text_name
+    from artifact_editor.images.cast_quality import still_attempts, still_note
+    app.jinja_env.globals.update(fills_frame=fills_frame, text_name=text_name, still_note=still_note, still_attempts=still_attempts)
     app.register_blueprint(youtube_oauth)
     app.register_blueprint(tiktok_oauth)
 

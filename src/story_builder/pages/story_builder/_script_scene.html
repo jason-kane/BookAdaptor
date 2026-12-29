@@ -33,7 +33,7 @@
       {% elif row.kind == 'line' %}
       <strong>{{ row.speaker }}{% if row.mode != 'on_screen' %} <span class="wa-caption-s">({{ modes[row.mode] }})</span>{% endif %}</strong>
       {% if row.delivery %}<span class="wa-caption-s">({{ row.delivery }})</span>{% endif %}
-      <span>{{ row.text }}</span>
+      <span data-said>{{ row.text }}</span>
       {% elif row.kind == 'sound' %}
       <span>Sound: {{ row.see }}</span>
       {% else %}

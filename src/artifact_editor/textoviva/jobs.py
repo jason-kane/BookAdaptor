@@ -35,9 +35,10 @@ def rerender_chapter(chapter, progress=None, image_index=None, animation_prompt=
     # Rebuild from stills and existing animations. Generate animations only
     # when an explicit animation action selected them.
     try:
+        from artifact_editor import presentation
         from artifact_editor.chapter.typesetting import ensure_text_layers
 
-        if getattr(chapter, 'config', {}).get('action_captions') is not True:
+        if not presentation.fills_frame(chapter):
             if progress:
                 progress(1, "Checking chapter text layers")
             if ensure_text_layers(chapter) and progress:

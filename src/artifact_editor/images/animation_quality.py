@@ -3,6 +3,7 @@
 import math
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 import tempfile
@@ -50,16 +51,30 @@ def dimensions_for_quality(quality, target_width, target_height):
 def animation_output_size(chapter, image):
     """Final asset dimensions are independent of the model's working resolution."""
     import const
+    from artifact_editor.presentation import picture_size
     return (
         tuple(const.GEOMETRY[chapter.get_aspect()]["SIZE"])
         if image.get("render_profile") == "theater"
-        else (const.IMG_TARGET_WIDTH, const.IMG_TARGET_HEIGHT)
+        else picture_size(chapter)
     )
+
+
+def other_shape(size, target):
+    """Whether resizing would visibly stretch it, as with a square picture from before a book was in Video mode."""
+    return abs((size[0] / size[1]) / (target[0] / target[1]) - 1) > .05
+
+
+def keep_original(path):
+    """Set aside what is about to be cropped."""
+    kept = path.with_name(path.name + ".uncropped")
+    if not kept.exists():
+        shutil.copy2(path, kept)
 
 
 def prepare_animation_source(chapter, image):
     """Normalize the selected still before choosing model and output dimensions."""
-    from PIL import Image
+    from PIL import Image, ImageOps
+    from artifact_editor.presentation import is_video
     from artifact_editor.images.source_motion import active_motion, output_size
 
     if active_motion(image):
@@ -73,7 +88,11 @@ def prepare_animation_source(chapter, image):
     with Image.open(source) as still:
         if still.size == target:
             return target
-        resized = still.resize(target, Image.Resampling.LANCZOS)
+        if is_video(chapter) and other_shape(still.size, target):
+            keep_original(source)
+            resized = ImageOps.fit(still, target, Image.Resampling.LANCZOS)
+        else:
+            resized = still.resize(target, Image.Resampling.LANCZOS)
         image_format = still.format
     with tempfile.NamedTemporaryFile(dir=source.parent, suffix=source.suffix, delete=False) as handle:
         temporary = Path(handle.name)
@@ -112,7 +131,7 @@ def format_wall_time(seconds):
     return f"~{minutes}m {remaining}s"
 
 
-def upscale_animation(path, target_size):
+def upscale_animation(path, target_size, crop=False):
     """Normalize MP4 dimensions, leaving an already correct clip untouched."""
     video_path = Path(path)
     width, height = (int(target_size[0]), int(target_size[1]))
@@ -139,11 +158,15 @@ def upscale_animation(path, target_size):
     streams = json.loads(probe.stdout).get("streams", [])
     if streams and (streams[0].get("width"), streams[0].get("height")) == (width, height):
         return
+    scale = f"scale={width}:{height}:flags=lanczos"
+    if crop and streams and other_shape((streams[0]["width"], streams[0]["height"]), (width, height)):
+        keep_original(video_path)
+        scale = f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}"
     temporary_path = video_path.with_name(video_path.stem + ".upscaled.mp4")
     command = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(video_path), "-map", "0:v:0", "-map", "0:a?",
-        "-vf", f"scale={width}:{height}:flags=lanczos,setsar=1", "-c:v", "libx264",
+        "-vf", f"{scale},setsar=1", "-c:v", "libx264",
         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
         "-c:a", "copy", "-movflags", "+faststart", str(temporary_path),
     ]

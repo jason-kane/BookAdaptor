@@ -9,7 +9,7 @@ import wave
 
 from bs4 import Tag
 
-from artifact_editor.images.script_shots import is_off_screen, voice_note
+from artifact_editor.images.script_shots import is_off_screen
 
 SECTIONS = ('subject_definitions', 'summary', 'retention_analysis',
             'detailed_description', 'overall_soundscape', 'non_diegetic_music')
@@ -278,7 +278,6 @@ def rewrite_instruction(chapter, image, plan, text, context, visual):
         + (''.join(f"\n{item['label']} = {item['role']}" for item in plan['videos']) if plan.get('videos') else
            '\nNo reference video is connected; do not use a Video label.')
         + '\nFINAL CAST AND SPEAKER CHECK:\n' + json.dumps(cast_and_speakers(plan), ensure_ascii=False)
-        + voice_note(image)
     )
 
 

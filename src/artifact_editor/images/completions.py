@@ -99,6 +99,9 @@ def publish_image_completion(chapter, image, client=None):
             "state": "chapter_image_complete", **identity,
             "image": completed_image(identity, image["index"], image["image_generation_id"]),
         }
+        from artifact_editor.images.cast_quality import still_note
+        if note := still_note(image):
+            payload["image"]["note"] = note
         from artifact_editor.library.book_size import mark_dirty
         mark_dirty(client, identity['author'], identity['title'])
         client.publish(CHAPTER_IMAGE_EVENTS, json.dumps(payload))

@@ -9,6 +9,8 @@ from urllib.parse import unquote
 from flask import Blueprint, make_response, redirect, render_template, request, url_for
 from markupsafe import Markup
 
+from artifact_editor.genres import GENRES
+
 from . import (books, catalog, drafting, estimate, jobs, phrase_sync, render, replace, script, script_import, script_repair,
                store)
 from .models import JOB_KINDS
@@ -61,9 +63,15 @@ def _ai():
 
 
 def _fragments(story, ai, link=None):
-    """The parts of the page the request came from: a script page, or the story's own."""
-    script = re.search(rf'/{story.id}/scripts/(\d+)', request.headers.get('HX-Current-URL', ''))
-    return render.script_fragments(story, ai, int(script[1])) if script else render.fragments(story, ai, link)
+    """The parts of the page the request came from: a script, or the story's own page.
+
+    A script names its episode in a header, because a chapter page can show it too.
+    """
+    number = request.headers.get('X-Story-Script', '')
+    if not re.fullmatch(r'\d{1,4}', number, re.ASCII):
+        found = re.search(rf'/{story.id}/scripts/(\d+)', request.headers.get('HX-Current-URL', ''))
+        number = found and found[1]
+    return render.script_fragments(story, ai, int(number)) if number else render.fragments(story, ai, link)
 
 
 def _change(story_id, action, *, main='', close=False, show_question=False, sync_key=None):
@@ -106,16 +114,19 @@ def _change(story_id, action, *, main='', close=False, show_question=False, sync
                 return script_page(story_id, number, editor=main, heading=heading)
             return _editor_page(story_id, main, heading)
         return _page(story_id)
-    return _parts(before, after, main=main, close=close, show_question=show_question)
+    return _parts(before, after, main=main, close=close, show_question=show_question, in_book=number is not None and not confirm)
 
 
-def _parts(before, after, *, main='', close=False, show_question=False):
+def _parts(before, after, *, main='', close=False, show_question=False, in_book=False):
+    """``in_book`` tells a chapter page that its timeline and text have changed too."""
     skip = ('story-question',) if show_question else ()
     if show_question:
         main = after['story-question'][1]
     response = make_response(main + render.out_of_band(render.differences(before, after, skip=skip)))
     if close:
         response.headers['HX-Trigger-After-Settle'] = 'story-editor-close'
+    if in_book:
+        response.headers['HX-Trigger'] = 'story-book-changed'
     return response
 
 
@@ -607,7 +618,8 @@ def script_page(story_id, number, editor='', heading=''):
     ai = _ai()
     with store.reading(story_id) as story:
         shape, parts = catalog.of(story), {name: html for name, (_, html) in render.script_fragments(story, ai, number).items()}
-        return render_template('story_builder/script.html', story=story, shape=shape, number=number, parts=parts, editor=editor,
+        scenes = [f'story-script-{passage.key}' for passage in shape.in_part(number)]
+        return render_template('story_builder/script.html', story=story, shape=shape, number=number, parts=parts, scenes=scenes, editor=editor,
                                heading=heading, heading_text=f'{shape.word} {number} script', base=f'{render.ROOT}/{story.id}',
                                section='story_builder')
 
@@ -745,7 +757,7 @@ def chapter_to_book(story_id, number):
                 body = _form('_problem.html', message=str(error))
         return _editor_page(story_id, body, f'{shape.word} {number}')
     _announce(story_id)
-    return _parts(before, after, close=True) if _wants_fragment() else _page(story_id)
+    return _parts(before, after, close=True, in_book=True) if _wants_fragment() else _page(story_id)
 
 
 # Replacing a chapter that the app has already made things from
@@ -875,7 +887,7 @@ def _swap(story_id, number, action, done, *, updating=False):
                 return _repair_page(story_id, story, number, notice=str(error))
             return _replace_page(story_id, story, number, notice=str(error), updating=updating)
     _announce(story_id)
-    return _parts(before, after, main=body) if _wants_fragment() else _editor_page(story_id, body, heading)
+    return _parts(before, after, main=body, in_book=True) if _wants_fragment() else _editor_page(story_id, body, heading)
 
 
 # The story and its book

@@ -8,6 +8,9 @@
 {% block styles %}
 <link rel="stylesheet" href="/static/styles/image-leaves.css?v=11">
 <link rel="stylesheet" href="{{ url_for('static', filename='styles/custom-scrollbar.css', v='2') }}">
+{%- if script %}
+<link rel="stylesheet" href="{{ url_for('static', filename='styles/story-builder.css', v='8') }}">
+{%- endif %}
 <link rel="stylesheet" href="https://vjs.zencdn.net/8.23.8/video-js.css">
 <style>
     html,
@@ -1147,15 +1150,19 @@
 {% endif %}
 <script src="{{ url_for('static', filename='js/chapter-columns.js', v='8') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-split-live.js', v='3') }}" defer></script>
+{%- if script %}
+<script defer src="{{ url_for('static', filename='js/story-builder.js', v='5') }}"></script>
+<script defer src="{{ url_for('static', filename='js/chapter-script.js', v='1') }}"></script>
+{%- endif %}
 <script src="{{ url_for('static', filename='js/chapter-import.js', v='timeline-live-1') }}"
     data-workflow-status="{{ url_for('library.book.chapter.chapter_workflow_status', **chapter.kwargs) }}"
     data-workflow-websocket="{{ websocket_url('/chapter-workflow-ws?' ~ {'author': chapter.author.name, 'title': chapter.title, 'chapter_number': chapter.number, 'language': chapter.language}|urlencode) }}" defer></script>
 <script src="{{ url_for('static', filename='js/custom-scrollbar.js', v='6') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-image-delete.js', v='1') }}" defer></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='styles/sound-mixer.css', v='4') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='styles/chapter-timeline.css', v='6') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='styles/chapter-timeline.css', v='7') }}">
 <script defer src="{{ url_for('static', filename='js/sound-mixer.js', v='3') }}"></script>
-<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='streams-8') }}" defer></script>
+<script src="{{ url_for('static', filename='js/chapter-timeline.js', v='streams-10') }}" defer></script>
 <script src="{{ url_for('static', filename='js/injection-sources.js', v='1') }}" defer></script>
 <script src="{{ url_for('static', filename='js/chapter-typesetting.js', v='3') }}" defer></script>
 <script src="/static/js/six-shooter.js?v=pause-1" defer></script>
@@ -1262,6 +1269,7 @@
     //     'speaker', // css property name
     //     speakerConfig
     // );
+    window.chapterTextName = {{ text_name(chapter)|tojson }};
     const chapterSections = [];
     let sectionSaveTimer = null;
     let nextChapterSectionId = 0;
@@ -1295,15 +1303,16 @@
             return await sectionSaver.save();
         } catch (error) {
             const status = document.getElementById('chapter-timeline-status');
-            if (status) status.textContent = `Could not save Text sections: ${error.message}`;
+            if (status) status.textContent = `Could not save ${window.chapterTextName} sections: ${error.message}`;
             throw error;
         }
     };
 
     window.showPhraseSource = (ranges, expectedText) => {
+        if (window.showScriptLine) { window.showScriptLine(ranges, expectedText); return; }
         const range = ranges[0];
         const section = range && chapterSections[range.section];
-        if (!section) throw new Error('Import or typeset the chapter to map this phrase to Text.');
+        if (!section) throw new Error('Import or typeset the chapter to map this phrase to {{ text_name(chapter) }}.');
         const source = ranges.map(span => Array.from(storedDinkuses(chapterSections[span.section]?.editor.getContents().ops || []).map(op => op.insert).join('')).slice(span.start, span.end).join('')).join('');
         if (source.replace(/\s/g, '') !== expectedText.replace(/\s/g, '')) {
             throw new Error('Text has changed. Import the current sections before locating this phrase.');
@@ -1321,12 +1330,12 @@
 
     window.setChapterDinkusStyle = async (sectionIndex, position, style) => {
         const section = chapterSections[Number(sectionIndex)];
-        if (!section) throw new Error('Wait for Text sections to finish loading.');
+        if (!section) throw new Error('Wait for {{ text_name(chapter) }} sections to finish loading.');
         const ops = section.editor.getContents().ops;
         const source = storedDinkuses(ops).map(op => op.insert).join('');
         const index = Array.from(source).slice(0, Number(position)).join('').length;
         const [leaf] = section.editor.getLeaf(index);
-        if (leaf?.statics?.blotName !== 'dinkus') throw new Error('Text changed. Import the current sections first.');
+        if (leaf?.statics?.blotName !== 'dinkus') throw new Error('{{ text_name(chapter) }} changed. Import the current sections first.');
         const Delta = Quill.import('delta');
         section.editor.history.cutoff();
         section.editor.updateContents(new Delta().retain(index).delete(1).insert({dinkus: style}), 'user');
@@ -1449,20 +1458,22 @@
         });
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
-        fetch('sections', {cache: 'no-store'}).then(async response => {
-            if (!response.ok) throw new Error(`Could not load Text sections (${response.status}).`);
+    window.loadChapterSections = () => {
+        return fetch('sections', {cache: 'no-store'}).then(async response => {
+            if (!response.ok) throw new Error(`Could not load ${window.chapterTextName} sections (${response.status}).`);
             return {sections: await response.json(), revision: response.headers.get('ETag')};
         }).then(({sections, revision}) => {
+            chapterSections.splice(0).forEach(section => section.element.remove());
             (sections.length ? sections : [{typesetting_method: 'plain', ops: []}]).forEach(section => addChapterSection(section));
             // Quill normalizes its terminal newline on load. That normalization
             // is not a user edit and must not trigger a save during timeline work.
             sectionSaver.initialize(window.getChapterSectionsPayload(), revision);
         }).catch(error => {
             console.error('Could not load chapter sections:', error);
-            addChapterSection();
+            if (!chapterSections.length) addChapterSection();
         });
-    });
+    };
+    document.addEventListener('DOMContentLoaded', window.loadChapterSections);
 </script>
 <script src="/static/js/pdf.mjs" type="module"></script>
 <script src="/static/js/typography.js"></script>
@@ -1513,6 +1524,9 @@
     </form>
 </wa-dialog>
 
+{%- if script %}
+{% with heading='', editor='', number=script.number, on_chapter=true %}{% include 'story_builder/_script_dialog.html' %}{% endwith %}
+{%- endif %}
 <wa-dialog id="chapter-delete-dialog" label="Delete chapter?" style="--width: 28rem;">
     <p>Delete Chapter {{ chapter.number }} and all of its language versions and files? This cannot be undone.</p>
     <div slot="footer" class="wa-cluster wa-gap-s">
@@ -1545,18 +1559,28 @@
 <div class="chapter-layout">
     <div class="chapter-column wa-stack wa-gap-0 chapter-editor-column">
         <wa-button class="chapter-column-toggle" size="small" appearance="outlined"
-            data-column-label="Text" aria-expanded="true" aria-controls="chapter-text-content"
-            aria-label="Collapse Text column" title="Collapse Text column"><wa-icon name="arrow-left" aria-hidden="true"></wa-icon></wa-button>
+            data-column-label="{{ text_name(chapter) }}" aria-expanded="true" aria-controls="chapter-text-content"
+            aria-label="Collapse {{ text_name(chapter) }} column" title="Collapse {{ text_name(chapter) }} column"><wa-icon name="arrow-left" aria-hidden="true"></wa-icon></wa-button>
         <div id="chapter-text-content" class="chapter-column-content">
         <wa-tab-group active="text">
             <wa-tab panel="text">Text</wa-tab>
             <wa-tab panel="mood">Mood</wa-tab>
             <wa-tab panel="theme">Theme</wa-tab>
             <wa-tab-panel name="text">
-                <div class="chapter-tab-scroll-area" data-custom-scrollbar data-scrollbar-shape="sphere" data-scrollbar-label="Scroll chapter text">
-                    <div id="chapter-text-scroll" class="chapter-text-scroll" data-scroll-viewport tabindex="0" aria-label="Chapter text">
+                <div class="chapter-tab-scroll-area" data-custom-scrollbar data-scrollbar-shape="sphere" data-scrollbar-label="Scroll chapter {{ text_name(chapter)|lower }}">
+                    <div id="chapter-text-scroll" class="chapter-text-scroll" data-scroll-viewport tabindex="0" aria-label="Chapter {{ text_name(chapter)|lower }}">
                         <div class="wa-stack">
-                            <div id="chapter-sections" class="wa-stack"></div>
+                            {%- if script %}
+                            <div class="story-in-chapter story-script-page wa-stack wa-gap-l" id="story-builder" data-live="{{ script.live }}"
+                                 data-socket="{{ websocket_url('/story-builder-ws') }}?story={{ script.story_id }}&amp;script={{ script.number }}"
+                                 hx-headers='{"X-Story-Script": "{{ script.number }}"}'>
+                                {% with parts=script.parts, scenes=script.scenes %}{% include 'story_builder/_script_view.html' %}{% endwith %}
+                            </div>
+                            {%- elif script_problem %}
+                            <wa-callout variant="warning" size="small"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ script_problem }}
+                                {% if chapter.config.get('story_id') %}<a href="/story-builder/{{ chapter.config.get('story_id')|urlencode }}/">Open StoryBuilder</a>{% endif %}</wa-callout>
+                            {%- endif %}
+                            <div id="chapter-sections" class="wa-stack"{% if script %} hidden{% endif %}></div>
                         </div>
                     </div>
                 </div>
@@ -1575,11 +1599,11 @@
             </wa-tab-panel>
         </wa-tab-group>
         </div>
-        <button type="button" class="chapter-actions-trigger" data-drawer="chapter-text-actions" aria-label="Open Text actions" title="Text actions" onclick="const d=document.getElementById(this.dataset.drawer),r=this.closest('.chapter-column').getBoundingClientRect();d.style.setProperty('--chapter-drawer-left',r.left+'px');d.style.setProperty('--chapter-drawer-width',r.width+'px');d.style.setProperty('--chapter-trigger-bottom',(innerHeight-this.getBoundingClientRect().bottom)+'px');d.open=true"><wa-icon name="chevron-up" aria-hidden="true"></wa-icon></button>
-        <wa-drawer class="chapter-actions-drawer" id="chapter-text-actions" label="Text actions" placement="bottom">
+        <button type="button" class="chapter-actions-trigger" data-drawer="chapter-text-actions" aria-label="Open {{ text_name(chapter) }} actions" title="{{ text_name(chapter) }} actions" onclick="const d=document.getElementById(this.dataset.drawer),r=this.closest('.chapter-column').getBoundingClientRect();d.style.setProperty('--chapter-drawer-left',r.left+'px');d.style.setProperty('--chapter-drawer-width',r.width+'px');d.style.setProperty('--chapter-trigger-bottom',(innerHeight-this.getBoundingClientRect().bottom)+'px');d.open=true"><wa-icon name="chevron-up" aria-hidden="true"></wa-icon></button>
+        <wa-drawer class="chapter-actions-drawer" id="chapter-text-actions" label="{{ text_name(chapter) }} actions" placement="bottom">
             <div class="chapter-actions-content">
                 <section class="chapter-actions-section" aria-labelledby="text-actions-heading">
-                    <h3 id="text-actions-heading">Text</h3>
+                    <h3 id="text-actions-heading">{{ text_name(chapter) }}</h3>
                     <div class="chapter-actions-grid">
                         <wa-button
                             id="reflow_btn"
@@ -1608,7 +1632,7 @@
                     </div>
                 </section>
             </div>
-            <button class="chapter-actions-close" type="button" aria-label="Close Text actions" title="Close Text actions" onclick="this.closest('wa-drawer').open=false"><wa-icon name="chevron-down" aria-hidden="true"></wa-icon></button>
+            <button class="chapter-actions-close" type="button" aria-label="Close {{ text_name(chapter) }} actions" title="Close {{ text_name(chapter) }} actions" onclick="this.closest('wa-drawer').open=false"><wa-icon name="chevron-down" aria-hidden="true"></wa-icon></button>
         </wa-drawer>
     </div>
 
@@ -1646,8 +1670,8 @@
         <button type="button" class="chapter-actions-trigger" data-drawer="chapter-timeline-actions" aria-controls="chapter-timeline-actions" aria-label="Open Timeline actions" title="Timeline actions"><wa-icon name="chevron-up" aria-hidden="true"></wa-icon></button>
         {% include "chapter_timeline_actions.html" %}
     </div>
-    {# Action captions replace the typeset page in the video, so its preview starts collapsed. #}
-    {% set preview_collapsed = chapter.config.get('action_captions') is true %}
+    {# Full-frame pictures replace the typeset page in the video, so its preview starts collapsed. #}
+    {% set preview_collapsed = fills_frame(chapter) %}
     {% set preview_toggle_label = ('Expand' if preview_collapsed else 'Collapse') ~ ' Preview column' %}
     <div class="chapter-column wa-stack chapter-rendered-column{{ ' is-collapsed' if preview_collapsed }}">
         <wa-button class="chapter-column-toggle" size="small" appearance="outlined"

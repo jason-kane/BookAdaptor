@@ -2,12 +2,12 @@
   {% if done == 'phrases' %}
   <p>The edits are in the existing timeline. Open the chapter to generate missing media and re-render the video if needed.</p>
   {% elif done == 'repaired' %}
-  <p>The timeline now follows the script. The words, pictures, and other recordings are as they were.</p>
-  <p><strong>Next:</strong> open the {{ word }} and start Score or Six Shooter again. It records only the lines that need it and writes the missing prompts. If the {{ word }} is open in another tab, reload that tab first.</p>
+  <p>The timeline now follows the script. The words and the other recordings are as they were.</p>
+  <p><strong>Next:</strong> open the {{ word }} and press Score. The Video Director writes the movement and the extra angles from the script, and records only the lines that need it. If the {{ word }} is open in another tab, reload that tab first.</p>
   {% elif done == 'replaced' %}
   {% if scripted %}
   <p>The script is in the book. Open the chapter’s Timeline to review its dialogue, shots, pauses, and sound cues.</p>
-  <p><strong>Next:</strong> start a new Score or Six Shooter run there. It records the lines and makes the pictures. If the {{ word }} is open in another tab, reload that tab first.</p>
+  <p><strong>Next:</strong> press Score there. The Video Director works from the script. It records the lines and makes the pictures. If the {{ word }} is open in another tab, reload that tab first.</p>
   {% else %}
   <p>The book now has this draft of {{ word }} {{ number }}, and nothing made from the old text is left.</p>
   <p><strong>Next:</strong> open it and press “Split into phrases” on its Text tab. If the {{ word }} was already open in another tab, reload that tab first, because it still shows the old text.</p>
@@ -17,7 +17,7 @@
   {% endif %}
   <span class="wa-caption-m">What was there before is kept in the book’s folder, in chapter-backups/{{ copy }}. You can put it back from “Earlier copies”.</span>
   <div class="wa-cluster wa-gap-xs">
-    <wa-button variant="brand" href="/library/{{ link.author|urlencode }}/{{ link.title|urlencode }}/{{ number }}/english/">Open {{ word }} {{ number }} in the book</wa-button>
+    <wa-button variant="brand" href="/library/{{ link.author|urlencode }}/{{ link.title|urlencode }}/{{ number }}/english/"><span class="story-elsewhere">Open {{ word }} {{ number }} in the book</span><span class="story-here">Reload this page</span></wa-button>
     <wa-button appearance="outlined" data-dialog="close">Close</wa-button>
   </div>
 </form>

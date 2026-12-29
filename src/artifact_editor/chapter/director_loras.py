@@ -14,6 +14,9 @@ PROMPT_GUIDANCE = (
     'in still prompts. Keep the cast and references consistent when changing a prompt. '
     'Do not use another character’s trigger or invent an adapter. Missing adapters cannot '
     'be repaired with prompt text. For characters without an adapter, include their available physical description; a missing LoRA is fine. For characters with an available adapter, use minimal identity description and preserve the exact trigger, action, placement and scene-specific appearance changes. '
+    'Describe every object visibly held in this shot as part of the named holder’s action. '
+    'Use the prop’s catalog name and physical description when available, and state the hand, grip and object position when supported. '
+    'Use the shot’s action and continuity to decide which objects are still in hand. '
     'Animation and extension prompts describe visible subjects and actions; do not assume '
     'the still-image adapters are loaded by video or image-edit workflows.'
 )

@@ -1,5 +1,5 @@
 <header class="wa-stack wa-gap-s">
-  <h1 class="wa-heading-xl">{{ shape.word }} {{ state.number }}{% if name %}: {{ name }}{% endif %}</h1>
+  <h1 class="wa-heading-xl story-elsewhere">{{ shape.word }} {{ state.number }}{% if name %}: {{ name }}{% endif %}</h1>
   <span class="wa-caption-m">{{ state.done }} of {{ state.passages|length }} scenes{% if state.done %}, {{ runs(state) }} of about {{ minutes(planned) }} min{% endif %}
     {%- if looks %} · {{ looks }} thing{{ '' if looks == 1 else 's' }} to look at{% endif %}</span>
   {% if run and run.state in ('queued', 'running') %}
@@ -18,19 +18,19 @@
       <wa-icon slot="start" name="book"></wa-icon>Update BookAdaptor
     </wa-button>
     {% elif state.done == state.passages|length and state.check != 'needed' and not busy and state.in_book == 'no' %}
-    <wa-button size="s" variant="brand" hx-get="{{ base }}/chapters/{{ state.number }}/book"
+    <wa-button class="story-elsewhere" size="s" variant="brand" hx-get="{{ base }}/chapters/{{ state.number }}/book"
                hx-target="#story-editor-body" hx-disabled-elt="this">
       <wa-icon slot="start" name="book"></wa-icon>Put in the book
     </wa-button>
-    <span class="wa-caption-s">Shows the pictures, lines, and pauses first. Nothing is written until you say so.</span>
+    <span class="wa-caption-s story-elsewhere">Shows the pictures, lines, and pauses first. Nothing is written until you say so.</span>
     {% elif state.in_book == 'no' and state.done == state.passages|length and state.check == 'needed' and not busy %}
-    <span class="wa-caption-m">Next: <a href="#story-script-check">check this {{ shape.word|lower }}</a>. Then it can go in the book.</span>
+    <span class="wa-caption-m story-elsewhere">Next: <a href="#story-script-check">check this {{ shape.word|lower }}</a>. Then it can go in the book.</span>
     {% endif %}
     {% if state.in_book != 'no' %}
     {% if outdated|default(false) and state.in_book == 'same' and not busy %}
     <wa-callout size="s" variant="warning"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
       <div class="wa-stack wa-gap-xs">
-        <span>This {{ shape.word|lower }} went in the book before some faults were fixed: pauses on the wrong picture, speakers that could be changed by “Assign Characters”, lips moving during voice-over, and full names in picture prompts.</span>
+        <span>This {{ shape.word|lower }} went in the book before some faults were fixed: movement that left out the script’s action, added pictures that showed other places and clothes, and a review meant for books. Put it right before you press Score, and don’t resume a run that is paused now. Recordings stay.</span>
         <div><wa-button size="s" variant="brand" hx-get="{{ base }}/chapters/{{ state.number }}/repair" hx-target="#story-editor-body" hx-disabled-elt="this">See what putting it right changes</wa-button></div>
       </div>
     </wa-callout>
@@ -45,7 +45,7 @@
       </wa-button>
       <span class="wa-caption-m">Shows what is replaced first. Earlier copies are there too.</span>
     </div>
-    <a href="/library/{{ link.author|urlencode }}/{{ link.title|urlencode }}/{{ state.number }}/english/">Open {{ shape.word|lower }} {{ state.number }} in the book</a>
+    <a class="story-elsewhere" href="/library/{{ link.author|urlencode }}/{{ link.title|urlencode }}/{{ state.number }}/english/">Open {{ shape.word|lower }} {{ state.number }} in the book</a>
     {% endif %}
   {% endif %}
   <span class="wa-caption-s">Choose anything in the script to change it. A scene you have changed is yours, and the AI leaves it alone.</span>

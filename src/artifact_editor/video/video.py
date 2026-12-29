@@ -12,6 +12,7 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
     """Render every XML phrase and image on one frame-aligned audio timeline."""
     from pathlib import Path
     from PIL import Image
+    from artifact_editor import presentation
     from cpu_queue import Batch
     from gpu_tasks import render_context
     from artifact_editor.library.storage import ensure_shelf_media_path
@@ -33,9 +34,9 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
     total_frames = mplan.words[-1].end_frame + 1
     # Validate and assemble narration before submitting expensive frame work.
     # Missing tracks must fail the render rather than silently omit phrases.
-    action_captions = getattr(chapter, 'config', {}).get('action_captions') is True
+    full_frame, captions = presentation.fills_frame(chapter), presentation.has_captions(chapter)
     caption_tracks = []
-    if action_captions:
+    if captions:
         audio_tracks = chapter.get_all_audio_tracks(caption_tracks=caption_tracks)
     else:
         audio_tracks = chapter.get_all_audio_tracks()
@@ -51,10 +52,10 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
 
     if progress:
         progress(5, "Preparing frame timeline")
-    if action_captions:
+    if captions:
         from artifact_editor.video.action_captions import caption_frames
         changes = caption_frames(chapter, caption_tracks, const.FPS, progress)
-    else:
+    if not full_frame:
         chapter.build_frame_to_camera(aspect=aspect, force=True)
     identity = {"author": chapter.author.name, "title": chapter.title,
                 "chapter_number": chapter.number, "language": chapter.language, "aspect": aspect}
@@ -90,15 +91,17 @@ def book_to_video(chapter, aspect=None, force=False, progress=None):
                               "end_frame": total_frames - 1, "image": str(fallback),
                               "image_pfn": str(fallback), "paragraph_dir": chapter.chapterdir,
                               "fullscreen": False, "mode": "scale"}
-            image_dict["fullscreen"] = action_captions or bool(image_dict.get("fullscreen") or word.fullscreen)
-            if action_captions:
+            image_dict["fullscreen"] = full_frame or bool(image_dict.get("fullscreen") or word.fullscreen)
+            if full_frame:
+                image_dict["full_frame"] = True
+            if captions:
                 cue = changes.get(frame_index, cue)
                 image_dict["action_caption"] = list(cue) if cue else None
             image_dict["paragraph_tags"] = word.paragraph_tags
             yield {
                 "chapterdir": chapter.chapterdir, "aspect": aspect,
                 "frame_fn": str(framedir / f"frame_{frame_index:06}.png"),
-                "scroll_lock": None if action_captions else camera.frame_to_camera(frame_index),
+                "scroll_lock": None if full_frame else camera.frame_to_camera(frame_index),
                 "first_frame_index": image_dict["start_frame"],
                 "frame_index": frame_index, "max_frame_index": image_dict["end_frame"],
                 "image_dict": image_dict, "previous_image_dict": previous_image,

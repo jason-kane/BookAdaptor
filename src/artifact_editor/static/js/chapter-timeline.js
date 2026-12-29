@@ -489,7 +489,7 @@ document.addEventListener('htmx:confirm', event => {
     if (deletePhrase && !window.confirm(event.detail.question)) return;
     window.saveChapterSectionsNow().then(() => event.detail.issueRequest(true)).catch(error => {
         const status = document.getElementById('chapter-timeline-status');
-        if (status) { status.hidden = false; status.textContent = `Could not save Text sections: ${error.message}`; }
+        if (status) { status.hidden = false; status.textContent = `Could not save ${window.chapterTextName || 'Text'} sections: ${error.message}`; }
     });
 });
 document.addEventListener('htmx:responseError', event => {
@@ -734,7 +734,18 @@ document.addEventListener('chapter:image-event', ({detail: event}) => {
         if (badge.textContent.trim() === 'Image') badge.remove();
     });
     const label = panel.querySelector(`#timeline-image-label-${imageIndex}`);
-    if (label) label.textContent = `Image ${imageIndex}`;
+    if (label) {
+        label.textContent = `Image ${imageIndex}`;
+        const note = event.image.note;
+        if (note) {
+            const badge = document.createElement('wa-badge');
+            badge.className = 'chapter-still-note';
+            badge.setAttribute('variant', {held: 'danger', checking: 'neutral'}[note.state] || 'warning');
+            badge.title = note.reason;
+            badge.textContent = note.label;
+            label.append(' ', badge);
+        }
+    }
 
     // An already opened image editor contains the visible preview; update it
     // in place while preserving the current prompt and controls.

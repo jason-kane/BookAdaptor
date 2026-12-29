@@ -166,7 +166,7 @@
 {% endblock %}
 
 {% block navigation_slot %}
-{% if not g.chapter.config.get('action_captions') %}{{ super() }}{% endif %}
+{% if not fills_frame(g.chapter) %}{{ super() }}{% endif %}
 {% endblock %}
 
 {% block navigation %}

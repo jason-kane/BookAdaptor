@@ -501,7 +501,11 @@ def timeline_image_editor(image_index):
             filename = request.form.get("filename", "")
             if filename not in {item["filename"] for item in thumbnails}:
                 return "Image is not an available version for this slot", 400
-            image["src"] = filename
+            before, image["src"] = image.get("src"), filename
+            from artifact_editor import presentation
+            if presentation.is_video(g.chapter) and not image.has_attr('sequence_parent'):
+                from artifact_editor.images.jobs import release_still
+                release_still(image, before)
             if image.has_attr('sequence_parent') or image.has_attr('sequence_seed'):
                 import time
                 image['animation_invalidated_ns'] = str(time.time_ns())
@@ -1834,6 +1838,21 @@ def director_changes_decision(changes_id, proposal_id):
     return redirect(url_for('.director_changes_wizard', changes_id=changes_id))
 
 
+def _chapter_script(chapter):
+    """StoryBuilder's editor for a Video mode chapter's script, and why there is none if there should be."""
+    from artifact_editor.presentation import is_video
+    from story_builder import embed
+    if not is_video(chapter):
+        return None, ''
+    try:
+        return embed.script_view(chapter), ''
+    except embed.Unavailable as error:
+        return None, str(error)
+    except Exception:  # The rest of the chapter page must open without StoryBuilder.
+        log.exception('Could not open the chapter script')
+        return None, 'StoryBuilder couldn’t open this script. Reload the page to try again.'
+
+
 @bp.route("")
 @bp.route("/")
 def chapter_base():
@@ -1844,9 +1863,18 @@ def chapter_base():
     ))
 
     phrases = g.chapter.phrases()
+    script, script_problem = _chapter_script(g.chapter)
+    numbers = set(chapter_numbers(Book(g.author, g.title)))
+    numbers.add(g.chapter.number)
+    chapter_choices = [
+        g.chapter if number == g.chapter.number else Chapter(g.author, g.title, number, g.chapter.language)
+        for number in sorted(numbers)
+    ]
 
     return render_template(
         "text.html",
+        script=script,
+        script_problem=script_problem,
         chapter_pdf_url=url_for(
             "library.book.chapter.typography.serve_chapter_pdf",
         ),
@@ -2838,6 +2866,7 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
     run both stages, reusing the same durable split checkpoint on every retry.
     """
     import hashlib
+    from artifact_editor import presentation
     from artifact_editor.textoviva.workflow import default_image_workflow
     progress = progress or (lambda percent, message: None)
     progress(2, "Reading chapter sections")
@@ -2932,8 +2961,9 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
         if split_only:
             progress(100, 'Phrases are already split')
             return False
-        progress(15, "Resuming prepared chapter import · checking text layers")
-        enqueue_typesetting(chapter, wait=True, source='xml')
+        if not presentation.is_video(chapter):
+            progress(15, "Resuming prepared chapter import · checking text layers")
+            enqueue_typesetting(chapter, wait=True, source='xml')
         return finish_chapter_import(chapter, sections_fingerprint, progress)
 
     from .illustrations import extract_illustrations
@@ -3474,8 +3504,9 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
         chapter.language,
     )
 
-    progress(15, "Typesetting chapter text in CPU Queue")
-    enqueue_typesetting(chapter, wait=True, source='latex')
+    if not presentation.is_video(chapter):
+        progress(15, "Typesetting chapter text in CPU Queue")
+        enqueue_typesetting(chapter, wait=True, source='latex')
     from artifact_editor.chapter.import_state import remember_prepared_import
     remember_prepared_import(chapter, sections_fingerprint)
     return finish_chapter_import(chapter, sections_fingerprint, progress)

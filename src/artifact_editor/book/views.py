@@ -19,6 +19,7 @@ import logger
 import roman
 from artifact_editor import (
     config,
+    presentation,
     tools,
 )
 from artifact_editor.author.author import Author
@@ -313,6 +314,12 @@ def set_book_metadata(author, title):
     if 'action_captions' in request.form and request.form['action_captions'] not in {'true', 'false'}:
         return "Invalid action captions setting", 400
 
+    if 'video_mode' in request.form and request.form['video_mode'] not in presentation.MODES:
+        return "Invalid Video mode setting", 400
+
+    if 'video_captions' in request.form and request.form['video_captions'] not in {'true', 'false'}:
+        return "Invalid Video mode captions setting", 400
+
     if 'auto_chapter_title_pan' in request.form:
         if request.form['auto_chapter_title_pan'] not in {'true', 'false'}:
             return "Invalid chapter opening illustration setting", 400
@@ -334,7 +341,7 @@ def set_book_metadata(author, title):
         if name in {"default_loras", "genres"}:
             continue
         match name:
-            case "auto_chapter_title_pan" | "vignette_chapters" | "action_captions":
+            case "auto_chapter_title_pan" | "vignette_chapters" | "action_captions" | "video_captions":
                 book.config[name] = value == 'true'
             case "style":
                 log.info('Setting book config "default_style" to "%s"', value)
@@ -713,9 +720,20 @@ def get_book_metadata(book):
                 book.config.get("aspect_ratio", ""),
                 htmx.get_aspect_ratio_choices(),
             ),
-            f'''<wa-checkbox name="action_captions"
+            book.choice_field(
+                "Layout:", "video_mode", presentation.selected(book), presentation.MODES.items(),
+            ),
+            f'''<wa-checkbox name="video_captions"
+                {'checked' if book.config.get('video_captions') is True else ''}
+                hint="Show captions over chapters in Video mode. Video mode fills the frame with the pictures, in the book's aspect ratio, and has no text page. Automatic uses it for chapters made from a film script. Render chapters again after changing this."
+                hx-put="{book.set_book_metadata_url}" hx-trigger="change"
+                hx-target="#book_metadata" hx-swap="outerHTML"
+                hx-vals='js:{{video_captions: this.checked ? "true" : "false"}}'>
+                Captions in Video mode
+            </wa-checkbox>
+            <wa-checkbox name="action_captions"
                 {'checked' if book.config.get('action_captions') is True else ''}
-                hint="Fill the video with artwork and show captions over it as the narrator speaks. Re-render existing chapters before assembling the book."
+                hint="For chapters that are not in Video mode: fill the frame with artwork and show captions over it as the narrator speaks. Re-render existing chapters before assembling the book."
                 hx-put="{book.set_book_metadata_url}" hx-trigger="change"
                 hx-target="#book_metadata" hx-swap="outerHTML"
                 hx-vals='js:{{action_captions: this.checked ? "true" : "false"}}'>

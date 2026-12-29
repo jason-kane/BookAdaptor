@@ -45,6 +45,8 @@ class MetadataReuseTests(unittest.TestCase):
         prompt = llm.json_prompt.call_args.args[0]
         self.assertIn('refused to', prompt)
         self.assertIn('Do not describe approaching, descending', prompt)
+        self.assertIn("each object visibly in this character's hands", prompt)
+        self.assertIn('only while the action and continuity support', prompt)
 
     def test_position_prompts_preserve_distance_and_refusal(self):
         path = Path(__file__).resolve().parents[1] / 'src/artifact_editor/images/images.py'

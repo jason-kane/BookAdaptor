@@ -9,7 +9,8 @@ from bs4 import BeautifulSoup
 
 from . import script
 
-LAYOUT = 2  # 1 had no marks on pauses, no script names, and a whole line to a phrase.
+# 1 had no marks on pauses, no script names, and a whole line to a phrase. 2 didn't say which pictures are shots.
+LAYOUT = 3
 LONGEST, SHORTEST = 16, 3  # Words in a phrase. Sixteen take about 6 seconds, and a picture moves for at most 8.
 _BREAKS = (re.compile(r'(?<=[.!?…])[”’"\')]*\s+'), re.compile(r'(?<=[;:—–])[”’"\')]*\s+'), re.compile(r'(?<=,)[”’"\')]*\s+'))
 _NOT_AN_END = re.compile(r'(?:\b(?:Mr|Mrs|Ms|Dr|St|Prof|No|vs)|\b[A-Z])\.$')
@@ -76,7 +77,7 @@ def timeline(passages, speakers, fps, names=None):
         rows = written['elements']
         first_media = next((row['kind'] for row in rows if row['kind'] != 'sound'), None)
         if first_media != 'action':
-            add(paragraph, 'image', description=setting, camera='establishing_shot')
+            add(paragraph, 'image', description=setting, camera='establishing_shot', script_see=setting)
         for row in rows:
             kind = row['kind']
             if kind == 'line':
@@ -84,7 +85,7 @@ def timeline(passages, speakers, fps, names=None):
                     add(paragraph, 'phrase', **said(row, speakers)).string = wording
             elif kind == 'action':
                 cast = {speakers[person['name']]: person for person in row['who']}
-                attrs = {}
+                attrs = {'script_see': row['see'], **({'script_gag': '1'} if row['gag'] else {})}
                 for tag, person in cast.items():
                     attrs[f'{tag}_action'] = person['doing']
                     attrs[f'{tag}_pose'] = person['pose']

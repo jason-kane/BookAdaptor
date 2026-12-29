@@ -244,6 +244,22 @@ def reconcile_obsolete_targets(chapter, state):
 
 
 def rebuild_director_media(chapter, progress=None, *, media_kind=None, balance_revision=None, on_plural_warning=None):
+    """Rebuild what the directors changed. In Video mode every still is checked before any clip is made from one."""
+    from artifact_editor import presentation
+    if media_kind is not None or balance_revision is not None or not presentation.is_video(chapter):
+        return _rebuild(chapter, progress, media_kind=media_kind, balance_revision=balance_revision,
+                        on_plural_warning=on_plural_warning)
+    report = progress or (lambda percent, message: None)
+    made = {'images': [], 'animations': []}
+    for offset, kind in ((0, 'image'), (50, 'animation')):
+        done = _rebuild(chapter, lambda percent, message: report(offset + percent / 2, message),
+                        media_kind=kind, on_plural_warning=on_plural_warning)
+        for key, indices in done.items():
+            made[key] += indices
+    return made
+
+
+def _rebuild(chapter, progress=None, *, media_kind=None, balance_revision=None, on_plural_warning=None):
     """Rebuild in dependency order, checkpointing each successful media operation."""
     if media_kind not in (None, 'image', 'animation'):
         raise ValueError('Choose image or animation media.')
@@ -282,6 +298,9 @@ def rebuild_director_media(chapter, progress=None, *, media_kind=None, balance_r
     report(0, 'Checking extension timing and selected styles before rebuilding media')
     preflight_extension_timing(chapter, pending)
     selected_styles = preflight_styles(chapter, pending)
+    from artifact_editor import presentation
+    from artifact_editor.images.cast_quality import clip_held
+    filmed = presentation.is_video(chapter)
     images, animations = [], []
     ready_stills, ready_animations = set(), set()
     expected = {}
@@ -375,12 +394,16 @@ def rebuild_director_media(chapter, progress=None, *, media_kind=None, balance_r
             if flags.get('image') or not filename or not Path(filename).is_file() or is_stale(chapter, image):
                 report(min(95, 95 * (len(images) + len(animations)) / total), f'Image {index} · Rebuilding director changes')
                 options = {'on_plural_warning': on_plural_warning} if on_plural_warning is not None else {}
+                if media_kind == 'image' and filmed:
+                    options['check'] = False  # All of them are looked at together, below.
                 generate_timeline_image(chapter, int(index), force=True, **options)
                 chapter.load_xml(force=True)
                 images.append(index)
                 acknowledge(index, 'image')
             ready_stills.add(index)
         image = current(index)
+        if animate and index not in ready_animations and clip_held(image):
+            ready_animations.add(index)  # It stays on the list until somebody chooses a still.
         if animate and index not in ready_animations:
             required = displayed_frames(chapter, image)
             if image.get('do_not_animate') != '1' and required > 0:
@@ -411,6 +434,9 @@ def rebuild_director_media(chapter, progress=None, *, media_kind=None, balance_r
         index = str(image['index'])
         if index in pending and (media_kind is None or pending[index].get(media_kind)):
             ensure(index, animate=media_kind != 'image' and bool(pending[index].get('animation')))
+    if media_kind == 'image' and filmed and images:
+        from artifact_editor.images.jobs import check_stills
+        check_stills(chapter, images, progress=lambda percent, message: report(95, message))
     report(100, f'Director rebuild complete · {len(images)} images, {len(animations)} animations')
     return {'images': images, 'animations': animations}
 
@@ -420,10 +446,18 @@ def generate_missing_media(chapter, media_kind, progress=None):
     if media_kind not in {'image', 'animation'}:
         raise ValueError('Choose image or animation media.')
     report = progress or (lambda percent, message: None)
+    from artifact_editor import presentation
+    filmed = presentation.is_video(chapter)
+    if filmed and media_kind == 'animation':
+        from artifact_editor.images.jobs import check_stills
+        check_stills(chapter, progress=lambda p, m: report(0, m))
     rebuilt = rebuild_director_media(chapter, media_kind=media_kind,
                                     progress=lambda p, m: report(p / 2, m))
     method = (chapter.textoviva.generate_missing_images if media_kind == 'image'
               else chapter.textoviva.generate_missing_animations)
     method(progress=lambda p, m: report(50 + p / 2, m),
            **({'regenerate_insufficient': True} if media_kind == 'animation' else {}))
+    if filmed and media_kind == 'image':
+        from artifact_editor.images.jobs import check_stills
+        check_stills(chapter, progress=lambda p, m: report(99, m))
     return rebuilt

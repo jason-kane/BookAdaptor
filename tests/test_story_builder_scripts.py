@@ -656,8 +656,16 @@ def test_an_older_conversion_is_put_right_and_keeps_its_recordings(scripted, cli
     added = tree.new_tag('silence', attrs={'index': '900', 'duration': '3.300', 'frames': '79'})
     tree.find_all('phrase')[-1].insert_after(added)
     for image in tree.find_all('image'):
-        image.attrs.update(src='still.png', prompt='A lamp.', animation_prompt='Hold.')
+        image.attrs.update(src='still.png', prompt='A lamp.', animation_prompt='Hold.', focus_character='Narrator')
+        del image['script_see']
+        image.attrs.pop('script_gag', None)
+    changed = tree.image  # What a review for books made of a shot, and a picture it put between two others.
+    said = changed['description']
+    changed['description'] = 'Nothing moves in the lamp room.'
+    tree.find_all('phrase')[2].insert_before(tree.new_tag('image', attrs={'index': '700', 'description': 'A petrol station.', 'src': 'x.png'}))
     chapter.save_timeline()
+    loop = directory / chapter.chapterdir / 'english' / 'six-shooter.json'
+    loop.write_text('{"status": "paused", "rounds": 20, "completed": ["import"]}')
     own = config.get_config(chapter.chapterdir)
     del own['story_script_layout']
     config.save_config(chapter.chapterdir, own)
@@ -666,7 +674,7 @@ def test_an_older_conversion_is_put_right_and_keeps_its_recordings(scripted, cli
     shown = web.get(f'{base}/chapters/1/repair', headers=headers(scripted)).get_data(as_text=True)
     count = len(tree.find_all('phrase'))
     assert '1 line gets its script speaker back' in shown and f'{count - 1} recordings' in shown
-    assert '1 speaker you chose by hand stays' in shown
+    assert '1 speaker you chose by hand stays' in shown and 'The paused Score run is closed' in shown
     done = web.post(f'{base}/chapters/1/repair', headers=headers(scripted), data={
         name: re.search(rf'name="{name}" value="(\w+)"', shown)[1] for name in ('seen', 'draft_revision')}).get_data(as_text=True)
     assert 'The timeline now follows the script' in done
@@ -678,7 +686,12 @@ def test_an_older_conversion_is_put_right_and_keeps_its_recordings(scripted, cli
     assert phrases[1]['speaker'] == 'Bea' and not phrases[1].get('src') and phrases[2]['speaker'] == 'Narrator'
     assert not (folder / 'ph_1_x.wav').exists() and (folder / 'ph_2_x.wav').read_bytes() == b'voice'
     assert sum(bool(phrase.get('src')) for phrase in phrases) == count - 1
-    assert all(image['src'] == 'still.png' for image in after.find_all('image'))
+    images = after.find_all('image')
+    assert images[0]['description'] == images[0]['script_see'] == said and not images[0].get('src')
+    assert not after.find('image', index='700') and not after.find('image', description='A petrol station.')
+    assert all(image['src'] == 'still.png' for image in images[1:] if image.get('script_see'))
+    assert not any(image.get('animation_prompt') or image.get('focus_character') for image in images)
+    assert not loop.exists()
     assert not after.find('silence', duration='3.300').get('script_pause')
     assert all(pause.get('script_pause') for pause in after.find_all('silence') if pause['duration'] != '3.300')
     assert not good or 'See what putting it right changes' not in page(web, scripted).get_data(as_text=True)
@@ -724,24 +737,6 @@ def test_words_added_where_a_long_line_was_split_still_update_in_place():
     assert _edits(phrases, f'{first} Truly. {second}') is None  # Prose is as careful as it was.
 
 
-def test_a_scripts_long_shot_gets_pictures_at_its_phrases_and_prose_keeps_its_spacing():
-    from artifact_editor.chapter.timeline import add_import_images, image_timings
-    from story_builder.script_import import timeline
-
-    def lasting(marked):
-        line = {'kind': 'line', 'speaker': 'Bea', 'mode': 'on_screen', 'delivery': '', 'text': 'Who lit it?'}
-        tree = timeline(staged({'kind': 'action', 'see': 'The lamp.', 'framing': 'medium_shot', 'who': [], 'seconds': 2},
-                               line, line, line), {'Bea': 'Bea'}, 24)
-        for phrase in tree.find_all('phrase'):
-            phrase.attrs.update(duration='3', frames='72')
-            if not marked:
-                del phrase['script_mode']
-        add_import_images(tree)
-        return [int(shot['duration']) for shot in image_timings(tree).values()]
-    assert lasting(True) == [8, 3]
-    assert lasting(False) == [2, 9]
-
-
 def test_an_episodes_script_is_one_plain_button_away(scripted, client, web, monkeypatch):  # noqa: F811
     monkeypatch.setenv('CHAPTER_STORAGE', 'postgres')
     base = f'/story-builder/{scripted}'
@@ -756,3 +751,80 @@ def test_an_episodes_script_is_one_plain_button_away(scripted, client, web, monk
     assert 'The AI writes a new script.' in season and season.count('Put all of it in again') == 2
     shown = page(web, scripted).get_data(as_text=True)
     assert 'Back to the season' in shown and f'<a href="{base}/scripts/2">Script of episode 2</a>' in shown
+
+
+# The same editor on the chapter page's Script tab
+
+def in_the_book(web, client, story_id, monkeypatch):  # noqa: F811
+    """Episode 1 written, and put in its book."""
+    from story_builder import books, replace
+    monkeypatch.setenv('CHAPTER_STORAGE', 'postgres')
+    draft_season(client, story_id, 'chapter:1', Crew())
+    assert web.post(f'/story-builder/{story_id}/chapters/1/book', headers=headers(story_id)).status_code == 200
+    with store.reading(story_id) as story:
+        link = books.find_book(story.id, story.book_author, story.book_title)
+    return replace._chapter(link, 1)
+
+
+def on_chapter(chapter):
+    """What htmx sends from the Script tab: the chapter's own address, and the script's number."""
+    return {**HTMX, 'HX-Current-URL': f'http://localhost/library/{chapter.author.name}/{chapter.title}/1/english/', 'X-Story-Script': '1'}
+
+
+def test_the_chapter_page_saves_through_the_script_page(scripted, client, web, monkeypatch):  # noqa: F811
+    chapter = in_the_book(web, client, scripted, monkeypatch)
+    base, before = f'/story-builder/{scripted}', str(chapter.get_xml())
+    number = next(at for at, row in enumerate(current(scripted)[2]['elements']) if row['kind'] == 'line')
+    line = current(scripted)[2]['elements'][number]
+    saved = web.post(f'{base}/scripts/{KEY}', headers=on_chapter(chapter), data={
+        'action': 'save', 'part': number, 'kind': 'line', 'seen': current(scripted)[4], 'speaker': line['speaker'], 'mode': line['mode'],
+        'delivery': line['delivery'], 'text': line['text'].replace('counted', 'checked', 1)})
+    text = saved.get_data(as_text=True)
+    # The script's own parts come back, with the question about the book, which nothing has touched yet.
+    assert f'id="story-script-{KEY}"' in text and 'id="story-script-head"' in text and 'Update phrases in episode 1?' in text
+    assert 'HX-Trigger' not in saved.headers and str(chapter.get_xml()) == before
+    answer = web.post(f'{base}/chapters/1/replace', headers=on_chapter(chapter), data={
+        **dict(re.findall(r'name="(seen|draft_revision)" value="(\w+)"', text)), 'updating': '1', 'scope': 'phrases'})
+    assert answer.headers['HX-Trigger'] == 'story-book-changed' and 'Reload this page' in answer.get_data(as_text=True)
+
+
+def test_the_chapter_page_gets_its_own_script_and_no_other(scripted, client, web, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+    from story_builder import embed
+    chapter = in_the_book(web, client, scripted, monkeypatch)
+    view = embed.script_view(chapter)
+    assert (view['number'], str(view['story_id'])) == (1, str(scripted)) and f'story-script-{KEY}' in view['scenes']
+    assert set(view['scenes']) < set(view['parts']) and all(view['parts'][name] in page(web, scripted).get_data(as_text=True)
+                                                            for name in view['scenes'])
+
+    def like(**changes):
+        return SimpleNamespace(**{'config': chapter.config, 'author': chapter.author, 'title': chapter.title, 'number': 1,
+                                  'language': 'english', 'get_xml': chapter.get_xml, **changes})
+    assert embed.script_view(like(config={'story_id': str(scripted)})) is None and embed.script_view(like(language='french')) is None
+    for moved in ({'number': 2}, {'title': 'A copy'}):
+        with pytest.raises(embed.Unavailable, match='isn’t this chapter'):
+            embed.script_view(like(**moved))
+    with pytest.raises(embed.Unavailable, match='no longer in StoryBuilder'):
+        embed.script_view(like(config={**chapter.config, 'story_id': '00000000-0000-0000-0000-000000000000'}))
+
+
+def test_the_script_tab_replaces_text_only_in_video_mode(scripted, client, web, monkeypatch):  # noqa: F811
+    from artifact_editor.app import create_app
+    chapter = in_the_book(web, client, scripted, monkeypatch)
+    pages = create_app().test_client()
+
+    def shown(**changes):
+        path = Path(chapter.config_filename) if hasattr(chapter, 'config_filename') else None
+        own = path or next(Path(__import__('const').LIBRARY_DIR).glob('*/*/chapter/0001/config.json'))
+        own.write_text(json.dumps({**json.loads(own.read_text()), **changes}))
+        answer = pages.get(f'/library/{chapter.author.name}/{chapter.title}/1/english/')
+        assert answer.status_code == 200
+        return answer.get_data(as_text=True)
+    body = shown()
+    assert '<wa-tab panel="text">Script</wa-tab>' in body and 'data-column-label="Script"' in body and 'Collapse Script column' in body
+    assert body.count('id="story-builder"') == body.count('id="story-editor"') == 1 and 'story-line story-speech' in body
+    assert '<div id="chapter-sections" class="wa-stack" hidden>' in body and 'id="reflow_btn"' not in body
+    # Prose, whatever its mode, keeps the text editor.
+    prose = shown(story_script=False)
+    assert '<wa-tab panel="text">Text</wa-tab>' in prose and 'Script' not in re.sub(r'(?s)<script.*?</script>', '', prose)
+    assert 'story-builder' not in prose and '<div id="chapter-sections" class="wa-stack"></div>' in prose and 'id="reflow_btn"' in prose

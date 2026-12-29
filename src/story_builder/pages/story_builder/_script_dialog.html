@@ -1,0 +1,2 @@
+{# Where a chosen part of the script opens. The header names the episode for the parts that a save sends back. #}
+<wa-dialog id="story-editor" label="{{ heading or 'Edit' }}"{% if on_chapter|default(false) %} class="story-in-chapter"{% endif %} hx-headers='{"X-Story-Script": "{{ number }}"}'{% if editor %} open{% endif %}><div id="story-editor-body">{{ editor }}</div></wa-dialog>

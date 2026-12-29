@@ -557,7 +557,7 @@ def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, a
         "meta_prompt", "[SETTING] [TOD] [CAMERA] [FOCUS_CHARACTER] [CHARACTERS]"
     )
 
-    for sub in ["SETTING", "CAMERA", "TOD"]:
+    for sub in ["SETTING", "CAMERA", "TOD", "DESCRIPTION"]:
         if f"[{sub}]" in prompt:
             prompt = prompt.replace(f"[{sub}]", image_xml.attrs.get(sub.lower(), ""))
 
@@ -933,6 +933,9 @@ def generate_metadata_character_action(character_dict, image_xml: Tag, force=Fal
     move, preserve that position. Do not describe approaching, descending,
     fleeing, or otherwise changing locations unless the current passage says
     that movement occurs.
+    Name each object visibly in this character's hands at this moment and include
+    any supported appearance, grip and position details. Carry an object forward
+    only while the action and continuity support the character still holding it.
 
     The text is: {get_text_to_next(image_xml=image_xml,
     next_image_xml=image_xml.find_next('image'))}.
@@ -1456,7 +1459,6 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
     surrounding_text = get_image_narration_context(image_xml)
 
     from artifact_editor.images import h3_reference
-    from artifact_editor.images.script_shots import plain, voice_note
     if h3_reference.selected(image_xml, chapter):
         from artifact_editor.images.source import describe_animation_source
 
@@ -1470,7 +1472,7 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
             visual,
         )
         generate = (lambda prompt: llm.str_prompt(prompt, force=force, max_output_tokens=4096)) if prompt_generator is None else prompt_generator
-        result = plain(image_xml, h3_reference.rewrite_prompt(plain(image_xml, instruction), plan, generate))
+        result = h3_reference.rewrite_prompt(instruction, plan, generate)
         image_xml['animation_prompt'] = result
         return result
 
@@ -1516,7 +1518,7 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
     if is_h3_base:
         prompt = h3_prompt.instruction(text, surrounding_text, duration)
         from artifact_editor.images.extensions import segment_animation_prompt
-        segment_dialogue = segment_animation_prompt(image_xml, '').removesuffix(voice_note(image_xml))
+        segment_dialogue = segment_animation_prompt(image_xml, '')
         if segment_dialogue:
             prompt += '\n\nEXACT SEGMENT DIALOGUE (source data):\n' + segment_dialogue
 
@@ -1584,7 +1586,6 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
 
     from artifact_editor.chapter.plot_outline import ensure_plot_outline, shot_plot_context
     prompt += shot_plot_context(chapter, image_xml, outline=ensure_plot_outline(chapter), animation=True)
-    prompt = plain(image_xml, prompt + voice_note(image_xml))
     if is_h3_base:
         generate = (lambda request: llm.str_prompt(request, force=force, max_output_tokens=2048)) if prompt_generator is None else prompt_generator
         animation_prompt = h3_prompt.rewrite_prompt(prompt, generate)
@@ -1592,7 +1593,6 @@ def generate_animation_prompt(chapter, image_xml, force=False, prompt_generator=
         animation_prompt = llm.str_prompt(prompt, force=force)
     else:
         animation_prompt = prompt_generator(prompt)
-    animation_prompt = plain(image_xml, animation_prompt)
     image_xml.attrs["animation_prompt"] = animation_prompt.strip()
     return animation_prompt.strip()
 

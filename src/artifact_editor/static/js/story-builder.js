@@ -1,4 +1,4 @@
-// StoryBuilder build page: the editor dialog, unsaved answers, and live updates.
+// StoryBuilder pages, and a chapter page's Script tab: the editor dialog, unsaved answers, and live updates.
 (() => {
   const page = document.getElementById('story-builder');
   if (!page) return;
@@ -28,7 +28,8 @@
   });
   document.body.addEventListener('story-editor-close', () => { dialog.open = false; });
   for (const name of ['htmx:responseError', 'htmx:sendError']) {
-    document.body.addEventListener(name, () => {
+    document.body.addEventListener(name, event => {
+      if (!page.contains(event.detail.elt) && !dialog.contains(event.detail.elt)) return;  // A chapter page has other requests.
       offline.textContent = 'That didn’t save. Your text is still here; try again.';
       offline.hidden = false;
     });
@@ -74,12 +75,19 @@
   }
 
   let delay = 1000;
+  let gone = false;
   function connect() {
     const socket = new WebSocket(page.dataset.socket);
     let received = false;
     socket.addEventListener('message', event => {
       const message = JSON.parse(event.data);
-      if (message.type === 'gone') { window.location.href = '/story-builder/'; return; }
+      if (message.type === 'gone') {
+        if (!page.matches('.story-in-chapter')) { window.location.href = '/story-builder/'; return; }
+        gone = true;
+        offline.textContent = 'This script is no longer in StoryBuilder.';
+        offline.hidden = false;
+        return;
+      }
       received = true;
       if ((message.version ?? 1) < Number(page.dataset.live)) { tooOld(); return; }
       delay = 1000;
@@ -87,6 +95,7 @@
       apply(message.items);
     });
     socket.addEventListener('close', () => {
+      if (gone) return;
       if (!received) {
         if (Number(page.dataset.live) > 1) tooOld();
         offline.hidden = false;

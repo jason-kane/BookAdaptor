@@ -47,6 +47,7 @@ def run(chapter, task, add_assets, progress):
     from .views import import_chapter_content
     from .typesetting import enqueue_typesetting
     from .workflow import begin_step, complete_step
+    from artifact_editor import presentation
     from artifact_editor.textoviva.jobs import rerender_chapter
 
     target = path(chapter)
@@ -96,7 +97,7 @@ def run(chapter, task, add_assets, progress):
 
         try:
             checkpoint('import', import_text)
-            if getattr(chapter, 'config', {}).get('action_captions') is not True:
+            if not presentation.fills_frame(chapter):
                 checkpoint('typeset', typeset)
             checkpoint('sound_effects', sounds)
             checkpoint('assets', assets)

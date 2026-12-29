@@ -32,7 +32,7 @@ BACKUPS = 'chapter-backups'  # In the book's folder, so it goes where the book g
 LANGUAGE = 'english'
 KEPT = {'config.json', 'characters'}  # Settings, title page, and portraits aren't made from the text.
 RUNS = {'one-shot.json': lambda state: 'One Shot',
-        'six-shooter.json': lambda state: 'Score' if state.get('rounds') == 20 else 'Six Shooter'}
+        'six-shooter.json': lambda state: 'Score' if state.get('rounds') == 20 or state.get('director') == 'video' else 'Six Shooter'}
 SPARE = 1_000_000_000  # Bytes to leave free on the drive after a copy.
 
 

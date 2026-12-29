@@ -51,6 +51,7 @@
     {% endif %}
     {% include "chapter_timeline_image_gallery.html" %}
     </div>
+    {% include "chapter_timeline_still_review.html" %}
     {% with label_oob=true %}{% include "chapter_timeline_image_label.html" %}{% endwith %}
     <span hidden id="timeline-image-background-{{ image['index'] }}" data-timeline-background-marker
         data-background-url="{{ url_for('library.book.chapter.images.show_image_by_index', height=0, image_index=image['index'], v=image.get('src'), **chapter.kwargs) if image.get('src') else '' }}"
