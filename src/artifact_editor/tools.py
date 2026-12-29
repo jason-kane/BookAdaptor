@@ -733,6 +733,8 @@ def assemble_mp4(
     image_match: str="image_%06d.png",
     start_number: int|None=None,
     max_frames: int|None=None,
+    *,
+    video_filter: str|None=None,
 ):
     """
     Assemble all the images in framedir with the audio in wavfile at FPS.
@@ -783,6 +785,9 @@ def assemble_mp4(
 
     if max_frames is not None:
         cmd += ["-frames:v", str(max_frames)]
+
+    if video_filter:
+        cmd += ["-vf", video_filter]
 
     try:
         available_cores = len(os.sched_getaffinity(0))

@@ -1,10 +1,13 @@
 """Assemble a complete book using existing chapter frames and narration only."""
 from contextlib import ExitStack
+from fractions import Fraction
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import wave
 from datetime import datetime, timezone
@@ -12,6 +15,37 @@ from datetime import datetime, timezone
 from filelock import FileLock
 
 from .pages import classify, sections_path
+
+
+def chapter_transition(value=None):
+    """Validate the transition selected for a book assembly."""
+    if value is None:
+        value = {}
+    if not isinstance(value, dict) or value.get('mode', 'cut') not in ('cut', 'fade'):
+        raise ValueError('Choose Cut or Fade for Chapter Transitions.')
+    if value.get('mode') != 'fade':
+        return {'mode': 'cut', 'duration': 1}
+    duration = value.get('duration', 1)
+    if type(duration) not in (int, float) or not 0 < duration <= sys.float_info.max:
+        raise ValueError('Enter a positive transition duration in seconds.')
+    return {'mode': 'fade', 'duration': float(duration)}
+
+
+def apply_transition(items, transition, fps):
+    if transition['mode'] == 'cut' or len(items) < 2:
+        return
+    # Round the total once so odd frame rates keep the requested total duration.
+    fade_frames = max(2, math.floor(Fraction(str(transition['duration'])) * fps + Fraction(1, 2)))
+    fade_out, fade_in = fade_frames // 2, (fade_frames + 1) // 2
+    for position, item in enumerate(items):
+        length = sum(end - start for start, end in item['ranges'])
+        first, last = position == 0, position == len(items) - 1
+        # Leave a fully visible frame even when a chapter is very short.
+        limit = length - 1 if first or last else (length - 1) // 2
+        if limit and not first:
+            item['fade_in_frames'] = min(fade_in, limit)
+        if limit and not last:
+            item['fade_out_frames'] = min(fade_out, limit)
 
 
 def chapter_numbers(book):
@@ -42,7 +76,7 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-def chapter_manifest(book, items, fps, *, previous=None, segment_stats=None):
+def chapter_manifest(book, items, fps, *, previous=None, segment_stats=None, transition=None):
     """Map retained chapter ranges into the encoded book's frame time base."""
     entries, cursor = [], 0
     previous={entry['number']:entry for entry in (previous or {}).get('chapters',[])}
@@ -69,6 +103,7 @@ def chapter_manifest(book, items, fps, *, previous=None, segment_stats=None):
                                 if same_source else file_sha256(item['audio'])),
                             aspect=item['aspect'],
                             source_total_frames=item['total'], segments=segments)
+        entry.update({key: item[key] for key in ('fade_in_frames', 'fade_out_frames') if key in item})
         if has_segment_stats:
             stats=segment_stats[item['number']]
             entry.update(segment_file=stats['path'].name,segment_size_bytes=stats['size'],segment_mtime_ns=stats['mtime_ns'])
@@ -76,6 +111,7 @@ def chapter_manifest(book, items, fps, *, previous=None, segment_stats=None):
     return dict(schema_version=2 if has_segment_stats else 1, author=book.author.name, title=book.title,
                 video=output_path(book).name, fps=dict(numerator=fps, denominator=1),
                 frame_convention='zero-based, end-exclusive', total_frames=cursor,
+                chapter_transition=chapter_transition(transition),
                 duration_seconds=cursor/fps, source_fingerprint=fingerprint(items),
                 created_at=datetime.now(timezone.utc).isoformat(), chapters=entries)
 
@@ -117,6 +153,10 @@ def current_manifest(book):
         return None
 
 
+def published_transition(book):
+    return chapter_transition((current_manifest(book) or {}).get('chapter_transition'))
+
+
 def source_unchanged(old,item):
     source_ranges=[(part.get('source_start_frame'),part.get('source_end_frame')) for part in old.get('segments',[])]
     return (old.get('source_video_mtime_ns')==item['video_stamp']
@@ -125,6 +165,12 @@ def source_unchanged(old,item):
             and old.get('source_audio_size_bytes')==item['audio_size']
             and old.get('source_total_frames')==item['total']
             and old.get('aspect')==item['aspect'] and source_ranges==item['ranges'])
+
+
+def segment_unchanged(old, item):
+    return source_unchanged(old, item) and all(
+        old.get(key, 0) == item.get(key, 0) for key in ('fade_in_frames', 'fade_out_frames')
+    )
 
 
 def cached_segment_valid(book,old):
@@ -137,7 +183,7 @@ def cached_segment_valid(book,old):
         return False
 
 
-def chapter_updates(book):
+def chapter_updates(book, *, transition=None):
     """Describe source chapters that differ from the currently published book."""
     current=chapters(book)
     if not output_path(book).is_file():
@@ -149,7 +195,9 @@ def chapter_updates(book):
         return [dict(number=chapter.number,state='segment_setup') for chapter in current]
     previous={entry['number']:entry for entry in manifest.get('chapters',[])}
     try:
-        planned={item['number']:item for item in plan(book)}
+        items = plan(book)
+        apply_transition(items, chapter_transition(transition or manifest.get('chapter_transition')), const.FPS)
+        planned = {item['number']: item for item in items}
     except (OSError,ValueError,KeyError,TypeError):
         planned={}
     updates=[]
@@ -159,7 +207,7 @@ def chapter_updates(book):
         if not old or not item:
             updates.append(dict(number=chapter.number,state='updated' if old else 'new'))
             continue
-        if not source_unchanged(old,item) or not cached_segment_valid(book,old):
+        if not segment_unchanged(old,item) or not cached_segment_valid(book,old):
             updates.append(dict(number=chapter.number,state='updated'))
     for number in sorted(set(previous)-{chapter.number for chapter in current}):
         updates.append(dict(number=number,state='removed'))
@@ -214,7 +262,7 @@ def phrase_roles(chapter, phrases):
 
 
 def kept_ranges(chapter, first=False):
-    """Return half-open frame intervals, including silences with their page."""
+    """Return half-open frame intervals, including silences and sound pauses with their page."""
     soup = chapter.get_xml()
     phrases = soup.find_all('phrase')
     if not phrases:
@@ -222,10 +270,12 @@ def kept_ranges(chapter, first=False):
     roles = iter(phrase_roles(chapter, phrases)) if not first else None
     role = 'chapter_text'
     ranges, frame = [], 0
-    for item in soup.find_all(['phrase', 'silence']):
+    for item in soup.find_all(['phrase', 'silence', 'sound']):
         if item.name == 'phrase' and roles is not None:
             role = next(roles)
         count = int(item.get('frames', 0))
+        if item.name == 'sound' and count == 0:
+            continue  # An overlay adds no frames to the chapter.
         if count <= 0:
             raise ValueError(f'Chapter {chapter.number} has missing frame timing. Render this chapter again.')
         if first or role != 'book_page':
@@ -261,9 +311,10 @@ def plan(book):
             raise ValueError(f'Chapter {chapter.number} needs its rendered frames and audio. Render this chapter again.')
         if (frames / '.render-in-progress').exists():
             raise ValueError(f'Chapter {chapter.number} needs a completed video render before assembly.')
-        from artifact_editor.frames.frame_cache import has_action_captions
-        if has_action_captions(frames) != (book.config.get('action_captions') is True):
-            raise ValueError(f'Chapter {chapter.number} needs a new render with the current Action captions setting.')
+        from artifact_editor.frames.frame_cache import presentation as rendered
+        from artifact_editor.presentation import style
+        if rendered(frames) != style(chapter):
+            raise ValueError(f'Chapter {chapter.number} needs a new render with the current Video mode and captions settings.')
         with wave.open(str(audio), 'rb') as track:
             if abs(track.getnframes() / track.getframerate() - total / const.FPS) > 1 / const.FPS:
                 raise ValueError(f'Chapter {chapter.number}: rendered audio differs from the timeline. Render again.')
@@ -282,11 +333,14 @@ def fingerprint(items):
     return hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()
 
 
-def enqueue(book):
+def enqueue(book, *, transition=None):
+    import const
     from cpu_queue import Batch
     from worker_startup import ensure_worker_services
+    transition = chapter_transition(transition)
     items = plan(book)
-    changes=chapter_updates(book)
+    apply_transition(items, transition, const.FPS)
+    changes=chapter_updates(book, transition=transition)
     changed=[item['number'] for item in changes]
     directory = output_path(book).parent
     directory.mkdir(parents=True, exist_ok=True)
@@ -300,7 +354,7 @@ def enqueue(book):
                 if status.get('state') in ('queued', 'running'):
                     return existing
             job = batch.submit('assemble_book', dict(author=book.author.name, title=book.title,
-                                                    fingerprint=fingerprint(items)),
+                                                    fingerprint=fingerprint(items), transition=transition),
                                f'Textoviva · {book.title} · '+
                                (f'updated chapters {", ".join(map(str,changed))}' if changed else 'up to date'))
             batch.client.set(key, job, ex=86400)
@@ -319,7 +373,9 @@ def execute(task):
     from types import SimpleNamespace
     from .pages import book_for
     from artifact_editor.tools import assemble_mp4
-    book = book_for(SimpleNamespace(author=Author(task['arguments']['author']), title=task['arguments']['title']))
+    arguments = task['arguments']
+    transition = chapter_transition(arguments.get('transition'))
+    book = book_for(SimpleNamespace(author=Author(arguments['author']), title=arguments['title']))
     destination = output_path(book)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -327,7 +383,8 @@ def execute(task):
         for chapter in chapters(book):
             stack.enter_context(FileLock(str(Path(const.LIBRARY_DIR) / chapter.chapterdir / '.render.lock')))
         items = plan(book)
-        if fingerprint(items) != task['arguments']['fingerprint']:
+        apply_transition(items, transition, const.FPS)
+        if fingerprint(items) != arguments['fingerprint']:
             raise ValueError('Chapter assets changed while this book was queued. Create the book video again.')
         previous=current_manifest(book)
         if (not previous or previous.get('schema_version')!=2
@@ -341,7 +398,7 @@ def execute(task):
         for item in items:
             old=prior.get(item['number'])
             cached=segment_path(book,item['number'])
-            if old and source_unchanged(old,item) and cached_segment_valid(book,old):
+            if old and segment_unchanged(old,item) and cached_segment_valid(book,old):
                 segment_sources.append(cached)
                 continue
             segment_dir=directory / f'chapter_{item["number"]:04d}'
@@ -367,8 +424,14 @@ def execute(task):
                             audio_output.writeframesraw(chunk)
                     trimmed.unlink()
             staged=directory / f'chapter_{item["number"]:04d}.mp4'
+            fades = []
+            if fade_in := item.get('fade_in_frames'):
+                fades.append(f'fade=t=in:s=0:n={fade_in}')
+            if fade_out := item.get('fade_out_frames'):
+                fades.append(f'fade=t=out:s={frame_index - 1 - fade_out}:n={fade_out}')
             assemble_mp4(fps=const.FPS,framedir=str(frames_dir),wavfile=str(audio_output_path),
-                         videofile=str(staged),image_match='frame_%06d.png',start_number=0,max_frames=frame_index)
+                         videofile=str(staged),image_match='frame_%06d.png',start_number=0,max_frames=frame_index,
+                         video_filter=','.join(fades) or None)
             staged_segments[cached]=staged
             segment_sources.append(staged)
         if not segment_sources:
@@ -394,7 +457,8 @@ def execute(task):
         for item,source in zip(items,segment_sources):
             stat=source.stat()
             segment_stats[item['number']]={'path':segment_path(book,item['number']),'size':stat.st_size,'mtime_ns':stat.st_mtime_ns}
-        manifest = chapter_manifest(book, items, const.FPS, previous=previous,segment_stats=segment_stats)
+        manifest = chapter_manifest(book, items, const.FPS, previous=previous, segment_stats=segment_stats,
+                                    transition=transition)
         if manifest['total_frames'] != expected_frames:
             raise RuntimeError('The chapter manifest does not match the assembled video.')
         stat = staged_video.stat()

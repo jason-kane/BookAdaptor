@@ -15,7 +15,7 @@
 <script defer src="{{ url_for('static', filename='js/library-storage.js', v='5') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-lora-training.js', v='websocket-1') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-source-timings.js', v='websocket-3') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/book-pages.js', v='8') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/book-pages.js', v='9') }}"></script>
 {% endblock %}
 
 {% block styles %}
@@ -232,6 +232,16 @@
              data-video-url="{{ url_for('library.book.book_textoviva_video', author=author.name, title=title) }}">
             <h3>Textoviva</h3>
             <p>Create one video with all {{ textoviva_status.count }} chapters in order. Chapter one stays intact; later chapters omit Book Page sections. Existing chapter frames and narration are reused; later updates replace only changed chapter segments.</p>
+            <div class="wa-cluster">
+                <wa-select id="book-video-transition" label="Chapter Transitions" value="{{ textoviva_transition.mode }}">
+                    <wa-option value="cut">Cut</wa-option>
+                    <wa-option value="fade">Fade</wa-option>
+                </wa-select>
+                <div id="book-video-fade-settings" {% if textoviva_transition.mode != 'fade' %}hidden{% endif %}>
+                    <wa-input id="book-video-fade-duration" type="number" step="any" label="Transition duration (seconds)"
+                              hint="Split equally between fade out and fade in." value="{{ textoviva_transition.duration }}"></wa-input>
+                </div>
+            </div>
             <wa-button id="create-book-video" variant="brand" {% if not textoviva_status.enabled %}disabled{% endif %}>Create book video</wa-button>
             <p id="book-video-chapter-updates" role="status" aria-live="polite">Checking chapter updates…</p>
             <p id="book-textoviva-status" role="status" aria-live="polite"></p>

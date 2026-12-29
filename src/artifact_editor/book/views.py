@@ -221,11 +221,14 @@ def save_page_template(author, title, kind):
 @bp.route('/textoviva', methods=['GET', 'POST'])
 def book_textoviva(author, title):
     from flask import jsonify
-    from .textoviva import availability, chapter_updates, enqueue
+    from .textoviva import availability, chapter_updates, enqueue, published_transition
     book = Book(Author(author), title)
     if request.method == 'POST':
+        payload = request.get_json(silent=True) if request.is_json else {}
+        if not isinstance(payload, dict):
+            return jsonify(error='Expected book video settings.'), 400
         try:
-            return jsonify(job_id=enqueue(book)), 202
+            return jsonify(job_id=enqueue(book, transition=payload.get('chapter_transition'))), 202
         except (ValueError, OSError) as error:
             return jsonify(error=str(error)), 409
     from cpu_queue import connection
@@ -233,7 +236,8 @@ def book_textoviva(author, title):
     try:
         job_id = client.get(f'book_textoviva:{author}:{title}')
         job = json.loads(client.get(f'cpu_job:{job_id}') or '{}') if job_id else {}
-        return jsonify(**availability(book), chapter_updates=chapter_updates(book), job={key: job[key] for key in
+        return jsonify(**availability(book), chapter_updates=chapter_updates(book),
+                       chapter_transition=published_transition(book), job={key: job[key] for key in
                        ('job_id', 'state', 'message', 'duration_seconds') if key in job})
     finally:
         client.close()
@@ -805,7 +809,7 @@ def table_of_contents(author, title):
 
     from . import cover
     from .pages import templates
-    from .textoviva import availability, chapter_updates
+    from .textoviva import availability, chapter_updates, published_transition
     return render_template(
         "book.html",
         book=book,
@@ -814,6 +818,7 @@ def table_of_contents(author, title):
         page_templates=templates(book),
         textoviva_status=availability(book),
         textoviva_updates=chapter_updates(book),
+        textoviva_transition=published_transition(book),
         storage_available=locations['storage'].is_dir(),
         shelf_available=locations['shelf'].is_dir(),
         book_location=book_location,
