@@ -67,9 +67,6 @@ services:
     environment:
       - POLISH_WORKSPACE=/polish-workspace
       - BOOKADAPTOR_ENV_FILE=/polish-workspace/.env.local
-      # Home's Compose launches cannot read .env, so pass the disk locations on.
-      - BOOKADAPTOR_SHELF_DIR=${BOOKADAPTOR_SHELF_DIR:-./shelf}
-      - BOOKADAPTOR_STORAGE_DIR=${BOOKADAPTOR_STORAGE_DIR:-./storage}
       # Home's Compose launches must retain the selected context model.
       - LLAMA_CONTEXT_MODEL_PATH=${LLAMA_CONTEXT_MODEL_PATH:-/models/Qwen_Qwen3.5-9B-Q5_K_M.gguf}
       - LLAMA_CONTEXT_MODEL_NAME=${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}
@@ -85,6 +82,9 @@ services:
       - LLAMA_VISION_CONTEXT_SIZE=${LLAMA_VISION_CONTEXT_SIZE:-16384}
       - LLAMA_VISION_ARGS=${LLAMA_VISION_ARGS:-}
       - LLAMA_VISION_IMAGE=${LLAMA_VISION_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda}
+      # Home's Compose launches cannot read .env, so pass the disk locations on.
+      - BOOKADAPTOR_SHELF_DIR=${BOOKADAPTOR_SHELF_DIR:-./shelf}
+      - BOOKADAPTOR_STORAGE_DIR=${BOOKADAPTOR_STORAGE_DIR:-./storage}
     networks:
       - home-network
 
