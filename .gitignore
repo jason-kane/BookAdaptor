@@ -1,4 +1,8 @@
 active/**/*
+/shelf/*
+!/shelf/.gitkeep
+/storage/*
+!/storage/.gitkeep
 dot-cache/*
 dot-config/*
 dot-local/*

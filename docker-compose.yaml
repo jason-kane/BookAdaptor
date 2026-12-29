@@ -1,13 +1,14 @@
 x-book-shelf: &book-shelf
   type: bind
-  source: /home/jkane/books
+  source: ${BOOKADAPTOR_SHELF_DIR:-./shelf}
+  # Fixed path inside the containers; managed book links and SHELF_DIR depend on it.
   target: /home/jkane/books
   bind:
     create_host_path: false
 
 x-book-storage: &book-storage
   type: bind
-  source: /media/jkane/External/BookAdaptor
+  source: ${BOOKADAPTOR_STORAGE_DIR:-./storage}
   target: /storage
   bind:
     create_host_path: false
@@ -66,6 +67,9 @@ services:
     environment:
       - POLISH_WORKSPACE=/polish-workspace
       - BOOKADAPTOR_ENV_FILE=/polish-workspace/.env.local
+      # Home's Compose launches cannot read .env, so pass the disk locations on.
+      - BOOKADAPTOR_SHELF_DIR=${BOOKADAPTOR_SHELF_DIR:-./shelf}
+      - BOOKADAPTOR_STORAGE_DIR=${BOOKADAPTOR_STORAGE_DIR:-./storage}
       # Home's Compose launches must retain the selected context model.
       - LLAMA_CONTEXT_MODEL_PATH=${LLAMA_CONTEXT_MODEL_PATH:-/models/Qwen_Qwen3.5-9B-Q5_K_M.gguf}
       - LLAMA_CONTEXT_MODEL_NAME=${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}
@@ -212,17 +216,17 @@ services:
       - "8081:8080"
     entrypoint: [ "pytest", "--cov=artifact_editor", "--cov-report=html", "--maxfail=1", "-q" ]
     volumes:
-      - /home/jkane/BookAdaptor/src/:/app/
-      - /home/jkane/BookAdaptor/tests/:/app/tests/
-      - /home/jkane/BookAdaptor/configuration.toml:/app/configuration.toml
-      - /home/jkane/BookAdaptor/htmlcov:/app/htmlcov
-      - /home/jkane/BookAdaptor/active-test:/active
-      - /home/jkane/BookAdaptor/assets:/assets
-      - /home/jkane/BookAdaptor/comfy/ComfyUI/input:/input
-      - /home/jkane/BookAdaptor/comfy/ComfyUI/output:/output
-      - /home/jkane/BookAdaptor/comfy/ComfyUI/user/default/workflows:/workflows
-      - /home/jkane/BookAdaptor/templates:/templates
-      - /home/jkane/BookAdaptor/comfy/ComfyUI/custom_nodes:/custom_nodes
+      - ./src/:/app/
+      - ./tests/:/app/tests/
+      - ./configuration.toml:/app/configuration.toml
+      - ./htmlcov:/app/htmlcov
+      - ./active-test:/active
+      - ./assets:/assets
+      - ./comfy/ComfyUI/input:/input
+      - ./comfy/ComfyUI/output:/output
+      - ./comfy/ComfyUI/user/default/workflows:/workflows
+      - ./templates:/templates
+      - ./comfy/ComfyUI/custom_nodes:/custom_nodes
     environment:
       - FLASK_ENV=development
       - FLASK_DEBUG=1
@@ -282,7 +286,8 @@ services:
 
   artifactserver:
     env_file:
-      - ${BOOKADAPTOR_ENV_FILE:-.env.local}
+      - path: ${BOOKADAPTOR_ENV_FILE:-.env.local}
+        required: false
     profiles: ["on-demand"]
     image: bookadaptor-app:latest
     build:
@@ -304,7 +309,7 @@ services:
       - ./active-test:/active-test
       - *book-storage
       - type: bind
-        source: /media/jkane/External/BookAdaptor
+        source: ${BOOKADAPTOR_STORAGE_DIR:-./storage}
         target: /storage-transfer
         bind:
           create_host_path: false
@@ -486,7 +491,8 @@ services:
 
   video_worker:
     env_file:
-      - ${BOOKADAPTOR_ENV_FILE:-.env.local}
+      - path: ${BOOKADAPTOR_ENV_FILE:-.env.local}
+        required: false
     profiles: ["on-demand"]
     image: bookadaptor-app:latest
     depends_on:
@@ -542,7 +548,8 @@ services:
   # for CPU frames or dependent LLM/image/audio workflows.
   render_worker:
     env_file:
-      - ${BOOKADAPTOR_ENV_FILE:-.env.local}
+      - path: ${BOOKADAPTOR_ENV_FILE:-.env.local}
+        required: false
     profiles: ["on-demand"]
     image: bookadaptor-app:latest
     depends_on:
@@ -576,7 +583,7 @@ services:
       - *book-shelf
       - *library-locks
       - type: bind
-        source: /media/jkane/External/BookAdaptor
+        source: ${BOOKADAPTOR_STORAGE_DIR:-./storage}
         target: /storage-transfer
         bind:
           create_host_path: false
