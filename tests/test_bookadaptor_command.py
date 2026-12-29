@@ -1,8 +1,10 @@
 """Run ./bookadaptor in throwaway clones, with a stand-in for Docker."""
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 import pytest
 import yaml
@@ -24,13 +26,20 @@ if line.startswith('ps'):
     print(read('installed') if ' -a' in line else read('running'))
 elif line == 'config --services':
     print('home artifactserver postgres redis comfyui')
-elif 'redis-cli exists' in line:
-    print(read('jobs') or '0')
-elif 'redis-cli hlen' in line:
-    print('0')
+elif 'redis-cli' in line:
+    print(read('jobs') or '{"count": 0, "jobs": {}, "waiting": 0}')
 elif 'pg_dump' in line:
     print('dump')
 '''
+
+
+RENDER = {'id': 'r1', 'action': 'textoviva_six_shooter', 'author': 'Ian', 'title': 'Elegy', 'chapter': 1,
+          'percent': '88', 'message': 'Checking image\n12 of 44'}
+
+
+def jobs(*running, waiting=1):
+    return json.dumps({'count': len(running), 'waiting': waiting,
+                       'jobs': [{'started': time.time() - 3930, **job} for job in running]})
 
 
 def git(folder, *arguments):
@@ -143,20 +152,78 @@ def test_update_rebuilds_only_the_changed_image(installed):
 
 
 def test_documentation_changes_do_not_interrupt_the_app(installed):
-    installed.fake('jobs', '1')
+    installed.fake('jobs', jobs(RENDER))
     installed.publish('notes.md')
     assert installed.run('update').returncode == 0
     assert installed.current and not installed.called('stop') and not installed.called('db upgrade')
 
 
 def test_running_job_blocks_the_update_unless_forced(installed):
-    installed.fake('jobs', '1')
+    installed.fake('jobs', jobs(RENDER))
     installed.publish('src/app.py')
     result = installed.run('update')
-    assert result.returncode == 1 and 'job is running' in result.stderr
+    assert result.returncode == 1
+    for text in ('Six Shooter: Elegy by Ian, chapter 1', '88%, Checking image 12 of 44',
+                 'Running for 1 h 5 min', '1 more job is waiting', '--force'):
+        assert text in result.stderr
     assert not installed.current and not installed.called('stop')
     assert installed.run('update', '--force').returncode == 0
     assert installed.current
+
+
+def test_steps_of_a_render_are_not_listed_as_separate_jobs(installed):
+    installed.fake('jobs', jobs(RENDER, {'id': 'g1', 'parent': 'r1', 'label': 'Draw image'},
+                                {'id': 'c1', 'label': 'Encode video'}, {'started': None}, waiting=0))
+    installed.publish('src/app.py')
+    message = installed.run('update').stderr
+    assert 'these 3 jobs' in message and 'Encode video' in message and 'did not name' in message
+    assert 'Draw image' not in message and 'waiting' not in message
+
+
+def test_unreadable_job_list_blocks_the_update(installed):
+    installed.fake('jobs', 'LOADING Redis is loading the dataset in memory')
+    installed.publish('src/app.py')
+    result = installed.run('update')
+    assert result.returncode == 1 and 'LOADING Redis' in result.stderr
+    assert not installed.called('stop')
+
+
+@pytest.mark.skipif(not shutil.which('redis-server'), reason='needs redis-server')
+def test_job_list_is_read_from_real_redis(tmp_path):
+    script = {'__name__': 'script', '__file__': str(ROOT / 'bookadaptor')}
+    exec((ROOT / 'bookadaptor').read_text(), script)
+    socket = str(tmp_path / 'redis.sock')
+    server = subprocess.Popen(['redis-server', '--port', '0', '--unixsocket', socket, '--save', ''],
+                              cwd=tmp_path, stdout=subprocess.DEVNULL)
+    def redis(*arguments):
+        return subprocess.run(['redis-cli', '-s', socket, '--raw', *arguments], check=True,
+                              capture_output=True, text=True).stdout
+    def read():
+        keys = script['RUNNING_JOBS'] + script['WAITING_JOBS']
+        return json.loads(redis('eval', script['READ_JOBS'], str(len(keys)), *keys))
+    try:
+        for _ in range(100):
+            if Path(socket).exists():
+                break
+            time.sleep(0.05)
+        assert read()['count'] == 0
+        redis('set', 'chapter_render:running', json.dumps({
+            'job_id': 'r1', 'action': 'textoviva_score', 'title': 'Élégie', 'chapter_number': 1,
+            'queue_started_at': 1767000000.5}))
+        redis('hset', 'video_job:r1', 'percent', '88', 'message', 'Checking\nimages')
+        redis('set', 'styler:worker-running', '1')
+        redis('hset', 'cpu_jobs:running', 'w1', json.dumps({'job_id': 'c1', 'parent_job_id': 'r1', 'label': 'Frame'}))
+        redis('lpush', 'cpu_jobs', '{}', '{}')
+        redis('lpush', 'styler_idle_jobs', '{}')
+        found = read()
+    finally:
+        server.terminate()
+        server.wait()
+    assert found['count'] == 3 and found['waiting'] == 3
+    render, unnamed, step = found['jobs']
+    assert (render['title'], render['percent'], render['message']) == ('Élégie', '88', 'Checking\nimages')
+    assert int(render['started']) == 1767000000 and unnamed == {} and step['parent'] == 'r1'
+    assert 'Score: Élégie, chapter 1' in script['describe_job'](render)
 
 
 def test_uncommitted_code_blocks_the_update(installed):
