@@ -2,7 +2,8 @@
 
 * **Active** is the fastest working disk and authoritative catalog, mounted at
   `/active`.
-* **Shelf** is a read/write working disk at `/home/jkane/books`. Books can be
+* **Shelf** is a read/write working disk, mounted at `/home/jkane/books`
+  inside the containers. Books can be
   edited, imported, rendered, trained, played, and assembled while on Shelf.
 * **Storage** is the read-only archive at `/storage`. Move a book to Active or
   Shelf before editing or processing it.
@@ -39,3 +40,15 @@ old author identity.
 
 All services with the working library need the Shelf mount before Shelf work is
 submitted. Changes to mount configuration require container recreation.
+
+## Choosing the disks
+
+By default Shelf and Storage are the `shelf/` and `storage/` folders in the
+checkout. To use other disks, set `BOOKADAPTOR_SHELF_DIR` and
+`BOOKADAPTOR_STORAGE_DIR` in `.env` to absolute paths of existing folders, then
+recreate `home` and the other services. Docker refuses to start a service when a
+configured folder is missing, so an unplugged disk is never replaced by an empty
+folder.
+
+Inside the containers Shelf is always `/home/jkane/books`, whatever its host
+folder. Managed book links store that path, so do not change it.
