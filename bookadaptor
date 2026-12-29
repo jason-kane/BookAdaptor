@@ -10,6 +10,7 @@ Runs on the host, with your own git login, and needs only Python 3.9+, git and
 Docker. Nothing here is imported by the app.
 """
 import argparse
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -38,7 +39,34 @@ OPTIONAL_IMAGES = {'source_aligner': 'bookadaptor-source-aligner:latest',
 RESTART_INPUTS = ('src/', 'home/', 'docker-compose.yaml', 'configuration.toml')
 # The app saves to-do lists into these tracked files, so edits there are expected.
 APP_WRITTEN = 'src/todo/'
-RUNNING_JOBS = ('styler:worker-running', 'chapter_render:running')
+# Redis: what is running, then what waits. The app writes these; this script only reads.
+RUNNING_JOBS = ('chapter_render:running', 'styler:worker-running', 'cpu_jobs:running')
+WAITING_JOBS = ('chapter_render_jobs', 'video_render_jobs', 'styler_image_tag_priority_jobs',
+                'styler_image_tag_jobs', 'styler_idle_jobs', 'cpu_jobs')
+READ_JOBS = """
+local running, waiting = redis.call('HVALS', KEYS[3]), 0
+for index = 2, 1, -1 do
+  local job = redis.call('GET', KEYS[index])
+  if job then table.insert(running, 1, job) end
+end
+local jobs = {}
+for _, raw in ipairs(running) do
+  local known, job = pcall(cjson.decode, raw)
+  if not known or type(job) ~= 'table' then job = {} end
+  local progress = {}
+  if type(job.job_id) == 'string' then
+    progress = redis.call('HMGET', 'video_job:' .. job.job_id, 'percent', 'message')
+  end
+  jobs[#jobs + 1] = {
+    id = job.job_id, parent = job.parent_job_id, action = job.action, label = job.label or job.job_type,
+    author = job.author, title = job.title, chapter = job.chapter_number,
+    started = job.queue_started_at or job.started_at, percent = progress[1], message = progress[2]}
+end
+for index = 4, #KEYS do waiting = waiting + redis.call('LLEN', KEYS[index]) end
+return cjson.encode({count = #jobs, jobs = jobs, waiting = waiting})
+"""
+WORKFLOWS = {'textoviva_one_shot': 'One Shot', 'textoviva_six_shooter': 'Six Shooter',
+             'textoviva_score': 'Score', 'textoviva_rerender': 'Chapter video render'}
 
 
 class Stop(Exception):
@@ -144,14 +172,64 @@ def check_local_edits(incoming):
                    + '\nCommit them, or set them aside with "git stash", then update again.')
 
 
+def describe_job(job):
+    """Say which job this is, how far it is and since when, from whatever the app recorded."""
+    action = job.get('action') or ''
+    name = (WORKFLOWS.get(action) or job.get('label') or action.replace('_', ' ').capitalize()
+            or 'A job the app did not name')
+    lines = [name]
+    if job.get('title'):
+        chapter = f", chapter {job['chapter']}" if job.get('chapter') else ''
+        author = f" by {job['author']}" if job.get('author') else ''
+        lines[0] += f": {job['title']}{author}{chapter}"
+    progress = [f"{job['percent']}%"] if job.get('percent') else []
+    if job.get('message'):
+        text = ' '.join(job['message'].split())
+        progress.append(''.join(filter(str.isprintable, text))[:200])
+    if progress:
+        lines.append('Progress: ' + ', '.join(progress))
+    try:
+        started = datetime.fromtimestamp(float(job['started']))
+        minutes = max(0, int((datetime.now() - started).total_seconds() // 60))
+        length = f'{minutes // 60} h {minutes % 60} min' if minutes >= 60 else f'{minutes} min'
+        lines.append(f'Running for {length}, since {started:%Y-%m-%d %H:%M}')
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        pass
+    return '  ' + '\n    '.join(lines)
+
+
 def check_no_jobs(running):
     if 'redis' not in running:
         return
-    redis = ('exec', '-T', 'redis', 'redis-cli')
-    busy = (compose(*redis, 'exists', *RUNNING_JOBS, capture=True) != '0'
-            or compose(*redis, 'hlen', 'cpu_jobs:running', capture=True) != '0')
-    if busy:
-        raise Stop('A job is running. Wait for it to finish, or use "update --force" to interrupt it.')
+    keys = RUNNING_JOBS + WAITING_JOBS
+    answer = compose('exec', '-T', 'redis', 'redis-cli', '--raw', 'eval', READ_JOBS, str(len(keys)), *keys,
+                     capture=True)
+    try:
+        found = json.loads(answer)
+        count, waiting = found['count'], found['waiting']
+    except (ValueError, KeyError, TypeError):
+        raise Stop('Cannot tell whether a job is running, because Redis did not return the job list:\n'
+                   f'  {answer[:300]}\nNothing was changed. Check "docker compose logs redis", or use\n'
+                   '"./bookadaptor update --force" if you know that nothing is running.') from None
+    if not count:
+        return
+    # A render hands steps to the other workers. Name the render, not each step.
+    names = {job.get('id') for job in found['jobs']} - {None}
+    jobs = [job for job in found['jobs'] if job.get('parent') not in names]
+    shown = [describe_job(job) for job in jobs[:5]]
+    if len(jobs) > 5:
+        shown.append(f'  and {len(jobs) - 5} more')
+    one = len(jobs) == 1
+    text = (f"Not updating: {'this job is' if one else f'these {len(jobs)} jobs are'} still running.\n\n"
+            + '\n'.join(shown) + '\n')
+    if waiting:
+        text += (f"\n{waiting} more {'job is' if waiting == 1 else 'jobs are'} waiting and may start next, "
+                 'which would block the update again.\n')
+    raise Stop(text + f"""
+Nothing was changed, and the app is still running.
+Wait for {'it' if one else 'them'} to finish, then run:  ./bookadaptor update
+To stop {'it' if one else 'them'} partway instead, run:  ./bookadaptor update --force
+Unfinished work may be lost or have to start again.""")
 
 
 def back_up_database():

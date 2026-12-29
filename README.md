@@ -58,10 +58,10 @@ To keep books on other disks, see [Library locations](docs/library-locations.md)
 
 This stops the app, saves a database backup in `.bookadaptor/backups/`, pulls the
 new version, rebuilds what changed, upgrades the database and starts the services
-that were running. It leaves everything alone if a job is running, if you have
-uncommitted code changes, or if your branch and GitHub have both moved. If an
-update is interrupted, run it again to finish it. Backups cover the database, not
-the files in `active/`, and are never deleted for you.
+that were running. It leaves everything alone if a job is running (it names the
+job and its progress), if you have uncommitted code changes, or if your branch and
+GitHub have both moved. If an update is interrupted, run it again to finish it.
+Backups cover the database, not the files in `active/`, and are never deleted for you.
 
 ComfyUI is not updated by this command.
 
