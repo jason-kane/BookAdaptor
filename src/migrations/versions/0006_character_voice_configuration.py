@@ -39,11 +39,13 @@ def upgrade():
         sa.CheckConstraint('similarity_boost BETWEEN 0 AND 1', name='valid_similarity_boost'))
     # Use the same validated boundary as new writes; fail transactionally on
     # invalid legacy records rather than silently discarding a voice selection.
-    from sqlalchemy.orm import Session
+    from sqlalchemy.orm import Session, load_only
     from artifact_editor.db.models import Character
     from artifact_editor.db.voices import write_voice
     with Session(bind=op.get_bind(), join_transaction_mode='create_savepoint') as session, session.begin():
-        for character in session.scalars(sa.select(Character)).all():
+        for character in session.scalars(sa.select(Character).options(
+                # The current model has columns that later revisions add.
+                load_only(Character.attributes, Character.tts_engine))).all():
             record = dict(character.attributes or {})
             record['tts_engine'] = character.tts_engine or record.get('tts_engine') or 'kokoro'
             write_voice(character, record, session, importing=True)
@@ -51,11 +53,13 @@ def upgrade():
 
 
 def downgrade():
-    from sqlalchemy.orm import Session
+    from sqlalchemy.orm import Session, load_only
     from artifact_editor.db.models import Character
     from artifact_editor.db.voices import read_voice
     with Session(bind=op.get_bind(), join_transaction_mode='create_savepoint') as session, session.begin():
-        for character in session.scalars(sa.select(Character)).all():
+        for character in session.scalars(sa.select(Character).options(
+                # The current model has columns that later revisions add.
+                load_only(Character.attributes, Character.tts_engine))).all():
             character.attributes = {**(character.attributes or {}), **read_voice(character)}
         session.flush()
     for table in ('character_elevenlabs_configs', 'elevenlabs_voices', 'character_kokoro_voices', 'character_kokoro_configs'):

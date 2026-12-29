@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Install and update BookAdaptor from a git clone.
+
+    ./bookadaptor setup     first run: build, create the database, start Home
+    ./bookadaptor update    back up, pull, upgrade the database, restart
+    ./bookadaptor save-book AUTHOR TITLE FOLDER    write a book into your own repository
+    ./bookadaptor load-book FOLDER                 add a saved book to your library
+
+Runs on the host, with your own git login, and needs only Python 3.9+, git and
+Docker. Nothing here is imported by the app.
+"""
+import argparse
+import os
+from datetime import datetime
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+STATE = ROOT / '.bookadaptor'
+APPLIED = STATE / 'applied'      # commit whose images, schema and services are live
+RESTART = STATE / 'restart'      # services stopped by an update that has not finished
+BACKUPS = STATE / 'backups'
+
+# Every long-lived service that imports code from src/ or home/.
+APP_SERVICES = ('home', 'polish_worker', 'artifactserver', 'websocket', 'video_worker',
+                'render_worker', 'cpu_worker', 'story_worker', 'source_aligner', 'lora_trainer')
+# Paths baked into each image; everything else is mounted from the checkout.
+IMAGE_INPUTS = {
+    'artifactserver': ('src/Dockerfile', 'src/requirements', 'src/image_magic_policy.xml'),
+    'home': ('home/Dockerfile', 'home/requirements.txt'),
+    'source_aligner': ('docker/source-aligner.Dockerfile',),
+    'lora_trainer': ('docker/ai-toolkit/',),
+}
+OPTIONAL_IMAGES = {'source_aligner': 'bookadaptor-source-aligner:latest',
+                   'lora_trainer': 'bookadaptor-ai-toolkit:local'}
+RESTART_INPUTS = ('src/', 'home/', 'docker-compose.yaml', 'configuration.toml')
+# The app saves to-do lists into these tracked files, so edits there are expected.
+APP_WRITTEN = 'src/todo/'
+RUNNING_JOBS = ('styler:worker-running', 'chapter_render:running')
+
+
+class Stop(Exception):
+    """A problem the person has to fix; shown without a traceback."""
+
+
+def run(*command, capture=False, check=True, **options):
+    if capture:
+        options['stdout'] = subprocess.PIPE
+    result = subprocess.run(command, cwd=ROOT, text=True, check=False, **options)
+    if check and result.returncode:
+        raise Stop(f"This command failed: {' '.join(command)}")
+    return result.stdout.strip() if capture else result
+
+
+def git(*arguments, **options):
+    return run('git', *arguments, capture=True, **options)
+
+
+def compose(*arguments, **options):
+    return run('docker', 'compose', '--profile', '*', *arguments, **options)
+
+
+def say(message):
+    print(f'\n==> {message}', flush=True)
+
+
+def running_services():
+    return set(compose('ps', '--services', '--status', 'running', capture=True).split())
+
+
+def check_tools():
+    if not (ROOT / '.git').exists():
+        raise Stop('BookAdaptor must run from a git clone of the repository.')
+    for tool in ('git', 'docker'):
+        if not shutil.which(tool):
+            raise Stop(f'{tool} is not installed.')
+    if run('docker', 'info', check=False, stdout=subprocess.DEVNULL).returncode:
+        raise Stop('Docker is not running, or your user may not use it.')
+    # Older versions cannot read optional env files. This also validates .env.
+    if compose('config', '--quiet', check=False).returncode:
+        raise Stop('Docker Compose cannot read docker-compose.yaml. Version 2.24 or newer is required.')
+
+
+def upgrade_database():
+    compose('run', '--rm', '--no-deps', '-T', '--entrypoint', 'python', 'artifactserver',
+            '-m', 'artifact_editor.db', 'upgrade')
+
+
+def start_databases():
+    compose('up', '-d', '--wait', 'postgres', 'redis')
+
+
+def mark_applied():
+    STATE.mkdir(exist_ok=True)
+    APPLIED.write_text(git('rev-parse', 'HEAD') + '\n')
+    RESTART.unlink(missing_ok=True)
+
+
+# --- setup ---------------------------------------------------------------
+
+def setup(_arguments):
+    check_tools()
+    if {'home', 'artifactserver'} & set(compose('ps', '-a', '--services', capture=True).split()):
+        raise Stop('BookAdaptor is already installed here. Use ./bookadaptor update.')
+    if not shutil.which('nvidia-smi'):
+        print('Warning: nvidia-smi was not found. Generating media needs an NVIDIA GPU.')
+
+    if not (ROOT / '.env').exists():
+        shutil.copyfile(ROOT / '.env.example', ROOT / '.env')
+        (ROOT / '.env').chmod(0o600)
+        print('Created .env. Add your API keys there if you use hosted services.')
+    pgpass = ROOT / 'src/postgres/pgpass'
+    if not pgpass.exists():
+        # The fixed local development login from docker-compose.yaml.
+        pgpass.write_text('postgres:5432:*:bookadaptor:bookadaptor\n')
+        pgpass.chmod(0o600)
+    # Created here so they belong to you; Docker would create them as root.
+    for folder in ('active', 'active-test'):
+        (ROOT / folder).mkdir(exist_ok=True)
+
+    say('Building the app. The first build downloads several GB.')
+    compose('build', 'home', 'artifactserver')
+    say('Creating the database')
+    start_databases()
+    upgrade_database()
+    say('Starting Home')
+    compose('up', '-d', '--no-build', 'home')
+    mark_applied()
+    print('\nBookAdaptor is ready at http://localhost:8080/')
+    if not (ROOT / 'comfy/ComfyUI').is_dir():
+        print('ComfyUI and its models are not installed yet, so images, video and\n'
+              'local speech will not generate. See "ComfyUI" in README.md.')
+
+
+# --- update --------------------------------------------------------------
+
+def check_local_edits(incoming):
+    edited = git('-c', 'core.quotePath=false', 'diff', '--name-only', 'HEAD').splitlines()
+    blocking = [name for name in edited if not name.startswith(APP_WRITTEN) or name in incoming]
+    if blocking:
+        raise Stop('These files have uncommitted changes:\n  ' + '\n  '.join(blocking)
+                   + '\nCommit them, or set them aside with "git stash", then update again.')
+
+
+def check_no_jobs(running):
+    if 'redis' not in running:
+        return
+    redis = ('exec', '-T', 'redis', 'redis-cli')
+    busy = (compose(*redis, 'exists', *RUNNING_JOBS, capture=True) != '0'
+            or compose(*redis, 'hlen', 'cpu_jobs:running', capture=True) != '0')
+    if busy:
+        raise Stop('A job is running. Wait for it to finish, or use "update --force" to interrupt it.')
+
+
+def back_up_database():
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    BACKUPS.chmod(0o700)
+    target = BACKUPS / f'{datetime.now():%Y%m%d-%H%M%S}-{git("rev-parse", "--short", "HEAD")}.dump'
+    partial = target.with_suffix('.partial')
+    partial.touch(mode=0o600)
+    with partial.open('wb') as output:
+        compose('exec', '-T', 'postgres', 'pg_dump', '-U', 'bookadaptor', '-d', 'bookadaptor',
+                '-Fc', stdout=output)
+    with partial.open('rb') as source:
+        # Listing the archive proves that it can be opened again.
+        compose('exec', '-T', 'postgres', 'pg_restore', '--list',
+                stdin=source, stdout=subprocess.DEVNULL)
+    partial.rename(target)
+    return target
+
+
+def touches(changed, prefixes):
+    """Whether any changed file matters; None means that the changes are unknown."""
+    return changed is None or any(name.startswith(tuple(prefixes)) for name in changed)
+
+
+def changed_files(old, new):
+    return git('-c', 'core.quotePath=false', 'diff', '--name-only', old, new).splitlines()
+
+
+def applied_commit():
+    commit = APPLIED.read_text().strip() if APPLIED.exists() else ''
+    known = commit and run('git', 'cat-file', '-e', commit + '^{commit}', check=False,
+                           stderr=subprocess.DEVNULL).returncode == 0
+    return commit if known else None
+
+
+def update(arguments):
+    check_tools()
+    branch = git('branch', '--show-current')
+    upstream = branch and git('rev-parse', '--abbrev-ref', '@{upstream}', check=False,
+                              stderr=subprocess.DEVNULL)
+    if not upstream:
+        raise Stop('This branch does not follow one on GitHub. Run "git switch main" first.')
+    say(f'Checking {upstream} for changes')
+    git('fetch', '--quiet')
+    head, latest = git('rev-parse', 'HEAD'), git('rev-parse', '@{upstream}')
+    if run('git', 'merge-base', '--is-ancestor', head, latest, check=False).returncode:
+        if run('git', 'merge-base', '--is-ancestor', latest, head, check=False).returncode:
+            raise Stop(f'Your branch and {upstream} have both changed. Merge or rebase, then update again.')
+        latest = head  # Only unpushed local commits: there is nothing to pull.
+
+    applied = applied_commit()
+    if latest == applied and not RESTART.exists():
+        print('Already up to date.')
+        return
+    incoming = changed_files(head, latest)
+    check_local_edits(incoming)
+    if incoming:
+        print(git('log', '--oneline', '--no-decorate', f'{head}..{latest}'))
+
+    # An interrupted update leaves "applied" behind, so its work is included again.
+    changed = changed_files(applied, latest) if applied else None
+    stopped = set()
+    if RESTART.exists() or touches(changed, RESTART_INPUTS + sum(IMAGE_INPUTS.values(), ())):
+        running = running_services()
+        if not arguments.force:
+            check_no_jobs(running)
+        stopped = running & set(APP_SERVICES)
+        previous = set(RESTART.read_text().split()) if RESTART.exists() else set()
+        STATE.mkdir(exist_ok=True)
+        RESTART.write_text('\n'.join(sorted(previous | running)) + '\n')
+        if stopped:
+            say('Stopping the app')
+            compose('stop', *sorted(stopped))
+    try:
+        if RESTART.exists():
+            say('Backing up the database')
+            start_databases()
+            print(f'Saved {back_up_database().relative_to(ROOT)}')
+        if incoming:
+            say('Pulling the new version')
+            git('merge', '--ff-only', '--quiet', latest)
+    except (Stop, KeyboardInterrupt):
+        # The old version is still in place, so put it back in service.
+        if stopped:
+            compose('start', *sorted(stopped), check=False)
+        raise
+    # Continue with the version just pulled, which knows its own steps.
+    sys.stdout.flush()
+    os.execv(sys.executable, [sys.executable, str(ROOT / 'bookadaptor'), 'finish-update'])
+
+
+def finish_update(_arguments):
+    if not RESTART.exists():
+        mark_applied()
+        print('\nUpdated. Nothing needed a restart.')
+        return
+    applied = applied_commit()
+    changed = changed_files(applied, 'HEAD') if applied else None
+    images = [service for service, inputs in IMAGE_INPUTS.items() if touches(changed, inputs)
+              and (service not in OPTIONAL_IMAGES or not run(
+                  'docker', 'image', 'inspect', OPTIONAL_IMAGES[service], check=False,
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode)]
+    try:
+        if images:
+            say('Building ' + ', '.join(images))
+            compose('build', *images)
+        say('Upgrading the database')
+        start_databases()
+        upgrade_database()
+        # A new version may have dropped a service that used to run.
+        services = set(RESTART.read_text().split()) & set(compose('config', '--services', capture=True).split())
+        if services:
+            say('Starting ' + ', '.join(sorted(services)))
+            compose('up', '-d', '--no-build', *sorted(services))
+    except Stop as problem:
+        raise Stop(f'{problem}\nThe update is not finished and the app may be stopped. Fix the problem and run\n'
+                   './bookadaptor update again. Database backups are in .bookadaptor/backups/.') from None
+    mark_applied()
+    print('\nBookAdaptor is up to date.')
+
+
+# --- books ---------------------------------------------------------------
+
+def share(folder, mode, *arguments):
+    """Run the app's own save and load code, with only this folder added."""
+    check_tools()
+    if not folder.is_dir():
+        raise Stop(f'{folder} is not a folder.')
+    start_databases()
+    command = compose('run', '--rm', '--no-deps', '-T', '-v', f'{folder}:/share{mode}',
+                      '-e', f'SHARE_OWNER={os.getuid()}:{os.getgid()}', '--entrypoint', 'python',
+                      'artifactserver', '-m', 'artifact_editor.share', *arguments, check=False)
+    if command.returncode:
+        raise Stop('Nothing was finished. See the message above.')
+
+
+def save_book(arguments):
+    folder = Path(arguments.folder).expanduser().resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    options = [f'--{name}={value}' for name in ('chapters', 'license') if (value := getattr(arguments, name))]
+    share(folder, '', 'save', *options, '--', arguments.author, arguments.title)
+    print(f'\nSaved to {folder}. Review it, then commit and push it with git.')
+
+
+def load_book(arguments):
+    options = [f'--as={arguments.title}'] if arguments.title else []
+    share(Path(arguments.folder).expanduser().resolve(), ':ro', 'load', *options)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='./bookadaptor', description='Install and update BookAdaptor.')
+    commands = parser.add_subparsers(dest='command', required=True, metavar='{setup,update,save-book,load-book}')
+    commands.add_parser('setup', help='build the app, create the database and start Home').set_defaults(run=setup)
+    updating = commands.add_parser('update', help='back up, pull, upgrade the database and restart')
+    updating.add_argument('--force', action='store_true', help='interrupt running jobs')
+    updating.set_defaults(run=update)
+    saving = commands.add_parser('save-book', help='write a book into a folder of your own repository')
+    saving.add_argument('author', help='author folder name under active/')
+    saving.add_argument('title', help='book folder name')
+    saving.add_argument('folder', help='empty folder, or an earlier save of the same book')
+    saving.add_argument('--chapters', help='only these chapters, such as 1-3,8')
+    saving.add_argument('--license', help='license for your work, such as CC-BY-4.0')
+    saving.set_defaults(run=save_book)
+    loading = commands.add_parser('load-book', help='add a saved book to your library')
+    loading.add_argument('folder', help='folder that contains book.json')
+    loading.add_argument('--as', dest='title', metavar='TITLE', help='load it under another title')
+    loading.set_defaults(run=load_book)
+    commands.add_parser('finish-update').set_defaults(run=finish_update)
+    arguments = parser.parse_args()
+    try:
+        arguments.run(arguments)
+    except Stop as problem:
+        print(f'\n{problem}', file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

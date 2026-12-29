@@ -33,19 +33,42 @@ The clever duckling among you may wonder where the git history is.  I'm cutting 
 
 There aren't any tests.  Which explains some of the massive swarm of bugs.
 
-## Initialization
+## Install
 
-pull this repo, cd into it, then:
+BookAdaptor runs from a git clone, using your own GitHub login. You need git,
+Python 3.9 or newer, and Docker with Compose 2.24 or newer.
 
-    docker compose build
+    git clone https://github.com/jason-kane/BookAdaptor.git
+    cd BookAdaptor
+    ./bookadaptor setup
 
-This will take a hot second (on my local it takes 925 seconds, but that's cheating because I already have the base images like ubuntu 26.04 pulled).  The Latex installation (texlive-full) is the longest pole for me with bandwidth as my bottleneck, though the blis wheel compile isn't exactly snapy either.
+Setup creates `.env`, builds the app, creates the database and starts Home at
+[http://localhost:8080/](http://localhost:8080/). The first build takes a while
+(about 15 minutes on my machine with some images already downloaded), mostly for
+LaTeX, and the app image is about 16 GB. ComfyUI adds about 24 GB.
 
-This will also consume a rather significant amount of disk wherever you store docker images to the tune of:
+Setup does not install ComfyUI or its models yet. Until you add them with the
+steps below, you can't generate images, video or local speech.
 
-  24.2GB for ComfyUI
-  15.7GB for Artifactserver
-  (and a few hundred MB for nginx, redis and glances)
+To keep books on other disks, see [Library locations](docs/library-locations.md).
+
+## Update
+
+    ./bookadaptor update
+
+This stops the app, saves a database backup in `.bookadaptor/backups/`, pulls the
+new version, rebuilds what changed, upgrades the database and starts the services
+that were running. It leaves everything alone if a job is running, if you have
+uncommitted code changes, or if your branch and GitHub have both moved. If an
+update is interrupted, run it again to finish it. Backups cover the database, not
+the files in `active/`, and are never deleted for you.
+
+ComfyUI is not updated by this command.
+
+## Share books
+
+`./bookadaptor save-book` and `load-book` move a book between installs through a git
+repository. See [Sharing books](docs/sharing-books.md).
 
 ## ComfyUI
 
@@ -173,11 +196,7 @@ You will also want to `docker compose stop` and `docker compose up` again so you
 
 ## Next stop
 
-    docker compose up
-
-Then:
-
-Open this link: [http://localhost:8080/](http://localhost:8080/)
+Open [http://localhost:8080/](http://localhost:8080/) and start services from Home.
 
 [UI Walkthrough](walkthrough.md)
 

@@ -1,4 +1,8 @@
 active/**/*
+/shelf/*
+!/shelf/.gitkeep
+/storage/*
+!/storage/.gitkeep
 dot-cache/*
 dot-config/*
 dot-local/*
@@ -58,3 +62,6 @@ src/todo/polish-worker.lock
 /src/artifact_editor/genmocap/
 /tests/fixtures/genmocap*
 /tests/test_genmocap*.py
+
+# Installed version and database backups written by ./bookadaptor
+/.bookadaptor/
