@@ -1,7 +1,7 @@
 <section class="wa-stack wa-gap-m story-plot">
   <div class="wa-stack wa-gap-3xs">
     <h3 class="wa-heading-s" tabindex="-1">Plot beats</h3>
-    <span class="wa-caption-m">{{ mins(part.needs) }} min of plot for {{ part.running }} min: {{ mins(part.season) }} season, {{ mins(part.episode) }} {{ shape.word|lower }}. These only measure the plan. The AI never sees them.</span>
+    <span class="wa-caption-m">{{ mins(part.needs) }} min of plot for {{ part.running }} min: {{ mins(part.season) }} season, {{ mins(part.episode) }} {{ shape.word|lower }}. Plan the scenes suggests beats. You can edit them or add your own.</span>
   </div>
   {% for scene in part.scenes %}
   {% set url = base ~ '/plot/' ~ scene.beat.key %}

@@ -972,7 +972,8 @@ class Room:
     def plan_part(asked):
         number = asked['episode']['number']
         return {'title': f'Title {number}', 'outline': f'Outline {number}', 'scenes': [
-            {'scene': scene['scene'], 'plan': f"Plan {number}.{scene['scene']}", 'minutes': scene['scene']}
+            {'scene': scene['scene'], 'plan': f"Plan {number}.{scene['scene']}", 'minutes': scene['scene'],
+             'plot_beats': []}
             for scene in asked['episode']['scenes']]}
 
     @staticmethod
@@ -1160,6 +1161,60 @@ def test_planning_fills_what_is_empty_and_never_changes_yours(season, client):
     go(client, jobs.submit(client, season, 'plan_part', '2'), room)
     with store.reading(season) as found:
         assert [beat.target_words for beat in found.beats if beat.chapter == 2] == [250, 500]  # Minutes 1 and 2 of 3.
+
+
+def test_plan_the_scenes_suggests_plot_beats_from_episode_context(engine, web, season, client):
+    url = f'/story-builder/{season}'
+    first, second = 'part1_scene1', 'part1_scene2'
+    mine = 'The keeper counts the steps.'
+    event = {'text': 'The lamp is found lit.', 'kind': 'season', 'size': 'small'}
+    with store.changing(season) as story:
+        store.save_item(story, 'entry:arc', 'The keeper learns what the signals mean.')
+        store.add_plot(story, first, mine, 'episode', 'small')
+        store.suggest_plot(story, first, [('Previous suggestion', 'episode', 'medium')])
+
+    def answer(asked):
+        assert asked['notes'] == 'Twelve keepers share one lamp.'
+        assert 'The keeper learns what the signals mean.' in json.dumps(asked['season'])
+        assert asked['plant_here'][0]['plant'] == 'A burnt match lies on the sill'
+        assert SECRET not in json.dumps(asked)
+        assert asked['plot_beat_minutes']['small'] == 1
+        assert mine not in json.dumps(asked)
+        result = Room.plan_part(asked)
+        result['scenes'][0].update(plan=asked['episode']['scenes'][0]['plan'], plot_beats=[event, event])
+        result['scenes'][1].update(plan='The keeper follows the signal.', plot_beats=[
+            {'text': 'The keeper follows the signal.', 'kind': 'both', 'size': 'medium'}])
+        return result
+
+    response = web.post(f'{url}/jobs', headers=HTMX, data={'kind': 'plan_part', 'target': '1', 'provider': 'local'})
+    assert response.status_code in (200, 204)
+    with store.reading(season) as story:
+        job, = story.jobs
+        job_id = job.id
+    go(client, job_id, Room(plan_part=answer))
+    assert state_of(engine, job_id) == 'complete'
+    with store.reading(season) as story:
+        opening, next_scene = [store.find_item(story, f'beat:{key}') for key in (first, second)]
+        assert [(row.value, row.state) for row in opening.plot] == [(mine, 'yours'), (event['text'], 'suggested')]
+        suggested, = next_scene.plot
+        assert (suggested.kind, suggested.size, suggested.outline_hash) == ('both', 'medium', fullness.outline_hash(next_scene))
+        assert not fullness.parts(story, fullness.settings(story))[0].outdated
+    assert event['text'] in web.get(f'{url}/').text
+
+    def edit_while_planning(asked):
+        result = answer(asked)
+        with store.changing(season) as story:
+            opening = store.find_item(story, f'beat:{first}')
+            store.delete_plot(story, first, opening.plot[-1].id)
+            store.save_item(story, f'beat:{second}', 'The keeper ignores the signal.')
+        return result
+
+    go(client, jobs.submit(client, season, 'plan_part', '1'), Room(plan_part=edit_while_planning))
+    with store.reading(season) as story:
+        assert [row.value for row in store.find_item(story, f'beat:{first}').plot] == [mine]
+        next_scene = store.find_item(story, f'beat:{second}')
+        assert next_scene.value == 'The keeper ignores the signal.'
+        assert next_scene.plot[0].outline_hash != fullness.outline_hash(next_scene)
 
 
 def test_an_episode_is_checked_before_it_goes_in_the_book(web, season, client, library):
@@ -1481,7 +1536,7 @@ def test_planning_a_comedy_proposes_jokes_and_leaves_yours(season):
         store.set_jokes(found, 'part1_scene2', {str(joke.id): ('setup', 'My way')})
         asked = steps.request(found, 'plan_part', '1')
         count = len(catalog.of(found).in_part(1))
-        scene = {'plan': 'New', 'minutes': 2, 'visual_gag': 'Their gag',
+        scene = {'plan': 'New', 'minutes': 2, 'visual_gag': 'Their gag', 'plot_beats': [],
                  'jokes': [{'name': 'kettle', 'part': 'whole', 'how': 'H'}, {'name': 'Nobody’s', 'part': 'whole', 'how': 'H'}]}
         asked.apply(found, asked.read(json.dumps({'title': 'T', 'outline': 'O', 'scenes': [
             {'scene': number, **scene} for number in range(1, count + 1)]})))

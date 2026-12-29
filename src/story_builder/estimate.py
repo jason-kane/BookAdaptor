@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import json
 
-from . import catalog, comedy, drafting, jobs, script, steps, writing
+from . import catalog, comedy, drafting, fullness, jobs, script, steps, writing
 
 LETTERS = 4  # Characters to a token in ordinary English.
 PER_WORD = 1.4  # Tokens to a word of finished prose.
@@ -57,8 +57,12 @@ def _sizes(story, shape, todo, texts):
         else:
             words = ANSWER[kind]
             prose = sum(len(texts.get(passage.key, '')) for passage in shape.in_part(target)) if kind != 'plan_part' else 0
+            measure = fullness.settings(story) if kind == 'plan_part' else None
+            if measure:
+                words += 60 * len(shape.in_part(target))
             sent = json.dumps([steps.background(story, shape, target), steps.episode(story, shape, target),
-                               comedy.season(story, shape), story.intake_text if kind == 'plan_part' else ''], ensure_ascii=False) + ' ' * prose
+                               comedy.season(story, shape), story.intake_text if kind == 'plan_part' else '',
+                               measure and measure['minutes']], ensure_ascii=False) + ' ' * prose
         yield kind, words, len(sent) + len(comedy.instructions(story, shape, kind))
 
 

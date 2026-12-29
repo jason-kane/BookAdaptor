@@ -38,10 +38,10 @@ LABELS = {'sort_intake': 'StoryBuilder: sort notes', 'suggest': 'StoryBuilder: s
           'plan_season': 'StoryBuilder: plan a season', 'plan_part': 'StoryBuilder: plan an episode',
           'summary': 'StoryBuilder: sum up an episode', 'check': 'StoryBuilder: check continuity',
           'draft': 'StoryBuilder: draft', 'script': 'StoryBuilder: write a script'}
-MAX_TOKENS = {'sort_intake': 8_000, 'suggest': 800, 'plan_season': 12_000, 'plan_part': 3_000, 'summary': 2_500,
+MAX_TOKENS = {'sort_intake': 8_000, 'suggest': 800, 'plan_season': 12_000, 'plan_part': 6_000, 'summary': 2_500,
               'check': 2_500, 'script': 12_000}
 # Hosted models may think first, and that counts towards the same allowance.
-HOSTED_MAX_TOKENS = {'sort_intake': 16_000, 'suggest': 4_000, 'plan_season': 24_000, 'plan_part': 8_000,
+HOSTED_MAX_TOKENS = {'sort_intake': 16_000, 'suggest': 4_000, 'plan_season': 24_000, 'plan_part': 12_000,
                      'summary': 7_000, 'check': 8_000, 'script': 22_000}
 # Longer than every attempt of one hosted job together, so a job this old has lost its worker.
 HOSTED_LONGEST = timedelta(minutes=30)

@@ -68,8 +68,10 @@ A template with a `plot.toml` measures plot. Each scene lists its plot beats (`s
 it moves (the season's, the episode's own, or both), and its size. Fullness is the minutes those sizes stand for, divided by
 the episode's running time. The scenes' target lengths can't show this, because they always add up to the running time.
 
-It is arithmetic, with no model. Plot beats are never sent to the AI, because a beat may name a secret before its scene. A
-beat remembers the outline it was written from, and the page says so when the outline has changed.
+Plan the scenes suggests plot beats from the notes, season plan, and episode outline. A new plan refreshes the suggestions
+and keeps beats the writer has added or saved. Stored plot beats stay out of model requests because they may name a secret
+before its scene. Fullness is calculated from the stored sizes. A beat remembers the outline it was written from, and the
+page says so when the outline has changed.
 
 ## The book
 

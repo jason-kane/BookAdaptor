@@ -13,12 +13,14 @@ from dataclasses import dataclass
 import json
 import re
 
-from . import books, catalog, comedy, intake, script, store, writing
-from .models import JOKE_PARTS
+from . import books, catalog, comedy, fullness, intake, script, store, writing
+from .models import JOKE_PARTS, PLOT_KINDS, PLOT_SIZES
 
 COMPLETE, DROPPED = ('complete', ''), 'discarded'
 MAX_LONG = 6_000
 MAX_NEW_QUESTIONS = 10
+MAX_SCENE_PLOT_BEATS = 10
+MAX_PLOT_BEAT_TEXT = 300
 KINDS = {'contradiction': 'Contradiction', 'early_reveal': 'Reveals too early', 'missing_setup': 'Setup missing',
          'missing_payoff': 'Payoff missing', 'open_question': 'Settles an open question'}
 SCRIPT_KINDS = {'rule': 'Breaks a rule'}  # Also looked for in scripts.
@@ -314,12 +316,22 @@ def _plan_season(story, shape, target, _):
 
 
 def _plan_part(story, shape, target, _):
-    revisions, part, count = _revisions(story), int(target), len(shape.in_part(int(target)))
+    revisions, part = _revisions(story), int(target)
+    passages = shape.in_part(part)
+    count = len(passages)
+    measure = fullness.settings(story)
     prompt = {'notes': story.intake_text, **background(story, shape, part), **_jokes_until(story, shape, part),
               'episode': episode(story, shape, part)}
     more = {'visual_gag': _text(store.MAX_NOTE),
             'jokes': _list(_object(('name', 'part', 'how'), name=_text(200), **_USE), 10)}
     more = more if comedy.on(story, shape) else {}
+    if measure:
+        prompt['plot_beat_minutes'] = measure['minutes']
+        more['plot_beats'] = _list(_object(
+            ('text', 'kind', 'size'), text=_text(MAX_PLOT_BEAT_TEXT),
+            kind={'type': 'string', 'enum': list(PLOT_KINDS)}, size={'type': 'string', 'enum': list(PLOT_SIZES)}),
+            MAX_SCENE_PLOT_BEATS)
+    plot_before = {beat.key: _plot_snapshot(beat) for beat in story.beats if measure and beat.chapter == part}
     schema = _object(
         ('title', 'outline', 'scenes'), title=_text(200), outline=_text(),
         scenes=_list(_object(('scene', 'plan', 'minutes', *more), scene={'type': 'integer'}, plan=_text(),
@@ -329,18 +341,22 @@ def _plan_part(story, shape, target, _):
         found = intake.parse_object(text)
         title, outline = _strings(found, ('title', 'outline'))
         scenes = _numbered(_rows(found, 'scenes'), 'scene', count, ('plan',))
-        minutes, funny = {}, {}
+        minutes, funny, plot = {}, {}, {}
         for number, (row, _values) in scenes.items():
             length = row.get('minutes')
             good = isinstance(length, (int, float)) and not isinstance(length, bool) and 0 < length <= 60
             minutes[number] = length if good else shape.minutes / count
-            if more:
+            if 'visual_gag' in more:
                 gag, = _strings(row, ('visual_gag',))
                 funny[number] = gag[:store.MAX_NOTE], _read_uses(row, 'jokes', name=str)
-        return title, outline, {number: values[0] for number, (_row, values) in scenes.items()}, minutes, funny
+            if measure:
+                plot[number] = _read_plot(row)
+        return title, outline, {number: values[0] for number, (_row, values) in scenes.items()}, minutes, funny, plot
 
     def apply(story, result):
-        title, outline, plans, minutes, funny = result
+        title, outline, plans, minutes, funny, plot = result
+        if catalog.of(story).in_part(part) != passages:
+            return DROPPED, 'You changed the scene list first, so the plan was dropped.'
         for role, value in (('title', title), ('outline', outline)):
             _propose(story, _slot(story, shape, part, role), value, revisions)
         beats = [store.find_item(story, f'beat:{passage.key}') for passage in shape.in_part(part)]
@@ -354,10 +370,32 @@ def _plan_part(story, shape, target, _):
         for number, beat in changed:
             beat.target_words = max(50, min(catalog.MAX_WORDS, round(words * minutes[number] / total)))
         for number in same:
+            beat = beats[number - 1]
             if number in funny:
-                store.suggest_comedy(story, beats[number - 1].key, *funny[number])
+                store.suggest_comedy(story, beat.key, *funny[number])
+            if (number in plot and beat.value.split() == plans[number].split()
+                    and _plot_snapshot(beat) == plot_before[beat.key]):
+                store.suggest_plot(story, beat.key, plot[number])
         return COMPLETE
     return json.dumps(prompt, ensure_ascii=False), schema, read, apply
+
+
+def _plot_snapshot(beat):
+    return tuple((row.id, row.revision, row.outline_hash) for row in beat.plot)
+
+
+def _read_plot(scene):
+    found, seen = [], set()
+    for row in _rows(scene, 'plot_beats', MAX_SCENE_PLOT_BEATS):
+        text, kind, size = _strings(row, ('text', 'kind', 'size'), MAX_PLOT_BEAT_TEXT)
+        text = text.replace('\0', '').strip()
+        if not text or kind not in PLOT_KINDS or size not in PLOT_SIZES:
+            raise intake.BadResult('A plot beat needs an event, plot kind, and size.')
+        key = store.plain(text)
+        if key not in seen:
+            seen.add(key)
+            found.append((text, kind, size))
+    return found
 
 
 def part_hash(story, number):
