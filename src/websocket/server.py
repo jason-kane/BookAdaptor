@@ -20,6 +20,7 @@ from task_queue import (
     FRAME_EVENTS,
     IDLE_QUEUE,
     PRIORITY_QUEUE,
+    RUNNING_KEY,
     TAG_QUEUE,
     VIDEO_EVENTS,
     VIDEO_QUEUE,
@@ -1940,6 +1941,29 @@ def clear_removed_task_markers(client, task):
             client.delete(GPU_SWITCH_REQUEST_KEY)
 
 
+def clear_styler_queue(client):
+    from styler.backfill import stop
+    from styler.jobs import EVENTS, remove_queued_styler_tasks
+
+    stop(client)
+    mark_activity(client)
+    removed = remove_queued_styler_tasks(
+        client, (PRIORITY_QUEUE, VIDEO_QUEUE, TAG_QUEUE, IDLE_QUEUE), RUNNING_KEY,
+    )
+    changes = []
+    for task in removed:
+        clear_removed_task_markers(client, task)
+        items = task.get("items", []) if task["action"] == "styler_tag_group" else []
+        for item in [task, *items]:
+            if isinstance(item, dict):
+                # The UI needs task identity, never the queued inputs.
+                fields = ("job_id", "action", "style_tag", "engine", "base_style_prompt")
+                changes.append({key: item[key] for key in fields if key in item})
+    if changes:
+        client.publish(EVENTS, json.dumps(dict(state="styler_queue_cleared", tasks=changes)))
+    return dict(state="styler_queue_clear_result", removed=len(removed))
+
+
 def run_worker_rpc(client, task):
     from worker_operations import execute_isolated as execute
 
@@ -2585,6 +2609,9 @@ def styler_websocket(ws):
                             )
                         ws.send(json.dumps(response))
                         queue_dirty = True
+                    elif message.get("action") == "clear_styler_queue":
+                        ws.send(json.dumps(clear_styler_queue(client)))
+                        queue_dirty = True
                     elif message.get("action") == "queue_delete":
                         result = remove_queued_job(
                             client,
@@ -2859,6 +2886,7 @@ def styler_websocket(ws):
                         "styles_scan": "styles_scan_failed",
                         "style_duplicate_scan": "style_duplicate_scan_failed",
                         "queue_delete": "queue_delete_rejected",
+                        "clear_styler_queue": "styler_queue_clear_failed",
                         "watch_chapter_images": "chapter_image_snapshot_failed",
                         "watch_chapter_frames": "chapter_frame_watch_failed",
                         "gpu_service_switch": "gpu_service_switch_failed",
@@ -2894,6 +2922,7 @@ def styler_websocket(ws):
                         "styles_scan": "styles_scan_failed",
                         "style_duplicate_scan": "style_duplicate_scan_failed",
                         "queue_delete": "queue_delete_rejected",
+                        "clear_styler_queue": "styler_queue_clear_failed",
                     }.get(
                         message.get("action") if isinstance(message, dict) else None,
                         "failed",
@@ -2945,6 +2974,10 @@ def styler_websocket(ws):
                         semantic_events.append(payload)
                     continue
                 if isinstance(payload, dict) and payload.get("execution_queue") == "render":
+                    continue
+                if isinstance(payload, dict) and payload.get("state") == "styler_queue_cleared":
+                    semantic_events.append(payload)
+                    queue_dirty = True
                     continue
                 if isinstance(payload, dict) and payload.get("state") in (
                     "lost_resolved",

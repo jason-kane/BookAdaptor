@@ -22,7 +22,7 @@
 
 {% block styles %}
 <style>
-    .wa-split:has(> .styler-base-prompt-nav) { position: relative; }
+    .app-navbar:not(.is-fixed):has(> .styler-base-prompt-nav) { position: relative; }
     .styler-base-prompt-nav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; justify-content: center; }
     .styler-base-prompt-nav form { display: flex; align-items: center; gap: 0.5rem; }
     .styler-base-prompt-nav label { color: var(--wa-color-text-quiet, #888); font-size: 0.8rem; }
@@ -244,7 +244,7 @@
 {% block scripts %}
 <script defer src="/static/js/styler-tier-sliders.js?v=1"></script>
 <script defer src="/static/js/styler-categories.js?v=12"></script>
-<script defer src="/static/js/styler-topic-picker.js?v=16"></script>
+<script defer src="/static/js/styler-topic-picker.js?v=17"></script>
 <script defer src="/static/js/styler-search.js?v=1"></script>
 <script defer src="/static/js/styler-tags.js?v=12"></script>
 {% endblock %}
@@ -256,6 +256,9 @@
     <wa-button data-styles-scan>Scan Styles</wa-button>
     <wa-button data-style-duplicate-scan>Scan Style Duplicates</wa-button>
     <wa-button data-topic-build>Refresh topics</wa-button>
+    <wa-button data-clear-styler-queue appearance="outlined" variant="danger"
+        title="Remove pending Styler tasks from the GPU queue">Clear Styler GPU queue</wa-button>
+    <span data-styler-queue-clear-status role="status"></span>
     <span data-stockpile-status role="status" aria-live="polite"></span>
     <span data-styles-status role="status" aria-live="polite"></span>
     <span data-style-duplicate-status role="status" aria-live="polite"></span>

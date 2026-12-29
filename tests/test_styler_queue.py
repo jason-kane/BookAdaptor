@@ -172,6 +172,39 @@ def test_history_lua_on_redis(monkeypatch):
         client.delete(key, key + ':failed')
 
 
+@pytest.mark.skipif(not os.environ.get('QUEUE_TEST_REDIS_URL'), reason='requires Redis')
+def test_clear_styler_queue_preserves_running_and_other_gpu_jobs():
+    import redis
+    import uuid
+    from styler.jobs import remove_queued_styler_tasks
+
+    prefix = f'test:clear-styler:{uuid.uuid4().hex}'
+    queues = tuple(f'{prefix}:{name}' for name in ('priority', 'video', 'tag', 'idle'))
+    running_key = f'{prefix}:running'
+    client = redis.Redis.from_url(os.environ['QUEUE_TEST_REDIS_URL'], decode_responses=True)
+    priority, video, tags, idle = queues
+    before = json.dumps(job('chapter-a', 'gpu_workflow'))
+    after = json.dumps(job('chapter-b', 'gpu_llama'))
+    active = json.dumps(job('running'))
+    metadata = json.dumps(job('stockpile', 'stockpile_image_metadata'))
+    try:
+        client.rpush(priority, json.dumps(job('promoted', 'styler_tag_group')))
+        client.rpush(video, before, json.dumps(job('sample')), active, after, 'invalid JSON')
+        client.rpush(tags, json.dumps(job('tag', 'styler_tag_sample')))
+        client.rpush(idle, metadata, json.dumps(job('topic', 'styler_topic_taxonomy_rebuild')), metadata)
+        client.set(running_key, active)
+
+        removed = remove_queued_styler_tasks(client, queues, running_key)
+        assert {item['job_id'] for item in removed} == {'promoted', 'sample', 'tag', 'stockpile', 'topic'}
+        assert len(removed) == 5
+        assert client.lrange(video, 0, -1) == [before, active, after, 'invalid JSON']
+        assert all(client.llen(queue) == 0 for queue in (priority, tags, idle))
+        assert client.get(running_key) == active
+        assert remove_queued_styler_tasks(client, queues, running_key) == []
+    finally:
+        client.delete(*queues, running_key)
+
+
 def test_running_progress_triggers_plan_for_an_unrequested_job(monkeypatch):
     import cpu_queue
     import itertools

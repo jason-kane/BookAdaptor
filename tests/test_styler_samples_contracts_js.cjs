@@ -9,7 +9,7 @@ const source = fs.readFileSync(sourcePath, 'utf8');
 const functionNames = [...source.matchAll(/^    (?:async )?function (\w+)\s*\(/gm)].map(match => match[1]);
 const stateNames = [...source.matchAll(/^    (?:const|let) (\w+)(?:\s*=|;)/gm)].map(match => match[1]);
 const hookNames = [...new Set([...functionNames, ...stateNames, 'key', 'sampleKey'])];
-const instrumentedSource = source.replace(/\}\)\(\);\s*$/, `globalThis.__testHooks = {${hookNames.join(',')}, setQueueDestination: next => (queueDestination = next)};\n})();`);
+const instrumentedSource = source.replace(/\}\)\(\);\s*$/, `globalThis.__testHooks = {${hookNames.join(',')}};\n})();`);
 
 function setup(markup = '') {
     const virtualConsole = new VirtualConsole();
@@ -138,14 +138,6 @@ function setup(markup = '') {
         assert.equal(hooks.queueTaskName({label: 'fallback'}), 'fallback');
         assert.equal(hooks.key('a', 'b'), '["a","b"]');
         assert.equal(hooks.sampleKey('a', 'b', ''), '["a","b","classic"]');
-        const missing = hooks.waitForStyleCard('missing', 10);
-        h.runTimer(10);
-        assert.equal(await missing, null);
-        const waiting = hooks.waitForStyleCard('later', 100);
-        const later = window.document.createElement('div');
-        later.id = 'card_later';
-        window.document.body.append(later);
-        assert.equal(await waiting, later);
         window.matchMedia = () => ({matches: false});
         const expiring = hooks.queueTaskRow({job_id: 'expiring', label: 'Expiring', state: 'complete'});
         window.document.body.append(expiring);
@@ -247,18 +239,13 @@ function setup(markup = '') {
     }
 
     {
-        const h = setup('<wa-tab-group data-category-tab-group data-base-style-prompt="classic"><wa-tab data-style-category="ART" panel="art-panel"></wa-tab><wa-tab data-style-category="LOST" panel="lost-panel"></wa-tab><wa-tab-panel name="art-panel"></wa-tab-panel></wa-tab-group><div id="card_artist" class="card-overview" data-style-tags="[&quot;ART&quot;]"><wa-details><div data-sample-panel><img data-style-sample="artist" data-engine="zit"></div></wa-details><div data-image-tags data-style-tag="artist" data-engine="zit"></div></div><div class="card-overview"><img data-style-sample="lookup" data-engine="zit"></div><wa-tab-panel name="tag_LOST"><div id="card_bad" class="card-overview" data-style-tags="invalid-json"></div></wa-tab-panel><div data-character-placement data-style-tag="artist" data-engine="zit" data-base-style-prompt="classic"></div><input class="style-tier-slider" data-style-tag="artist" data-engine="zit"><wa-badge data-style-tag="artist" data-engine="zit"></wa-badge><div class="wa-frame:square"><img data-stockpile-filename="square.png"></div>');
+        const h = setup('<div id="card_artist" class="card-overview"><div data-image-tags data-style-tag="artist" data-engine="zit"></div></div><div data-character-placement data-style-tag="artist" data-engine="zit" data-base-style-prompt="classic"></div><input class="style-tier-slider" data-style-tag="artist" data-engine="zit"><wa-badge data-style-tag="artist" data-engine="zit"></wa-badge><div class="wa-frame:square"><img data-stockpile-filename="square.png"></div>');
         const {window, hooks} = h;
         const card = window.document.getElementById('card_artist');
-        assert.equal(hooks.styleCardForJob({style_tag: 'artist'}), card);
-        assert.equal(hooks.styleCardForJob({style_tag: 'lookup', engine: 'zit'}), window.document.querySelector('[data-style-sample=lookup]').closest('.card-overview'));
-        assert.equal(hooks.styleCardForJob({}), null);
-                assert.equal(await hooks.showStyleCard({style_tag: 'artist'}, card), card);
-        assert.equal(hooks.queueDestination({style_tag: 'artist', engine: 'zit', action: 'styler_sample'}, card), card.querySelector('[data-sample-panel]'));
-        assert.equal(hooks.queueDestination({style_tag: 'artist', engine: 'zit', action: 'styler_tag_sample'}, card), card.querySelector('[data-image-tags]'));
-        assert.equal(hooks.queueDestination({filename: 'square.png'}, null), window.document.querySelector('.wa-frame\\:square'));
-        window.console.warn = () => {};
-                assert.equal(await hooks.showStyleCard({style_tag: 'bad'}, window.document.getElementById('card_bad')), window.document.getElementById('card_bad'));
+        const frame = window.document.querySelector('[data-stockpile-filename]').parentElement;
+        assert.equal(hooks.stockpileTarget({filename: 'square.png'}), frame);
+        hooks.findQueueTarget({filename: 'square.png'});
+        assert.ok(frame.classList.contains('styler-queue-destination-focus'));
         hooks.highlightImageTags(card);
         hooks.showStyleTags('artist', ['new tag'], []);
         assert.equal(card.querySelector('#tag_cloud_artist'), null);
@@ -266,63 +253,6 @@ function setup(markup = '') {
         assert.match(card.parentElement.textContent, /High/);
         assert.equal(window.document.querySelector('.style-tier-slider').value, '3');
 
-        const group = window.document.querySelector('[data-category-tab-group]');
-        const tab = window.document.querySelector('wa-tab[data-style-category="ART"]');
-        tab.click = () => {
-            group.active = 'art-panel';
-            window.document.body.insertAdjacentHTML('beforeend', '<div id="card_new" class="card-overview"></div>');
-        };
-        window.fetch = async () => ({ok: true, json: async () => ({tags: ['ART']})});
-                assert.equal(await hooks.showStyleCard({style_tag: 'new'}, null), window.document.getElementById('card_new'));
-        assert.equal(group.active, 'art-panel');
-
-        group.active = 'art-panel';
-        window.htmx.trigger = () => window.document.body.insertAdjacentHTML('beforeend', '<div id="card_htmx" class="card-overview"></div>');
-                assert.equal(await hooks.showStyleCard({style_tag: 'htmx'}, null), window.document.getElementById('card_htmx'));
-
-        group.remove();
-        hooks.queueJobs.set('focus-fallback', {job_id: 'focus-fallback', style_tag: 'not-loaded', engine: 'zit', filename: 'square.png'});
-        window.fetch = async () => ({ok: true, json: async () => ({tags: []})});
-        const fallbackRow = hooks.queueTaskRow({job_id: 'focus-fallback', label: 'Fallback', state: 'queued'});
-        await hooks.focusQueueDestination(fallbackRow);
-        assert.ok(window.document.querySelector('[data-stockpile-filename="square.png"]').parentElement.classList.contains('styler-queue-destination-focus'));
-
-        let destinationCalls = 0;
-        const originalQueueDestination = hooks.queueDestination;
-        const syntheticTarget = window.document.createElement('div');
-        hooks.setQueueDestination(() => (++destinationCalls === 1 ? null : syntheticTarget));
-        await hooks.focusQueueDestination(fallbackRow);
-        assert.equal(destinationCalls, 2, 'The fallback destination is checked when the card target is absent');
-        assert.ok(syntheticTarget.classList.contains('styler-queue-destination-focus'));
-        hooks.setQueueDestination(originalQueueDestination);
-
-        hooks.queueJobs.set('focus-artist', {job_id: 'focus-artist', style_tag: 'artist', engine: 'zit', action: 'styler_sample'});
-        const focusRow = hooks.queueTaskRow({job_id: 'focus-artist', label: 'Sample image', state: 'queued'});
-        await hooks.focusQueueDestination(focusRow);
-        assert.equal(window.document.querySelector('#card_artist wa-details').open, true);
-        assert.ok(window.document.querySelector('#card_artist [data-sample-panel]').classList.contains('styler-queue-destination-focus'));
-
-        window.document.body.insertAdjacentHTML('beforeend', '<div id="card_lazy" class="card-overview"><wa-details></wa-details></div>');
-        hooks.queueJobs.set('focus-lazy', {job_id: 'focus-lazy', style_tag: 'lazy', engine: 'zit', action: 'styler_sample'});
-        const lazyRow = hooks.queueTaskRow({job_id: 'focus-lazy', label: 'Sample image', state: 'queued'});
-        await hooks.focusQueueDestination(lazyRow);
-        const lazyDetails = window.document.querySelector('#card_lazy wa-details');
-        lazyDetails.insertAdjacentHTML('beforeend', '<span>Loading sample controls</span>');
-        await new Promise(resolve => setImmediate(resolve));
-        assert.ok(!window.document.querySelector('#card_lazy').classList.contains('styler-queue-destination-focus'),
-            'Intermediate loading markup must not consume the engine-panel observer');
-        lazyDetails.insertAdjacentHTML('beforeend', '<div data-sample-panel><img data-style-sample="lazy" data-engine="zit"></div>');
-        await new Promise(resolve => setImmediate(resolve));
-        assert.ok(lazyDetails.querySelector('[data-sample-panel]').classList.contains('styler-queue-destination-focus'));
-        await new Promise(resolve => setImmediate(resolve));
-        window.document.body.insertAdjacentHTML('beforeend', '<div id="card_timeout" class="card-overview"><wa-details></wa-details></div>');
-        hooks.queueJobs.set('focus-timeout', {job_id:'focus-timeout',style_tag:'timeout',engine:'zit',action:'styler_sample'});
-        await hooks.focusQueueDestination(hooks.queueTaskRow({job_id:'focus-timeout',label:'Sample image',state:'queued'}));
-        const waits = [...h.timers.values()].filter(timer => timer.delay === 5_000).length;
-        assert.ok(waits > 0);
-        h.runTimer(5_000, waits - 1);
-        assert.ok(window.document.querySelector('#card_timeout').classList.contains('styler-queue-destination-focus'),
-            'A missing engine panel eventually falls back to its card');
     }
 
     {

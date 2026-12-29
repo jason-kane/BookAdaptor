@@ -156,6 +156,32 @@
         });
     }
 
+    async function openQueueTarget(style) {
+        const section = document.createElement('section');
+        section.className = 'wa-stack';
+        section.setAttribute('aria-label', 'GPU task style');
+        picker.before(section);
+
+        try {
+            const params = new URLSearchParams({
+                style, tag: style, base_style_prompt: promptSelect?.value || 'classic',
+            });
+            const response = await fetch(`/styles/target_card?${params}`);
+            if (!response.ok) throw new Error(`Style card could not be loaded (${response.status})`);
+            section.innerHTML = await response.text();
+            const heading = section.querySelector('[data-style-name-text]');
+            if (!heading) throw new Error('Style card is missing its name');
+            htmx.process(section);
+            heading.style.scrollMarginBlockStart = 'var(--app-navbar-height, 0px)';
+            heading.classList.add('styler-queue-destination-focus');
+            heading.scrollIntoView({block: 'start', inline: 'nearest'});
+            window.setTimeout(() => heading.classList.remove('styler-queue-destination-focus'), 1500);
+        } catch (error) {
+            section.setAttribute('role', 'status');
+            section.textContent = `Unable to open GPU task style: ${error.message}`;
+        }
+    }
+
     async function openTargetFromUrl() {
         const query = new URLSearchParams(window.location.search);
         const hashPath = decodeHashPath();
@@ -475,5 +501,7 @@
     });
 
     buildButton.addEventListener('click', () => buildTopics(true));
+    const queueTarget = new URLSearchParams(window.location.search).get('queue_target');
+    if (queueTarget) openQueueTarget(queueTarget);
     buildTopics();
 })();

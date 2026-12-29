@@ -68,9 +68,7 @@
             expiringRowCleanupMs: 1_600, // Remove animation ghosts if CSS animationend never arrives.
         }),
         navigation: Object.freeze({
-            cardWaitMs: 10_000, // Bound waiting for htmx to load a requested style card.
             focusHighlightMs: 1_500, // Keep the destination highlight long enough to find it.
-            expandedCardWaitMs: 5_000, // Bound waiting for a newly expanded sample panel.
         }),
         stylePage: Object.freeze({
             refillDebounceMs: 80, // Coalesce bursts of card mutations into one refill.
@@ -514,146 +512,44 @@
         return row;
     }
 
-    // Queue target navigation
-    // Find the style card associated with a job.
-    function styleCardForJob(job) {
-        if (!job.style_tag) return null;
-        return document.getElementById(`card_${job.style_tag}`)
-            || [...document.querySelectorAll('[data-style-sample]')]
-                .find(item => item.dataset.styleSample === job.style_tag && item.dataset.engine === job.engine)
-                ?.closest('.card-overview')
-            || null;
+    function stockpileTarget(job) {
+        if (!job.filename) return null;
+        const image = [...document.querySelectorAll('[data-stockpile-filename]')]
+            .find(item => item.dataset.stockpileFilename === job.filename);
+        return image?.closest('.wa-frame\\:square') || image;
     }
 
-    // Wait until a style card appears or the timeout expires.
-    function waitForStyleCard(styleTag, timeout = settings.navigation.cardWaitMs) {
-        const existing = document.getElementById(`card_${styleTag}`);
-        if (existing) return Promise.resolve(existing);
-        return new Promise(resolve => {
-            let observer;
-            const finish = card => {
-                observer?.disconnect();
-                clearTimeout(timer);
-                resolve(card || null);
-            };
-            observer = new MutationObserver(() => {
-                const card = document.getElementById(`card_${styleTag}`);
-                if (card) finish(card);
-            });
-            observer.observe(document.body, {childList: true, subtree: true});
-            const timer = window.setTimeout(() => finish(null), timeout);
-        });
+    const queueTargetTimers = new WeakMap();
+
+    function focusQueueTarget(target) {
+        document.querySelector('.navbar-queue-popup:popover-open')?.hidePopover();
+        const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+        target.scrollIntoView({behavior, block: 'center', inline: 'nearest'});
+        clearTimeout(queueTargetTimers.get(target));
+        target.classList.remove('styler-queue-destination-focus');
+        void target.offsetWidth;
+        target.classList.add('styler-queue-destination-focus');
+        queueTargetTimers.set(target, window.setTimeout(
+            () => target.classList.remove('styler-queue-destination-focus'),
+            settings.navigation.focusHighlightMs,
+        ));
     }
 
-    // Select the category containing a job target and return its card.
-    async function showStyleCard(job, card) {
-        const group = document.querySelector('[data-category-tab-group]');
-        if (!group) return card;
-        let tags = [];
-        try {
-            if (card?.dataset.styleTags) {
-                tags = JSON.parse(card.dataset.styleTags);
-            } else {
-                const response = await fetch(`/styles/style_categories?style_tag=${encodeURIComponent(job.style_tag)}`);
-                if (response.ok) tags = (await response.json()).tags || [];
-            }
-        } catch (error) {
-            console.warn('Unable to find style categories for queue target', error);
-        }
-        const panel = card?.closest('wa-tab-panel');
-        const panelTag = panel?.getAttribute('name')?.replace(/^tag_/, '');
-        const tabs = [...group.querySelectorAll('wa-tab[data-style-category]')];
-        const validTag = (tags || []).find(tag => tabs.some(tab => tab.dataset.styleCategory === tag));
-        const tag = validTag || (panelTag && tabs.some(tab => tab.dataset.styleCategory === panelTag)
-            ? panelTag : tabs.some(tab => tab.dataset.styleCategory === 'LOST') ? 'LOST' : null);
-        if (!tag) return card;
-        const tab = tabs.find(item => item.dataset.styleCategory === tag);
-        if (!tab) return card;
-        const panelName = tab.getAttribute('panel');
-        if (group.active !== panelName) {
-            tab.click();
-        } else if (!card && window.htmx) {
-            htmx.trigger(tab, 'styler-category-load');
-        }
-        card = document.getElementById(`card_${job.style_tag}`)
-            || await waitForStyleCard(job.style_tag);
-        return card;
-    }
-
-    // Find the page element that corresponds to a queued job.
-    function queueDestination(job, card) {
-        if (card && job.style_tag && job.engine) {
-            const sampleGeneration = job.action === 'styler_sample'
-                || job.job_type === 'Sample image' || job.label?.startsWith('Sample image');
-            if (sampleGeneration) {
-                const panel = [...card.querySelectorAll('[data-sample-panel]')].find(item =>
-                    [...item.querySelectorAll('[data-style-sample], [data-image-tags]')]
-                        .some(target => target.dataset.engine === job.engine));
-                if (panel) return panel;
-            } else {
-                const tagArea = [...card.querySelectorAll('[data-image-tags][data-style-tag]')]
-                    .find(item => item.dataset.styleTag === job.style_tag && item.dataset.engine === job.engine);
-                if (tagArea) return tagArea;
-            }
-        }
-        if (card && job.style_tag) return card;
-        if (job.filename) {
-            const image = [...document.querySelectorAll('[data-stockpile-filename]')]
-                .find(item => item.dataset.stockpileFilename === job.filename);
-            if (image) return image.closest('.wa-frame\\:square') || image;
-        }
-        return null;
-    }
-
-    // Navigate to and highlight the target of a queue row.
-    async function focusQueueDestination(row) {
-        const job = queueJobs.get(row.dataset.jobId)
-            || completedQueueJobs.get(row.dataset.jobId)
-            || failedQueueJobs.get(row.dataset.jobId);
-        if (!job) return;
-        let card = styleCardForJob(job);
-        if (job.style_tag && job.engine) {
-            card = await showStyleCard(job, card);
-        }
-        const details = card?.querySelector('wa-details');
-        let observer;
-        const focusTarget = target => {
-            observer?.disconnect();
-            observer = null;
-            document.querySelector('.navbar-queue-popup:popover-open')?.hidePopover();
-            target.scrollIntoView({behavior: 'smooth', block: 'center', inline: 'nearest'});
-            target.classList.remove('styler-queue-destination-focus');
-            void target.offsetWidth;
-            target.classList.add('styler-queue-destination-focus');
-            window.setTimeout(
-                () => target.classList.remove('styler-queue-destination-focus'),
-                settings.navigation.focusHighlightMs,
-            );
-        };
-        const target = queueDestination(job, card);
-        // A card is a fallback while its engine panel loads on expansion.
-        if (target && !(details && job.engine && target === card)) {
-            if (details && !details.open) details.open = true;
-            requestAnimationFrame(() => focusTarget(target));
+    function findQueueTarget(job) {
+        if (!job.style_tag) {
+            const target = stockpileTarget(job);
+            if (target) focusQueueTarget(target);
             return;
         }
-        if (details) {
-            observer = new MutationObserver(() => {
-                const expandedTarget = queueDestination(job, card);
-                if (expandedTarget && expandedTarget !== card) focusTarget(expandedTarget);
-            });
-            observer.observe(details, {childList: true, subtree: true});
-            if (!details.open) details.open = true;
-            window.setTimeout(() => {
-                if (!observer) return;
-                observer.disconnect();
-                observer = null;
-                if (card?.isConnected) focusTarget(card);
-            }, settings.navigation.expandedCardWaitMs);
+        const pagePrompt = document.getElementById('styler-base-style-prompt')?.value || 'classic';
+        const baseStylePrompt = job.base_style_prompt || pagePrompt;
+        const card = document.getElementById(`card_${job.style_tag}`);
+        if (baseStylePrompt === pagePrompt && card?.checkVisibility?.({visibilityProperty: true})) {
+            focusQueueTarget(card.querySelector('[data-style-name-text]') || card);
             return;
         }
-        const fallback = queueDestination(job, null);
-        if (fallback) requestAnimationFrame(() => focusTarget(fallback));
+        const query = new URLSearchParams({queue_target: job.style_tag, base_style_prompt: baseStylePrompt});
+        window.location.assign(`/styles/?${query}`);
     }
 
     // Show only task fields supplied by the queue, without exposing arbitrary payloads.
@@ -763,21 +659,7 @@
             return;
         }
         if (event.target.closest('[data-queue-find]')) {
-            if (job?.style_tag && job.engine) {
-            const pagePrompt = document.querySelector('[data-category-tab-group]')?.dataset.baseStylePrompt
-                    || new URLSearchParams(window.location.search).get('base_style_prompt')
-                    || 'classic';
-                const baseStylePrompt = job.base_style_prompt || pagePrompt;
-                const query = new URLSearchParams({
-                    style: job.style_tag,
-                    engine: job.engine,
-                    action: job.action || '',
-                    base_style_prompt: baseStylePrompt,
-                });
-                window.location.assign(`/styles/find_target?${query}`);
-                return;
-            }
-            focusQueueDestination(row);
+            if (job) findQueueTarget(job);
             return;
         }
         toggleQueueDetails(row);
@@ -795,7 +677,7 @@
     // Create, update, or remove a row’s find-target button.
     function updateQueueFindButton(row, job) {
         const supported = Boolean(job.style_tag)
-            || Boolean(queueDestination(job, null));
+            || Boolean(stockpileTarget(job));
         row.dataset.canFind = String(supported);
         let button = row.querySelector('[data-queue-find]');
         if (!supported) {
@@ -1647,6 +1529,25 @@
     let stopped = false;
     let reconnectTimer;
     let stockpile = null;
+    const clearQueueButton = document.querySelector('[data-clear-styler-queue]');
+    const clearQueueStatus = document.querySelector('[data-styler-queue-clear-status]');
+
+    function showClearQueueStatus(message, busy = false) {
+        if (!clearQueueButton) return;
+        clearQueueButton.disabled = busy;
+        clearQueueStatus.textContent = message;
+    }
+
+    clearQueueButton?.addEventListener('click', () => {
+        if (clearQueueButton.disabled) return;
+        if (socket?.readyState !== WebSocket.OPEN) {
+            showClearQueueStatus('Queue disconnected. Try again when connected.');
+            return;
+        }
+        showClearQueueStatus('Clearing queued Styler tasks…', true);
+        socket.send(JSON.stringify({action: 'clear_styler_queue'}));
+    });
+
     // Update stockpile scan buttons and status text.
     function stockpileStatus(text, busy) {
         for (const button of document.querySelectorAll('[data-stockpile-scan]')) button.disabled = busy;
@@ -1853,6 +1754,35 @@
 
     // Apply queue commands, job lifecycle events, and queue snapshots.
     function handleQueueEvent(event) {
+        if (event.state === 'styler_queue_clear_result') {
+            const count = event.removed;
+            showClearQueueStatus(count ? `Cleared ${count} queued Styler ${count === 1 ? 'task' : 'tasks'}.`
+                : 'No queued Styler tasks to clear.');
+            return true;
+        }
+        if (event.state === 'styler_queue_clear_failed') {
+            showClearQueueStatus('Unable to clear the Styler GPU queue.');
+            return true;
+        }
+        if (event.state === 'styler_queue_cleared') {
+            for (const task of event.tasks) {
+                const id = sampleKey(task.style_tag, task.engine, task.base_style_prompt);
+                if (task.action === 'styler_sample') {
+                    for (const image of targets.get(id) || []) image.alt = 'Sample removed from queue';
+                } else if (task.action === 'styler_tag_sample' && retagging.delete(id)) {
+                    retagStatus(task.style_tag, task.engine, 'Retag removed from queue', false, task.base_style_prompt);
+                } else if (task.action === 'stockpile_image_metadata' && stockpile?.pending.delete(task.job_id)) {
+                    stockpile.total--;
+                    stockpileStatus('Queued stockpile work cleared.', stockpile.pending.size > 0);
+                } else if (task.action === 'styler_scan_image_tags' && stylesScan?.pending.delete(task.job_id)) {
+                    stylesScan.total--;
+                    stylesStatus('Queued style scan work cleared.', stylesScan.pending.size > 0);
+                } else if (task.action === 'styler_style_duplicate_scan') {
+                    styleDuplicateStatus('Duplicate scan removed from queue.', false);
+                }
+            }
+            return true;
+        }
         if (event.state === 'queue_task_removed' && event.job_id) {
             queueJobs.delete(event.job_id);
             queueOrder = queueOrder.filter(id => id !== event.job_id);
@@ -2319,6 +2249,7 @@
 
     // Reset transient controls and schedule a reconnect after the socket closes.
     function handleSocketClose() {
+        if (clearQueueButton?.disabled) showClearQueueStatus('Queue disconnected before confirmation.');
         queueHasInitialPlan = false;
         for (const count of document.querySelectorAll('.navbar-queue-popup [data-queue-total]')) {
             delete count.dataset.queueTotal;

@@ -1402,24 +1402,12 @@ def styler_subtopic_tags(topic, subtopic):
     return flask.jsonify(topic=topic, subtopic=subtopic, tags=category['tags'])
 
 
-@bp.route("/")
-def styles_base():
+def _prepare_styler_browsing():
     from styler.backfill import stop
     stop(styles.r)
     from styler.jobs import clear_queued_samples
     cleared = clear_queued_samples(styles.r)
     log.info('Cleared %s queued style samples on page load', cleared)
-    tag = request.args.get("tag", "custom")
-
-    count = defaultdict(int)
-    # Topic and child-tag navigation loads on demand; avoid rendering the old
-    # flat vocabulary of tabs into every page response.
-    all_tags = []
-    style_tag_counts = {}
-    stockpile_counts = {}
-    tag_counts = {}
-
-    fcount = {}
 
     # Iterate all the files in comfyui /output/samples
     for fn in glob.glob(
@@ -1448,6 +1436,23 @@ def styles_base():
         log.info("Moving sample image to library", origin=origin, target=target)
         shutil.move(origin, target)
         break
+
+
+@bp.route("/")
+def styles_base():
+    if not request.args.get("queue_target"):
+        _prepare_styler_browsing()
+    tag = request.args.get("tag", "custom")
+
+    count = defaultdict(int)
+    # Topic and child-tag navigation loads on demand; avoid rendering the old
+    # flat vocabulary of tabs into every page response.
+    all_tags = []
+    style_tag_counts = {}
+    stockpile_counts = {}
+    tag_counts = {}
+
+    fcount = {}
 
     # log.info("groupings=%s", groupings)
     response = flask.make_response(

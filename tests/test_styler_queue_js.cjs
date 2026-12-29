@@ -272,6 +272,43 @@ for (const state of ['failed', 'tag_failed', 'tag_abyss', 'stockpile_failed', 's
     h.close();
 }
 console.log('Styler queue layout, chronology, priority, progress, expiry, loading and reconnect tests passed');
+{
+    const h = setup(800, true, '<button data-clear-styler-queue></button><span data-styler-queue-clear-status></span>');
+    const button = h.window.document.querySelector('[data-clear-styler-queue]');
+    const status = h.window.document.querySelector('[data-styler-queue-clear-status]');
+    button.click();
+    assert.equal(button.disabled, true);
+    assert.deepEqual(h.socket.messages.at(-1), {action: 'clear_styler_queue'});
+    h.emit({state: 'styler_queue_clear_result', removed: 3});
+    assert.equal(status.textContent, 'Cleared 3 queued Styler tasks.');
+    assert.equal(button.disabled, false);
+    button.click();
+    h.emit({state: 'styler_queue_clear_failed'});
+    assert.match(status.textContent, /Unable to clear/);
+    assert.equal(button.disabled, false);
+    h.close();
+}
+{
+    const h = setup(800, true, `
+        <div id="card_current-style"><h2 data-style-name-text>Current style</h2></div>
+        <div id="card_pending-style"><h2 data-style-name-text>Pending style</h2></div>`);
+    const scrolled = [];
+    h.window.HTMLElement.prototype.checkVisibility = () => true;
+    h.window.HTMLElement.prototype.scrollIntoView = function () {scrolled.push(this);};
+    h.plan('current', ['pending'], {
+        running: {...h.job('current'), style_tag: 'current-style', engine: 'qwen'},
+        jobs: [{...h.job('pending'), style_tag: 'pending-style', engine: 'krea2'}],
+    });
+    const sentBeforeFind = h.socket.messages.length;
+    for (const [jobId, style] of [['current', 'current-style'], ['pending', 'pending-style']]) {
+        const heading = h.window.document.querySelector(`#card_${style} h2`);
+        h.rows(`[data-job-id="${jobId}"]`)[0].querySelector('[data-queue-find]').click();
+        assert.equal(scrolled.at(-1), heading);
+        assert.equal(heading.classList.contains('styler-queue-destination-focus'), true);
+    }
+    assert.equal(h.socket.messages.length, sentBeforeFind);
+    h.close();
+}
 (async () => {
     const h = setup(800, true, '<img data-stockpile-filename="stock.png">');
     const scrolled = [];
