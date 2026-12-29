@@ -1,0 +1,31 @@
+{% set capacity, speeds = library_disks if library_disks is defined else library_disk_status() %}
+<button type="button" class="navbar-disk-trigger" popovertarget="navbar-disk-capacity">
+  Disks <span class="navbar-queue-chevron" aria-hidden="true"></span>
+</button>
+<section id="navbar-disk-capacity" class="navbar-disk-popup" popover="manual" aria-label="Disk capacity" data-floating-panel>
+  <header class="navbar-disk-header" data-queue-drag-handle tabindex="0"
+    aria-label="Move disk capacity panel" title="Drag or use arrow keys to move">
+    <span>Disk capacity</span>
+    <button type="button" class="navbar-queue-close" popovertarget="navbar-disk-capacity"
+      popovertargetaction="hide" aria-label="Close disk capacity" title="Close disk capacity">×</button>
+  </header>
+  <div class="library-capacity">
+    {% for name in ('storage', 'shelf', 'active') %}
+    {% set disk = capacity[name] %}
+    <article class="library-capacity-card">
+      <h2>{{ name|title }}</h2>
+      {% if disk %}
+      {% if loop.first or not capacity.storage or capacity.storage.device != disk.device %}
+      <meter class="library-capacity-meter" min="0" max="100" value="{{ disk.percent }}" aria-label="{{ name|title }} disk used: {{ disk.percent }} percent"></meter>
+      <p><strong>{{ disk.free|filesizeformat(binary=True) }} free</strong> of {{ disk.total|filesizeformat(binary=True) }}</p>
+      <p>{{ disk.used|filesizeformat(binary=True) }} used · {{ disk.percent }}% used</p>
+      {% else %}
+      <p>Shares disk with Storage</p>
+      <p><strong>{{ disk.free|filesizeformat(binary=True) }} free</strong> of {{ disk.total|filesizeformat(binary=True) }}</p>
+      {% endif %}
+      {% if speeds.get(name) %}<p class="library-speed">Approx. {{ speeds[name].read_mbps }} MB/s read · {{ speeds[name].write_mbps }} MB/s write</p>{% endif %}
+      {% else %}<p>Unavailable</p>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>

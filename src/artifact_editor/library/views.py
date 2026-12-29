@@ -20,8 +20,8 @@ from artifact_editor.author.profile import bibliography, bibliography_groups
 log = logger.log(__name__)
 
 
-def _location_speeds(paths):
-    """Measure each physical device once with a temporary 10 MB file."""
+def _location_speeds(paths, devices, *, measure):
+    """Read cached speeds and optionally benchmark devices without a reading."""
     import json
     import time
     import uuid
@@ -35,13 +35,6 @@ def _location_speeds(paths):
     except Exception:
         return results
     try:
-        devices = {}
-        for name, root in paths.items():
-            try:
-                if root.is_dir():
-                    devices[name] = root.stat().st_dev
-            except OSError:
-                continue
         for device in set(devices.values()):
             names = [name for name, value in devices.items() if value == device]
             cache_key = f'library_device_speed:{device}'
@@ -50,7 +43,7 @@ def _location_speeds(paths):
                 result = json.loads(cached) if cached else None
             except Exception:
                 result = None
-            if not isinstance(result, dict):
+            if measure and not isinstance(result, dict):
                 # Active/Shelf are writable roots. Storage is read-only, so its
                 # paired transfer mount provides the writable side of the same disk.
                 target = paths[names[0]]
@@ -90,8 +83,9 @@ def _location_speeds(paths):
                         probe.unlink(missing_ok=True)
                     except OSError:
                         pass
-            for name in names:
-                results[name] = result
+            if isinstance(result, dict):
+                for name in names:
+                    results[name] = result
     finally:
         client.close()
     return results
@@ -104,6 +98,34 @@ bp = Blueprint(
         "templates"
     ),
 )
+
+
+@bp.app_template_global()
+def library_disk_status(paths=None, *, measure_speed=False):
+    from .storage import location_roots
+
+    if paths is None:
+        paths = location_roots()
+    capacity = {}
+    devices = {}
+    for name, root in paths.items():
+        capacity[name] = None
+        try:
+            if root.is_dir():
+                usage = shutil.disk_usage(root)
+                device = root.stat().st_dev
+                capacity[name] = {
+                    'total': usage.total,
+                    'used': usage.used,
+                    'free': usage.free,
+                    'percent': round(usage.used / usage.total * 100) if usage.total else 0,
+                    'device': device,
+                }
+                devices[name] = device
+        except OSError:
+            continue
+    return capacity, _location_speeds(paths, devices, measure=measure_speed)
+
 
 @bp.after_app_request
 def record_library_access(response):
@@ -228,26 +250,9 @@ def library_page(section):
                 book['transfer'] = statuses.get(status_key(author.name, book['title']), {})
                 book['move_controls'] = move_controls(author.name, book['title'], book['location'], book['transfer'])
     paths = location_roots()
-    capacity = {}
-    for name, root in paths.items():
-        try:
-            if root.is_dir():
-                usage = shutil.disk_usage(root)
-                capacity[name] = {
-                    'total': usage.total,
-                    'used': usage.used,
-                    'free': usage.free,
-                    'percent': round(usage.used / usage.total * 100) if usage.total else 0,
-                    'device': root.stat().st_dev,
-                }
-            else:
-                capacity[name] = None
-        except OSError:
-            capacity[name] = None
-    speeds = _location_speeds(paths)
     return render_template('library.html', authors=authors, library_sections=library_sections(authors, access), section=section,
                            storage_available=paths['storage'].is_dir(), shelf_available=paths['shelf'].is_dir(),
-                           capacity=capacity, speeds=speeds)
+                           library_disks=library_disk_status(paths, measure_speed=True))
 
 
 @bp.route('/textoviva')

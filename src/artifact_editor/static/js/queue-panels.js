@@ -1,6 +1,6 @@
 (() => {
     const controls = 'button, a, input, select, textarea, [contenteditable], wa-button, wa-slider, [role="button"], [role="slider"]';
-    for (const panel of document.querySelectorAll('[data-queue-panel]')) {
+    for (const panel of document.querySelectorAll('[data-queue-panel], [data-floating-panel]')) {
         const stateKey = `bookadaptor:queue-panel-state:${panel.id}`;
         const toggle = panel.querySelector('[id$="-queue-toggle"]');
         if (toggle) {
@@ -31,12 +31,14 @@
         }
         if (!handle || panel.closest('.character-queues')) continue;
         const navbarPanel = panel.closest('.navbar-queue-popup');
+        const popoverPanel = panel.matches('[popover]');
+        const detachedOnMove = navbarPanel || popoverPanel;
         const key = `bookadaptor:queue-panel:${panel.id}`;
         let position = null;
         let drag = null;
 
         function place(x, y) {
-            if (navbarPanel) {
+            if (detachedOnMove) {
                 panel.classList.add('is-detached');
             }
             const rect = panel.getBoundingClientRect();
@@ -47,7 +49,7 @@
             return {x: left, y: top};
         }
         function save() {
-            if (navbarPanel) return;
+            if (detachedOnMove) return;
             try { localStorage.setItem(key, JSON.stringify(position)); } catch (_) { /* optional storage */ }
         }
         function isControl(event) {
@@ -61,18 +63,23 @@
             document.documentElement.classList.remove('queue-panel-dragging');
             if (cancelled) {
                 position = previous.position;
-                if (navbarPanel && !position) panel.classList.remove('is-detached');
+                if (detachedOnMove && !position) panel.classList.remove('is-detached');
                 Object.assign(panel.style, previous.styles);
             } else if (previous.moved) save();
             if (handle.hasPointerCapture(previous.id)) handle.releasePointerCapture(previous.id);
         }
-        if (navbarPanel) {
-            panel.addEventListener('queue-panel:home', () => {
-                finish(true);
-                position = null;
-                panel.classList.remove('is-detached');
-                for (const edge of ['left', 'top', 'right', 'bottom']) panel.style.removeProperty(edge);
+        function resetPosition() {
+            finish(true);
+            position = null;
+            panel.classList.remove('is-detached');
+            for (const edge of ['left', 'top', 'right', 'bottom']) panel.style.removeProperty(edge);
+        }
+        if (popoverPanel) {
+            panel.addEventListener('beforetoggle', event => {
+                if (event.newState === 'closed') resetPosition();
             });
+        } else if (navbarPanel) {
+            panel.addEventListener('queue-panel:home', resetPosition);
         } else {
             try {
                 const saved = JSON.parse(localStorage.getItem(key));
