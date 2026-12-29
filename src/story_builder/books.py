@@ -19,6 +19,7 @@ import unicodedata
 import const
 from artifact_editor.author.profile import read_json, safe_name, write_json
 from artifact_editor.author.rename import RenameError, move_no_replace, resolve_name
+from artifact_editor.genres import normalize
 from artifact_editor.library import storage
 
 log = logging.getLogger(__name__)
@@ -104,8 +105,12 @@ def _discard(path):
 
 
 @contextmanager
-def new_book(story_id, title='', author=None):
+def new_book(story_id, title='', author=None, *, genres=None):
     """Create the empty book, and take it away again if the enclosed work fails."""
+    try:
+        selected_genres = normalize([] if genres is None else genres)
+    except ValueError as error:
+        raise BookError('Choose genres from the list.') from error
     author = resolve_name(const.LIBRARY_DIR, author or default_author())
     working = not title.strip()
     name = _untitled_name(author) if working else folder_name(title)
@@ -121,6 +126,8 @@ def new_book(story_id, title='', author=None):
                 raise BookError(f'{author} already has a book called “{name}”. Choose another title.') from error
             try:
                 config = {MARKER: str(story_id)}
+                if selected_genres:
+                    config['genres'] = selected_genres
                 if not working and title != name:
                     config[SHOWN] = title  # The folder name can't hold every character.
                 write_json(path / 'config.json', config)

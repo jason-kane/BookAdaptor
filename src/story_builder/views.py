@@ -145,6 +145,7 @@ def _new_page(**values):
     return render_template('story_builder/new.html', **{
         'notes': '', 'title': '', 'error': '', 'author': books.default_author(), 'ai': _ai(),
         'section': 'story_builder', 'templates': templates, 'broken': broken, 'chosen': catalog.DEFAULT, 'sizes': {},
+        'genre_options': GENRES, 'genres': [],
         **values})
 
 
@@ -157,12 +158,13 @@ def new():
 def create():
     notes, title = request.form.get('notes', ''), request.form.get('title', '')
     template = request.form.get('template', catalog.DEFAULT)
+    sizes, genres = _sizes(), request.form.getlist('genres')
     try:
         if 'provider' in request.form:
             store.set_provider(request.form['provider'])
-        story_id = store.create(notes, title, template, _sizes())
+        story_id = store.create(notes, title, template, sizes, genres=genres)
     except (store.Invalid, books.BookError) as error:
-        return _new_page(notes=notes, title=title, chosen=template, sizes=_sizes(), error=str(error)), 400
+        return _new_page(notes=notes, title=title, chosen=template, sizes=sizes, genres=genres, error=str(error)), 400
     client = jobs.redis_connection()
     try:
         jobs.submit(client, story_id, 'sort_intake', expected=request.form.get('provider'))

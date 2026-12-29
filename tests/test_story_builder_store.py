@@ -670,6 +670,29 @@ def test_pages_open_directly_and_escape_everything(web, client):
     assert web.get(f'/story-builder/{uuid4()}/').status_code == 404
 
 
+def test_new_story_saves_genres_for_the_linked_book(web, library):
+    from types import SimpleNamespace
+
+    from artifact_editor.genres import load_book_genres, prompt_guidance
+
+    url = '/story-builder/new'
+    data = {'title': 'Extra Innings', 'genres': ['drama', 'litrpg', 'baseball', 'drama']}
+    incomplete = web.post(url, data=data)
+    assert incomplete.status_code == 400
+    assert '<wa-option value="baseball" selected>Baseball</wa-option>' in incomplete.get_data(as_text=True)
+    assert '<wa-option value="litrpg" selected>LitRPG</wa-option>' in incomplete.get_data(as_text=True)
+    invalid = web.post(url, data={**data, 'notes': NOTES, 'genres': ['unknown']})
+    assert invalid.status_code == 400
+    assert not library.exists()
+
+    response = web.post(url, data={**data, 'notes': NOTES})
+    assert response.status_code == 303
+    book = SimpleNamespace(bookdir=f'{library.name}/Extra Innings')
+    selected = load_book_genres(book)
+    assert selected == ['baseball', 'drama', 'litrpg']
+    assert 'Baseball context' in prompt_guidance(selected)
+
+
 def test_an_answer_returns_the_next_question_and_only_the_changed_parts(web, story, client):
     html = web.post(f'/story-builder/{story}/questions/answer', headers=HTMX, data={
         'key': 'gap:entry:main_character', 'answer': 'A keeper', 'name': 'Mara', 'revision': '0'}).get_data(as_text=True)

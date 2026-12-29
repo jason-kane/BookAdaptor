@@ -36,6 +36,12 @@
     <wa-textarea name="notes" label="Your idea" rows="12" resize="auto" value="{{ notes }}"></wa-textarea>
     <wa-input name="title" label="Title" maxlength="120" autocomplete="off" value="{{ title }}"
               hint="Optional. An empty book is made in the Library under {{ author }}."></wa-input>
+    <wa-select name="genres" label="Genres" multiple with-clear placeholder="Choose genres"
+               hint="Optional. Genres apply to all chapters. Baseball enables baseball-specific guidance.">
+      {% for key, label in genre_options.items() %}
+      <wa-option value="{{ key }}"{% if key in genres %} selected{% endif %}>{{ label }}</wa-option>
+      {% endfor %}
+    </wa-select>
     {% with post_to = '' %}{% include 'story_builder/_ai_choice.html' %}{% endwith %}
     <span class="wa-caption-s">{{ ai.reason or 'Your notes are sorted by the AI you choose as soon as you start.' }}</span>
     <div><wa-button type="submit" variant="brand">Start building</wa-button></div>

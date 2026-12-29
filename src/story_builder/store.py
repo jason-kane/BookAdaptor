@@ -48,7 +48,7 @@ def clean(text, limit=MAX_TEXT, label='That'):
     return text
 
 
-def create(notes, title='', template=catalog.DEFAULT, sizes=None):
+def create(notes, title='', template=catalog.DEFAULT, sizes=None, *, genres=None):
     """Create the story, its empty structure, and its book. Returns the story id."""
     try:
         chosen = catalog.load(template)
@@ -61,7 +61,7 @@ def create(notes, title='', template=catalog.DEFAULT, sizes=None):
         raise Invalid('Write something first. One sentence is enough.')
     title = ' '.join(clean(title, 300, 'The title').split())
     story_id = uuid4()
-    with books.new_book(story_id, title) as (link, working):
+    with books.new_book(story_id, title, genres=genres) as (link, working):
         with session_scope() as db:
             db.add(Story(
                 id=story_id, title=title or link.title, working_title=working, intake_text=notes,
