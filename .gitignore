@@ -40,6 +40,8 @@ src/todo/polish-worker.lock
 # Isolated local audiobook alignment toolchain and build logs
 /tmp/source-alignment/
 /integrations/mcp/.venv/
+# Read-only database login for the DBHub MCP server
+/integrations/mcp/dbhub.toml
 
 # Local validation output, working data, and machine credentials
 /.coverage

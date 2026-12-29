@@ -3,6 +3,10 @@
     "bookadaptor": {
       "command": "uv",
       "args": ["--directory", "${CLAUDE_PROJECT_DIR:-.}/integrations/mcp", "run", "--frozen", "--no-dev", "python", "server.py"]
+    },
+    "bookadaptor-db": {
+      "command": "npx",
+      "args": ["-y", "@bytebase/dbhub@2.9.0", "--transport", "stdio", "--config", "${CLAUDE_PROJECT_DIR:-.}/integrations/mcp/dbhub.toml"]
     }
   }
 }
