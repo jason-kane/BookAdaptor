@@ -501,7 +501,11 @@ def timeline_image_editor(image_index):
             filename = request.form.get("filename", "")
             if filename not in {item["filename"] for item in thumbnails}:
                 return "Image is not an available version for this slot", 400
-            image["src"] = filename
+            before, image["src"] = image.get("src"), filename
+            from artifact_editor import presentation
+            if presentation.is_video(g.chapter) and not image.has_attr('sequence_parent'):
+                from artifact_editor.images.jobs import release_still
+                release_still(image, before)
             if image.has_attr('sequence_parent') or image.has_attr('sequence_seed'):
                 import time
                 image['animation_invalidated_ns'] = str(time.time_ns())
@@ -646,17 +650,20 @@ def timeline_image_editor(image_index):
         })
 
     from artifact_editor.images.extensions import sequence_outline, is_stale, source_choices, branch_segments
-    from artifact_editor.images.import_sequences import PREFERRED_EXTENSIONS
+    from artifact_editor.images.h3_repair import next_extension_image
     from artifact_editor.images.recent_frames import recent_frame_choices
 
     from .sound_effects import missing_sounds
+    repair_next = next_extension_image(image)
+    repair_next_path = g.chapter.get_image_filename(repair_next) if repair_next is not None else None
     return render_template(
         "chapter_timeline_image_editor.html",
         chapter=g.chapter,
         image=image,
+        repair_next_image=repair_next,
+        repair_next_ready=bool(repair_next_path and Path(repair_next_path).is_file()),
         missing_sound_effects=missing_sounds(g.chapter, image),
         sequence_segments=sequence_outline(g.chapter, image),
-        preferred_extensions=PREFERRED_EXTENSIONS,
         injection_source_choices=(source_choices(g.chapter, image) if image.has_attr('sequence_parent') else []),
         extension_stale=is_stale(g.chapter, image),
         redraw_extensions_required=len(branch_segments(g.chapter, image)) > 1,
@@ -1038,6 +1045,14 @@ def add_timeline_silence(target_type, target_index):
     ) + chapter_timing_updates(g.chapter)
 
 
+@bp.get("/timeline/silence/<int:silence_index>/controls")
+def timeline_silence_controls(silence_index):
+    silence = g.chapter.get_xml().find("silence", index=str(silence_index))
+    if silence is None:
+        return "Silence no longer exists; reload the chapter", 404
+    return render_template("chapter_timeline_silence_controls.html", chapter=g.chapter, silence=silence)
+
+
 @bp.post("/timeline/silence/<int:silence_index>")
 def update_timeline_silence(silence_index):
     from .timeline import save_silence
@@ -1254,6 +1269,14 @@ def delete_timeline_item(item_type, item_index):
     from .timeline import delete_timeline_item as delete_item
     from artifact_editor.phrases.htmx import chapter_timing_updates
 
+    if item_type == 'phrase' and 'expected_text' in request.form:
+        from .phrase_boundaries import delete_phrase_from_text
+
+        try:
+            delete_phrase_from_text(g.chapter, item_index, request.form['expected_text'])
+        except ValueError as error:
+            return str(error), 409
+        return '', 200, {'HX-Refresh': 'true'}
     try:
         delete_item(g.chapter, item_type, item_index)
     except ValueError as error:
@@ -1410,10 +1433,15 @@ def update_timeline_dinkus(phrase_index):
 
 @bp.get("/timeline")
 def timeline_panel():
+    from .import_state import split_revision, timeline_revision
+    # Read before rendering, so a change made meanwhile still looks newer.
+    revision = timeline_revision(g.chapter)
     return render_template(
         "chapter_timeline_panel.html",
         chapter=g.chapter,
         speakers=g.chapter.speakers(),
+        split_revision=split_revision(g.chapter),
+        timeline_revision=revision,
     )
 
 
@@ -1810,9 +1838,26 @@ def director_changes_decision(changes_id, proposal_id):
     return redirect(url_for('.director_changes_wizard', changes_id=changes_id))
 
 
+def _chapter_script(chapter):
+    """StoryBuilder's editor for a Video mode chapter's script, and why there is none if there should be."""
+    from artifact_editor.presentation import is_video
+    from story_builder import embed
+    if not is_video(chapter):
+        return None, ''
+    try:
+        return embed.script_view(chapter), ''
+    except embed.Unavailable as error:
+        return None, str(error)
+    except Exception:  # The rest of the chapter page must open without StoryBuilder.
+        log.exception('Could not open the chapter script')
+        return None, 'StoryBuilder couldn’t open this script. Reload the page to try again.'
+
+
 @bp.route("")
 @bp.route("/")
 def chapter_base():
+    from artifact_editor.book.book import Book
+    from artifact_editor.book.textoviva import chapter_numbers
     from artifact_editor.phrases import htmx as phrases_htmx
     preview_dir = os.path.join(const.LIBRARY_DIR, g.chapter.chapterdir, g.chapter.language)
     typeset_previews_ready = all(os.path.isfile(os.path.join(preview_dir, filename)) for filename in (
@@ -1820,9 +1865,18 @@ def chapter_base():
     ))
 
     phrases = g.chapter.phrases()
+    script, script_problem = _chapter_script(g.chapter)
+    numbers = set(chapter_numbers(Book(g.author, g.title)))
+    numbers.add(g.chapter.number)
+    chapter_choices = [
+        g.chapter if number == g.chapter.number else Chapter(g.author, g.title, number, g.chapter.language)
+        for number in sorted(numbers)
+    ]
 
     return render_template(
         "text.html",
+        script=script,
+        script_problem=script_problem,
         chapter_pdf_url=url_for(
             "library.book.chapter.typography.serve_chapter_pdf",
         ),
@@ -1858,6 +1912,7 @@ def chapter_base():
         pretty_title=g.chapter.config.get("title", g.title),
         chapter_title=g.chapter.chapter_title,
         chapter=g.chapter,
+        chapter_choices=chapter_choices,
         is_chapter=True,
     )
 
@@ -2220,7 +2275,11 @@ def phrase_editor(phrase_index: int):
         out += f'<div id="chapter-audio-controls-{int(previous)}" class="wa-stack wa-gap-xs" hx-swap-oob="true"></div>'
     if request.args.get('collapse') == '1':
         return f'<div id="chapter-audio-controls-{int(phrase_index)}" class="wa-stack wa-gap-xs" hx-swap-oob="true"></div>', 200
-    return out + chapter_audio_controls(g.chapter, phrase_xml, oob=True), 200
+    speaker = render_template("chapter_phrase_speaker.html", chapter=g.chapter,
+                              phrase_xml=phrase_xml, speakers=g.chapter.speakers(), speaker_oob=True)
+    extension = render_template("chapter_extend_image.html", chapter=g.chapter, phrase_xml=phrase_xml)
+    return (out + speaker + chapter_audio_controls(g.chapter, phrase_xml, oob=True)
+            + f'<div id="chapter-extend-controls-{int(phrase_index)}" hx-swap-oob="true">{extension}</div>'), 200
 
 
 @bp.post('/timeline/phrase/<int:phrase_index>/words')
@@ -2810,6 +2869,7 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
     run both stages, reusing the same durable split checkpoint on every retry.
     """
     import hashlib
+    from artifact_editor import presentation
     from artifact_editor.textoviva.workflow import default_image_workflow
     progress = progress or (lambda percent, message: None)
     progress(2, "Reading chapter sections")
@@ -2904,8 +2964,9 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
         if split_only:
             progress(100, 'Phrases are already split')
             return False
-        progress(15, "Resuming prepared chapter import · checking text layers")
-        enqueue_typesetting(chapter, wait=True, source='xml')
+        if not presentation.is_video(chapter):
+            progress(15, "Resuming prepared chapter import · checking text layers")
+            enqueue_typesetting(chapter, wait=True, source='xml')
         return finish_chapter_import(chapter, sections_fingerprint, progress)
 
     from .illustrations import extract_illustrations
@@ -3446,8 +3507,9 @@ def import_chapter_content(chapter, sections_json=None, progress=None, *, split_
         chapter.language,
     )
 
-    progress(15, "Typesetting chapter text in CPU Queue")
-    enqueue_typesetting(chapter, wait=True, source='latex')
+    if not presentation.is_video(chapter):
+        progress(15, "Typesetting chapter text in CPU Queue")
+        enqueue_typesetting(chapter, wait=True, source='latex')
     from artifact_editor.chapter.import_state import remember_prepared_import
     remember_prepared_import(chapter, sections_fingerprint)
     return finish_chapter_import(chapter, sections_fingerprint, progress)
@@ -3495,9 +3557,23 @@ def finish_chapter_import(chapter, sections_fingerprint, progress=None):
 #  /update_title
 @bp.route("/update_title", methods=["PUT"])
 def update_title():
-    new_title = request.form.get("chapter_title")
+    new_title = request.form["chapter_title"]
     g.chapter.set_chapter_title(new_title)
-    return "", 200
+    return flask.Response(new_title, mimetype="text/plain")
+
+
+@bp.get("/sections/page-template/<kind>")
+def chapter_page_template(kind):
+    from artifact_editor.book.pages import book_for, enabled_pages, template_section
+
+    if kind not in ('book_page', 'chapter_page'):
+        flask.abort(404)
+    book = book_for(g.chapter)
+    if kind not in enabled_pages(book, g.chapter):
+        return 'This page template is disabled or empty.', 422
+    response = flask.jsonify(template_section(kind, book, g.chapter))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @bp.route("/sections", methods=["GET", "POST"])
@@ -3533,6 +3609,32 @@ def chapter_sections():
     response = flask.make_response('', 200)
     response.set_etag(revision)
     return response
+
+
+@bp.post("/sections/apply-to-phrase")
+def apply_sections_to_phrase():
+    from filelock import Timeout
+    from artifact_editor.book.pages import SectionsChangedError
+    from .phrase_text import apply_saved_phrase_text
+
+    revision = request.headers.get('If-Match', '').strip('"')
+    try:
+        result = apply_saved_phrase_text(
+            g.chapter, revision,
+            lambda ops: html.escape(t.ops_to_internal_representation(ops)
+                                    .render_tree(mode='latex').replace('\n', r'\n')),
+        )
+    except Timeout:
+        return 'A chapter job is running. Apply the edit after it finishes.', 409
+    except SectionsChangedError as error:
+        return str(error), 409
+    except ValueError as error:
+        return str(error), 400
+    if result is None:
+        return jsonify(message='Phrases are already up to date.')
+    index, audio_kept = result
+    audio_message = 'Kept the existing audio.' if audio_kept else 'This phrase needs updated audio.'
+    return jsonify(phrase_index=index, message=f'Updated phrase {index}. {audio_message}')
 
 
 @bp.route("/delta", methods=["GET"])

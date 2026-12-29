@@ -99,6 +99,8 @@ def submit(chapter, importance=25, confidence=50, *, resume=False):
     from cpu_queue import connection
     from task_queue import enqueue_task, VIDEO_QUEUE
     from worker_startup import ensure_worker_services
+    from artifact_editor import directors
+    directors.of(chapter).check_loop()
     record, created = start(chapter, importance, confidence, resume=resume)
     if record['status'] != 'queued':
         return record
@@ -219,6 +221,7 @@ def _run(chapter, identity, progress=None):
                 chapter._director_fresh_review = True
                 report = direct_chapter(
                     chapter, prepare_only=True, resume=bool(state.get('resume_preparation')),
+                    retry_input_changes=True,
                     progress=lambda p, m: advance(p * .5, f'Round {number}: {m}'))
                 if not active():
                     break

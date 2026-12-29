@@ -1,0 +1,16 @@
+{% if copies %}
+<wa-details summary="Earlier copies ({{ copies|length }})" appearance="plain"{% if opened %} open{% endif %}>
+  <div class="wa-stack wa-gap-s">
+    <span class="wa-caption-m">Putting a copy back keeps what’s in the book now as another copy first.</span>
+    {% for copy in copies %}
+    <div class="wa-split wa-gap-xs">
+      <span class="wa-stack wa-gap-3xs">
+        <span><wa-format-date date="{{ copy.made_at.isoformat() }}" month="short" day="numeric" hour="numeric" minute="numeric"></wa-format-date>, before {{ copy.reason }}{% if copy.state == 'stopped' %} (it didn’t finish){% endif %}</span>
+        <span class="wa-caption-s">{{ '{:,}'.format(copy.contents.words) }} words, {{ copy.contents.phrases }} phrases, {{ copy.contents.pictures }} pictures, {{ '{:,}'.format((copy.size / 1e6)|round|int) }} MB</span>
+      </span>
+      <wa-button size="s" appearance="outlined" hx-post="{{ base }}/chapters/{{ number }}/restore" hx-vals='{"copy": "{{ copy.name }}"}' hx-target="#story-editor-body" hx-disabled-elt="this">Put this copy back</wa-button>
+    </div>
+    {% endfor %}
+  </div>
+</wa-details>
+{% endif %}

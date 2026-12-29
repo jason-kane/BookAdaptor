@@ -26,10 +26,20 @@ class ReferenceTests(unittest.TestCase):
             'const': SimpleNamespace(COMFY_DIRS={'artifactserver': {'WORKFLOWS_DIR': root}}, COMFYUI_UI_URL='http://localhost:8188/'),
         }):
             for kind, size in [('props', (1024,1024)), ('characters', (768,1152)), ('scenes', (1536,1024))]:
-                url = reference.open_reference_workflow(kind, 'Current edited description')
+                description = 'Current edited description'
+                if kind == 'characters':
+                    description += ' of a traveler in a red coat holding a lantern.'
+                url = reference.open_reference_workflow(kind, description)
                 filename = url.split('workflow=')[1]
                 data = json.loads((Path(root) / filename).read_text())
-                self.assertIn('Current edited description', data['text']['inputs']['text'])
+                prompt = data['text']['inputs']['text']
+                self.assertIn(description, prompt)
+                if kind == 'characters':
+                    self.assertIn(reference.EMPTY_HANDS, prompt)
+                    self.assertLess(prompt.index('Leave out any handheld objects'), prompt.index(description))
+                    self.assertIn('worn accessories only', prompt)
+                else:
+                    self.assertNotIn(reference.EMPTY_HANDS, prompt)
                 if kind != 'scenes':
                     self.assertIn('strong contrast', data['text']['inputs']['text'])
                 for word in ('signboard', 'goblet', 'pigeon'):

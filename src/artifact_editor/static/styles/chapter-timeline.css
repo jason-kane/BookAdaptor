@@ -82,6 +82,11 @@
     outline: 1px solid #94cdee;
     outline-offset: -1px;
 }
+/* Timed compact rows get their height from the grid, so their contents can
+   skip rendering while offscreen. Point markers and open editors size to content. */
+#chapter-phrase-list[data-streams] > [data-compact]:not([data-marker], .selected, [open]) {
+    content-visibility: auto;
+}
 #chapter-phrase-list[data-streams] > [data-compact].drop-before { box-shadow: inset 0 4px #82cbff; }
 #chapter-phrase-list[data-streams] > [data-compact].drop-after { box-shadow: inset 0 -4px #82cbff; }
 #chapter-phrase-list[data-streams] > [data-compact] .chapter-timeline-timing {
@@ -183,6 +188,9 @@
 #chapter-phrase-list > [data-compact][data-tiny][data-timeline-type="phrase"] > .chapter-timeline-timing {
     display: none;
 }
+/* The theme transitions every button property. Without this, the full label
+   flashes and shrinks away each time a refresh replaces the panels. */
+#chapter-phrase-list .chapter-silence-summary { transition: none; }
 #chapter-phrase-list [data-compact] .chapter-silence-summary {
     font-size: 0;
     border: none;
@@ -294,3 +302,10 @@
     text-overflow: ellipsis;
 }
 #chapter-phrase-list [data-marker][data-sound-ready="false"] .chapter-timeline-timing { display: none; }
+
+.chapter-still-attempts { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .75rem; }
+.chapter-still-attempts figure { display: flex; flex-direction: column; gap: .4rem; margin: 0; padding: .4rem; border: 1px solid transparent; border-radius: .4rem; }
+.chapter-still-attempts figure[aria-current] { border-color: currentColor; }
+.chapter-still-attempts img { width: 100%; height: auto; border-radius: .3rem; }
+.chapter-still-attempts figcaption > * { display: block; }
+.chapter-still-attempts wa-button { margin-block-start: auto; align-self: start; }

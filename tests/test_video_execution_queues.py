@@ -415,6 +415,7 @@ def test_generate_video_accepts_stills_and_reuses_existing_animation(tmp_path, m
     namespace = dict(Chapter=object, Tag=Tag, os=os, glob=SimpleNamespace(glob=glob), shutil=shutil, log=Mock(),
         const=SimpleNamespace(FPS=4, LIBRARY_DIR=str(tmp_path)), redis=SimpleNamespace(Redis=Mock()),
         images=SimpleNamespace(generate_metadata_from_text=Mock()),
+        directors=SimpleNamespace(of=lambda chapter: SimpleNamespace(complete=Mock())),
         phrases=SimpleNamespace(get_wavfile_filename=lambda *_: str(audio),
                                 wav_pad_to_frame=Mock(), get_wav_duration=lambda _: 1),
         video=SimpleNamespace(render_masterplan_widescreen=render))
@@ -448,11 +449,11 @@ def test_selected_animation_does_not_require_or_prompt_unselected_stills(tmp_pat
     # Stop at the first model boundary; inspect which asset reached it.
     prompt = Mock(side_effect=RuntimeError('model boundary'))
     namespace = dict(Chapter=object, Tag=Tag, os=os, const=SimpleNamespace(LIBRARY_DIR=str(tmp_path)),
-                     images=SimpleNamespace(generate_animation_prompt=prompt))
+                     directors=SimpleNamespace(of=lambda chapter: SimpleNamespace(movement=prompt)))
     cls = load_functions('src/artifact_editor/textoviva/textoviva.py', {'Textoviva'}, namespace)['Textoviva']
     with pytest.raises(RuntimeError, match='model boundary'):
         cls(chapter).generate_missing_animations(regenerate_image_index=1)
-    prompt.assert_called_once_with(chapter=chapter, image_xml=soup.find('image', index='1'))
+    prompt.assert_called_once_with(soup.find('image', index='1'))
     assert 'animation_prompt' not in soup.find('image', index='0').attrs
 
 

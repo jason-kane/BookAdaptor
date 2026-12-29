@@ -48,6 +48,9 @@ def test_genre_context_is_opt_in_and_contains_no_fixed_story_identity():
     assert 'not a required composition' in rules
     assert 'not evidence that an event occurred' in rules
     assert all(word not in rules.casefold() for word in ('casey', 'mudville', 'cooney', 'burrows', 'flynn'))
+    assert GENRES['litrpg'] == 'LitRPG'
+    assert 'LitRPG context' not in rules
+    assert 'LitRPG context' in prompt_guidance(['litrpg'])
     assert set(GENRES) >= {'baseball', 'poetry', 'mystery', 'fantasy'}
 
 

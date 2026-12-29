@@ -1,0 +1,39 @@
+<div class="wa-stack wa-gap-s">
+  <p>The AI writes each chapter from your notes, answers, and beats, one passage at a time. An empty beat gets a suggested plan first. Your own words are never changed.</p>
+  {% if ai.draft_reason %}
+  <wa-callout size="s" variant="neutral"><wa-icon slot="icon" name="circle-info"></wa-icon>{{ ai.draft_reason }}</wa-callout>
+  {% endif %}
+  {% if run %}
+  <wa-callout size="s" variant="{{ 'danger' if run.state == 'failed' else 'neutral' }}">
+    {% if run.state == 'running' %}<wa-spinner slot="icon"></wa-spinner>
+    {% else %}<wa-icon slot="icon" name="{{ 'clock' if run.state == 'queued' else 'circle-exclamation' }}"></wa-icon>{% endif %}
+    <div class="wa-stack wa-gap-xs">
+      <span>{{ run.name }}:
+        {%- if run.state == 'queued' %} waiting for {{ 'its turn' if run.hosted else 'the GPU' }}
+        {%- elif run.state == 'running' %} {% if run.current %}writing {{ run.current }}{% else %}starting{% endif %}
+        {%- else %} stopped{% if run.current %} at {{ run.current }}{% endif %}. {{ run.message }}{% endif %}</span>
+      {% if not run.single %}
+      <progress value="{{ run.done }}" max="{{ run.total }}" aria-label="Passages drafted"></progress>
+      <span class="wa-caption-s">{{ run.done }} of {{ run.total }} passages drafted</span>
+      {% endif %}
+      <div class="wa-cluster wa-gap-2xs">
+        {% if run.state == 'failed' %}
+        {% if not ai.draft_reason %}
+        <wa-button size="s" appearance="outlined" hx-post="{{ base }}/drafts" hx-vals='{"scope": "{{ run.scope }}", "provider": "{{ ai.provider }}"}' hx-swap="none">{{ 'Try again' if run.single else 'Carry on from there' }}</wa-button>
+        {% endif %}
+        <wa-button size="s" appearance="plain" hx-post="{{ base }}/drafts/runs/{{ run.id }}/cancel" hx-swap="none">Dismiss</wa-button>
+        {% else %}
+        <wa-button size="s" appearance="plain" hx-post="{{ base }}/drafts/runs/{{ run.id }}/cancel" hx-swap="none">Stop</wa-button>
+        {% endif %}
+      </div>
+    </div>
+  </wa-callout>
+  {% endif %}
+  {% if done < total and not ai.draft_reason and not (run and (run.state != 'failed' or run.scope == 'all')) %}
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button size="s" variant="brand" hx-post="{{ base }}/drafts" hx-vals='{"scope": "all", "provider": "{{ ai.provider }}"}' hx-swap="none">
+      <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ 'Draft the rest, in order' if done else 'Draft all three chapters' }}</wa-button>
+    <span class="wa-caption-s">{{ 'Hosted: your story text is sent out for each passage.' if ai.hosted else 'Local: this uses the GPU until it’s done.' }}</span>
+  </div>
+  {% endif %}
+</div>

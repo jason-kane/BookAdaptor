@@ -7,7 +7,8 @@ import comfy
 import const
 
 
-def generate_timeline_image(chapter, image_index, force=True, *, on_plural_warning=None):
+def generate_timeline_image(chapter, image_index, force=True, *, on_plural_warning=None, check=True):
+    """Draw one picture. In Video mode both directors see it, unless ``check`` leaves the second look to the caller."""
     from artifact_editor.textoviva.workflow import default_image_workflow
     from artifact_editor.images.selector.htmx import gather_candidate_images
 
@@ -56,6 +57,11 @@ def generate_timeline_image(chapter, image_index, force=True, *, on_plural_warni
         template_environment.update(workflow_inputs(chapter, image))
         image['seed'] = str(template_environment['SEED'])
         extension_signature = source_signature(chapter, image)
+    from artifact_editor import presentation
+    filmed = presentation.is_video(chapter) and not image.has_attr('sequence_parent')
+    if filmed:
+        from artifact_editor import directors
+        directors.of(chapter).before_drawing([image])
     from artifact_editor.chapter.scenes import ensure_scene_reference
     ensure_scene_reference(chapter, image)
     contract = None
@@ -238,15 +244,300 @@ def generate_timeline_image(chapter, image_index, force=True, *, on_plural_warni
         image.attrs.pop('animated_src', None)
     if image.has_attr('sequence_parent'):
         image['extension_source_signature'] = extension_signature
+    if filmed:
+        from artifact_editor.images.still_prompt import final_prompt
+        image['final_prompt'] = final_prompt(template_environment.get('FILENAME_PREFIX', ''))
     chapter.save_image(image)
     from artifact_editor.images.completions import publish_image_completion
     publish_image_completion(chapter, image)
+    if filmed and check:
+        check_stills(chapter, [image_index])
     if image.has_attr('sequence_parent'):
         return image['extension_seed']
 
 
+# The second director: every still in Video mode is looked at after it is drawn and before its clip is made.
+
+MAX_REDRAWS = 3
+SETTLED = ('pass', 'flag', 'unsure', 'held', 'released')
+
+
+def needs_check(chapter, image, *, drawn=False):
+    """Whether the second director still has to look at a picture. ``drawn`` ones have an outdated clip, if any."""
+    from pathlib import Path
+
+    from artifact_editor.images.animation_source import animation_filename
+    from artifact_editor.images.cast_quality import still_state
+    from artifact_editor.images.source import SOURCE_WORKFLOW
+
+    path = chapter.get_image_filename(image)
+    if (not path or not os.path.isfile(path) or image.has_attr('sequence_parent') or image.get('source_image')
+            or image.get('workflow_image_template') == SOURCE_WORKFLOW or still_state(image) in SETTLED):
+        return False
+    folder = Path(const.LIBRARY_DIR) / chapter.get_paragraph_dir(image.find_parent('paragraph')['index'])
+    return drawn or still_state(image) == 'checking' or not animation_filename(image, folder)
+
+
+def check_stills(chapter, indices=None, *, progress=None):
+    """Look at drawn stills, and draw those with a clear mistake again. Other books have no second director.
+
+    Everything waiting is looked at before anything is drawn again, so the GPU changes hands once each round. What was
+    found and drawn is saved on each picture as it happens, so a stopped run goes on where it was.
+    """
+    from artifact_editor import presentation
+    from comfy import workflow_progress
+
+    if not presentation.is_video(chapter):
+        return []
+    report = progress or workflow_progress.get() or (lambda percent, message: None)
+    wanted = None if indices is None else {str(index) for index in indices}
+    waiting = [str(image['index']) for image in chapter.images()
+               if (wanted is None or str(image['index']) in wanted) and needs_check(chapter, image, drawn=wanted is not None)]
+    checked, total, looks = list(waiting), max(1, len(waiting)), 0
+    while waiting:
+        plans = []
+        for number, index in enumerate(waiting, 1):
+            report(min(99, 100 * looks / (total * 2)), f'Second director · [{number}/{len(waiting)}] Checking Image {index}')
+            looks += 1
+            if plan := _look_at(chapter, index):
+                plans.append((index, plan))
+        for number, (index, plan) in enumerate(plans, 1):
+            report(min(99, 100 * looks / (total * 2)), f"Second director · [{number}/{len(plans)}] Image {index} · {plan['says']}")
+            _draw_again(chapter, index, plan)
+        waiting = [index for index, _ in plans]
+    if checked:
+        report(100, told(chapter, checked))
+    return checked
+
+
+def told(chapter, indices):
+    """What the second director decided about some pictures, in a line."""
+    from artifact_editor.images.cast_quality import still_state
+    states = [still_state(image) for image in chapter.images() if str(image['index']) in {str(index) for index in indices}]
+    counts = [(states.count('pass'), 'fine'), (states.count('flag'), 'to look at'), (states.count('unsure'), 'unsure'),
+              (states.count('held'), 'held back')]
+    return f'Second director: {len(indices)} checked · ' + ', '.join(f'{count} {word}' for count, word in counts if count)
+
+
+def _fresh(chapter, index, src=None):
+    """The picture as it is saved now, or None if it is gone or somebody chose another still meanwhile."""
+    chapter.load_xml(force=True)
+    image = chapter.get_image(int(index))
+    from artifact_editor.images.cast_quality import still_state
+    if image is None or (src is not None and (image.get('src') != src or still_state(image) == 'released')):
+        return None
+    return image
+
+
+def _keep(chapter, image, attempts):
+    """Save the verdict and let open pages know. A picture deleted meanwhile stays deleted."""
+    import json
+
+    from artifact_editor.chapter_errors import RecordDeletedError
+    from artifact_editor.images.completions import publish_image_completion
+
+    image['still_attempts'] = json.dumps(attempts, ensure_ascii=False)
+    image['still_checked'] = image['src']
+    image.attrs.setdefault('image_generation_id', uuid.uuid4().hex)
+    try:
+        chapter.save_image(image)
+    except RecordDeletedError:
+        return
+    publish_image_completion(chapter, image)
+
+
+def _look_at(chapter, index):
+    """Judge a still, save that, and return how to draw it again, or None if it stays."""
+    import json
+    from pathlib import Path
+
+    from artifact_editor.images import cast_quality
+
+    image = _fresh(chapter, index)
+    if image is None:
+        return None
+    src, path = image['src'], chapter.get_image_filename(image)
+    try:
+        review = cast_quality.review_still(chapter, image, path)
+    except ValueError as error:  # The model gave no usable answer. That says nothing about the picture.
+        review = {'verdict': 'unsure', 'defects': [], 'act_on': [], 'score': [1, 0, 0], 'contract': None, 'inventory': None,
+                  'reason': f'The check gave no usable answer. {error}'}
+    image = _fresh(chapter, index, src)
+    if image is None:
+        return None
+    attempts = cast_quality.still_attempts(image)
+    entry = next((row for row in attempts if row['file'] == src), None)
+    if entry is None:
+        attempts = [entry := {'file': src, 'seed': image.get('seed', ''), 'how': 'first drawing'}]
+    entry.update(verdict=review['verdict'], reason=review['reason'], score=review['score'],
+                 kinds=sorted({row['kind'] for row in review['act_on']}), found=review['defects'])
+    Path(str(path) + '.still-review.json').write_text(json.dumps(
+        {**review, **{key: entry[key] for key in ('file', 'seed', 'how')}, 'final_prompt': image.get('final_prompt', '')},
+        ensure_ascii=False, indent=2))
+    plan = next_try(review, attempts, image.get('final_prompt', '')) if review['verdict'] == 'fix' else None
+    if plan:
+        image['still_verdict'], image['still_reason'] = 'checking', review['reason']
+        _keep(chapter, image, attempts)
+        return {**plan, 'path': str(Path(path).with_name(plan['from'])) if plan.get('from') else path}
+    best = min(attempts, key=lambda row: row.get('score', [9]))
+    if best['file'] != image['src']:
+        image['src'], image['seed'] = best['file'], str(best.get('seed', ''))
+        image['image_generation_id'] = uuid.uuid4().hex
+    people = set(best['kinds']) & set(cast_quality.PEOPLE)
+    image['still_verdict'] = best['verdict'] if best['verdict'] != 'fix' else 'held' if people else 'flag'
+    image['still_reason'] = best['reason']
+    _keep(chapter, image, attempts)
+    return None
+
+
+def next_try(review, attempts, prompt=''):
+    """How to put a still right, or None to give up. ``attempts`` has every version so far, the newest last."""
+    from artifact_editor.images.cast_quality import PEOPLE, repair_instruction
+
+    now, before = attempts[-1], attempts[:-1]
+    if len(before) >= MAX_REDRAWS:
+        return None
+    people = set(now['kinds']) & set(PEOPLE)
+    if not people and review.get('remedy') and ('wrong_held_object' not in now['kinds'] or before):
+        # Unlike the rest of its scene. The drawing itself is changed, always from the last one that wasn't, and the clip isn't held.
+        whole = next((row['file'] for row in reversed(attempts) if row.get('how') != 'edit' and not set(row['kinds']) & set(PEOPLE)), now['file'])
+        return {'how': 'edit', **review['remedy'], 'from': whole, 'says': 'Matching the other shots of its scene'}
+    if not people:  # Clothes, or something in a hand. One more drawing, then somebody decides, and the clip isn't held.
+        if now.get('how') == 'edit' or any({'wrong_clothes', 'wrong_held_object'} & set(row.get('kinds', [])) for row in before):
+            return None
+        return {'how': 'prompt', 'correction': correction(review, people), 'says': (
+            'Drawing again with the right hands' if 'wrong_held_object' in now['kinds'] else 'Drawing again with the right clothes')}
+    if people <= {'extra_person', 'duplicate_person'} and now.get('how') != 'edit':
+        contract = {'characters': {tag: role for tag, role in review['contract']['characters'].items()
+                                   if any(row.get('character_tag') == tag for row in review['inventory']['subjects'])}}
+        if instruction := repair_instruction(contract, review['inventory']) if contract['characters'] else None:
+            return {'how': 'edit', 'instruction': instruction, 'says': 'Taking out who shouldn’t be there'}
+    if now.get('how') == 'edit' and review.get('older') and people == {'wrong_identity'} and all(
+            row.get('about') == 'age' for row in review['act_on'] if row['kind'] in PEOPLE):
+        return {'how': 'edit', **review['older'], 'says': 'Giving the face its age back'}
+    again = any(people & set(row.get('kinds', [])) for row in before)
+    aged = any(row.get('about') == 'age' for row in review['act_on'])  # Another seed gives the same age. Saying it helps.
+    if aged or again or invites_company(prompt, len(review['contract']['characters'])):
+        return {'how': 'prompt', 'correction': correction(review, people), 'says': 'Drawing again with a clearer prompt'}
+    return {'how': 'seed', 'says': 'Drawing again'}
+
+
+def invites_company(prompt, cast):
+    """Whether the words the image model received ask for more people than the shot has."""
+    import re
+    return cast < 2 and re.search(r'\b(?:seated|background) (?:characters?|figures?|people|persons?)\b|\b(?:crowd|patrons|onlookers|bystanders|'
+                                  r'other people|several people|group of (?:people|men|women))\b', prompt, re.I) is not None
+
+
+def correction(review, people):
+    """What is said to the image model, after everything else has been written."""
+    cast = list(review['contract']['characters'].values())
+    if not people:
+        from artifact_editor.directors.video.people import hands_told
+        kinds = {row['kind'] for row in review['act_on']}
+        wears = [f"{role['name']} wears {role['clothes'].rstrip('.')}." for role in cast if role['clothes']]
+        holds = [hands_told(row) for row in (review.get('facts') or {}).values()]
+        return ' '.join(filter(None, (holds if 'wrong_held_object' in kinds else []) + (wears if 'wrong_clothes' in kinds else [])))
+    if not cast:
+        return 'The place is empty of people.'
+    names = ' and '.join(role['name'] for role in cast)
+    text = (f'Only {names} {"is" if len(cast) == 1 else "are"} in the picture, exactly {len(cast)} '
+            f'{"person" if len(cast) == 1 else "people"} in total, alone in an otherwise unoccupied place.')
+    if people & {'wrong_identity', 'missing_person'}:
+        text += ''.join(f" {role['name']}: {role['description'].split('. ')[0].rstrip('.')}." for role in cast)
+    return text
+
+
+def _draw_again(chapter, index, plan):
+    """Draw another version of a still and select it. The earlier ones stay, and its old clip no longer fits."""
+    import random
+    import time
+
+    from artifact_editor.images.cast_quality import still_attempts
+    from artifact_editor.images.extensions import EXTENSION_WORKFLOW
+    from artifact_editor.images.selector.htmx import gather_candidate_images
+    from artifact_editor.images.still_prompt import final_prompt
+    from artifact_editor.textoviva.workflow import default_image_workflow, image_workflow_name
+    from cpu_queue import TaskCancelled
+
+    image = _fresh(chapter, index)
+    if image is None:
+        return
+    src = image['src']
+    template = image_workflow_name(image.get('workflow_image_template') or default_image_workflow(chapter, const.DEFAULT_IMAGE_TEMPLATE))
+
+    def draw(plan):
+        seed, token = random.SystemRandom().randrange(0, 2**32), uuid.uuid4().hex
+        name = f"{chapter.nice}_img_{int(index)}_{template}{'-edit' if plan['how'] == 'edit' else ''}_{token}"
+        environment = {'SEED': seed, 'FILENAME_PREFIX': name}
+        if plan['how'] == 'edit':
+            environment.update(CAST_REPAIR_IMAGE=plan['path'], PROMPT=plan['instruction'])
+            if plan.get('also'):
+                environment['CAST_REPAIR_ALSO'] = plan['also']
+        elif plan.get('correction'):
+            environment['STILL_CORRECTION'] = plan['correction']
+        comfy.run_workflow_fn(chapter.get_workflow(
+            image, workflow_name=EXTENSION_WORKFLOW if plan['how'] == 'edit' else template, video_index=None,
+            template_environment=environment))
+        made = [path for path in gather_candidate_images(image, chapter) if token in os.path.basename(path)]
+        if not made:
+            raise RuntimeError(f'Image {index} finished without a saved image')
+        return os.path.basename(made[0]), seed, final_prompt(name) or plan.get('instruction', '')
+
+    try:
+        file, seed, prompt = draw(plan)
+    except TaskCancelled:
+        raise
+    except Exception as error:
+        if plan['how'] != 'edit':
+            raise
+        logging.getLogger(__name__).warning('Image %s could not be edited, so it is drawn again: %s', index, error)
+        plan = {'how': 'seed'}
+        file, seed, prompt = draw(plan)
+    image = _fresh(chapter, index, src)
+    if image is None:
+        return
+    attempts = still_attempts(image) + [{'file': file, 'seed': str(seed), 'how': plan['how'],
+                                         'asked': plan.get('instruction') or plan.get('correction', ''), 'kinds': []}]
+    image.attrs.update(src=file, seed=str(seed), final_prompt=prompt, image_generation_id=uuid.uuid4().hex,
+                       still_verdict='checking', animation_invalidated_ns=str(time.time_ns()))
+    image.attrs.pop('animated_src', None)
+    _keep(chapter, image, attempts)
+
+
+def release_still(image, before=None):
+    """Somebody chose this still, so its clip can be made and no check overrules them.
+
+    ``before`` is the still that was selected. A clip made from that one doesn't fit the new one.
+    """
+    import time
+
+    from artifact_editor.images.cast_quality import still_attempts
+    if before and before != image['src'] and still_attempts(image):
+        image['animation_invalidated_ns'] = str(time.time_ns())
+        image.attrs.pop('animated_src', None)
+    image.attrs.update(still_checked=image['src'], still_verdict='released', still_reason='')
+
+
+def queue_timeline_image(chapter, image_index):
+    """Draw one picture in the background, as the Generate button does. Returns the job's id."""
+    import redis
+
+    from task_queue import PRIORITY_QUEUE, enqueue_task
+    from worker_startup import ensure_worker_services
+
+    ensure_worker_services()
+    job_id = uuid.uuid4().hex
+    client = redis.Redis(host=os.environ.get('REDIS_HOST', 'redis'), decode_responses=True)
+    enqueue_task(client, PRIORITY_QUEUE, {
+        'action': 'timeline_image', 'job_id': job_id, 'author': chapter.author.name, 'title': chapter.title,
+        'chapter_number': chapter.number, 'language': chapter.language, 'image_index': int(image_index),
+        'provider': 'comfyui', 'priority': True})
+    return job_id
+
+
 def generate_timeline_metadata(chapter, image_index, progress):
-    from artifact_editor.images import images
+    from artifact_editor import directors
 
     image = chapter.get_image(int(image_index))
     if image is None:
@@ -258,16 +549,12 @@ def generate_timeline_metadata(chapter, image_index, progress):
         gpu_label.set(detail)
         progress(percent, detail)
 
-    images.generate_metadata_from_text(
-        chapter, image, force_all=True, progress=report_detail
-    )
-    report_detail(90, 'Writing illustration description')
-    images.generate_image_description(image, force=True, chapter=chapter)
+    directors.of(chapter).describe(image, report_detail)
     chapter.save_image(image)
 
 
 def generate_timeline_animation_description(chapter, image_index, progress):
-    from artifact_editor.images import images
+    from artifact_editor import directors
     from artifact_editor.images.h3_reference import selected as h3_reference_selected
     from llama_inference import chat_completion
 
@@ -275,8 +562,7 @@ def generate_timeline_animation_description(chapter, image_index, progress):
     if image is None:
         raise ValueError(f"Image {image_index} no longer exists")
     progress(10, f"Image {int(image_index) + 1} · Generating animation description")
-    images.generate_animation_prompt(
-        chapter,
+    directors.of(chapter).movement(
         image,
         force=True,
         prompt_generator=lambda prompt: chat_completion(

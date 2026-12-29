@@ -1,0 +1,35 @@
+<section class="wa-stack wa-gap-s story-fullness" aria-labelledby="story-fullness-title">
+  <div class="wa-split wa-gap-s">
+    <h2 class="wa-heading-m" id="story-fullness-title">How full each {{ shape.word|lower }} is</h2>
+    <span class="wa-cluster wa-gap-s wa-caption-m">
+      <span class="wa-cluster wa-gap-2xs"><span class="story-key story-plot-season"></span>Season plot</span>
+      <span class="wa-cluster wa-gap-2xs"><span class="story-key story-plot-episode"></span>{{ shape.word }} plot</span>
+    </span>
+  </div>
+  <p class="wa-caption-m">Each plot beat counts for a set time (small {{ mins(measure.minutes.small) }}, medium {{ mins(measure.minutes.medium) }}, large {{ mins(measure.minutes.large) }} min), and the total is divided by the {{ shape.minutes }} minutes an {{ shape.word|lower }} has.</p>
+  <div class="story-bars" style="--full: {{ (10000 / scale)|round(2) }}%">
+    <div class="story-bar-row wa-caption-s" aria-hidden="true"><span></span><span class="story-bar-axis"><span>100% ({{ shape.minutes }} min)</span></span></div>
+    <ul class="wa-list-plain">
+    {% for part in measured %}
+      <li><a class="story-bar-row" href="#story-plot-{{ part.number }}" data-story-show="{{ part.number }}">
+        <span class="story-bar-name">{{ part.number }}. {{ names[part.number] or shape.word ~ ' ' ~ part.number }}</span>
+        <span class="story-bar" aria-hidden="true">
+          {% if part.season %}<span class="story-plot-season" style="width: {{ (10000 * part.season / part.running / scale)|round(2) }}%" title="Season plot: {{ mins(part.season) }} min"></span>{% endif %}
+          {% if part.episode %}<span class="story-plot-episode" style="width: {{ (10000 * part.episode / part.running / scale)|round(2) }}%" title="{{ shape.word }} plot: {{ mins(part.episode) }} min"></span>{% endif %}
+        </span>
+        <strong class="story-bar-total">{{ part.percent }}%</strong>
+        <span class="wa-caption-s">{{ part.season_percent }}% season, {{ part.episode_percent }}% {{ shape.word|lower }}</span>
+        <span class="wa-cluster wa-gap-2xs">
+          {% for text in part.labels %}
+          {% if text == 'Comfortable' %}<span class="wa-caption-s">{{ text }}</span>
+          {% else %}<wa-tag size="s" variant="warning"><wa-icon name="{{ {'Thin': 'arrow-down', 'Overstuffed': 'arrow-up'}.get(text, 'scale-unbalanced') }}"></wa-icon>{{ text }}</wa-tag>{% endif %}
+          {% endfor %}
+          {% if part.empty %}<span class="wa-caption-s">{{ part.empty }} of {{ part.scenes|length }} scenes have no plot beats yet</span>{% endif %}
+          {% if part.outdated %}<span class="wa-caption-s">{{ part.outdated }} may be out of date</span>{% endif %}
+        </span>
+      </a></li>
+    {% endfor %}
+    </ul>
+  </div>
+  <p class="wa-caption-s">Under {{ measure.bands.thin }}% is thin and over {{ measure.bands.overstuffed }}% is overstuffed. Lopsided means one side has under {{ measure.bands.lopsided }}% of the plot. A beat that serves both counts half to each. Choose an {{ shape.word|lower }} to see its beats.</p>
+</section>

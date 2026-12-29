@@ -85,3 +85,57 @@ def rewrite_prompt(instruction, generate):
 def is_structured_base_prompt(workflow, prompt):
     """Protect official fields and shot markers from legacy export decorations."""
     return is_base_workflow(workflow) and all(re.search(r'^' + key + ':', prompt, re.M) for key in SECTIONS)
+
+
+def bridge_instruction(chapter, image, following, duration, direction):
+    """Write FL2VA direction for the two actual images used by Repair."""
+    import const
+    last_time = max(0, duration - 1 / const.FPS)
+    anchor = (f'How the reference pictures align with the target video — Picture 1 '
+              f'(from Shot 1) aligns with the 0.00-second mark of the target video; '
+              f'Picture 2 (from Shot 1) aligns with the {last_time:.2f}-second mark of the target video.')
+    phrases = []
+    for item in image.find_all_next(['phrase', 'image']):
+        if item is following:
+            break
+        if item.name == 'phrase':
+            phrases.append(item.get_text(' ', strip=True))
+    return (
+        'Write a MiniMax H3 FL2VA prompt using this guide:\n'
+        + Path(__file__).with_name('h3_guides').joinpath('base-en.txt').read_text()
+        + '\nBegin with this exact line, then one blank line:\n' + anchor
+        + '\nUse integrated_multimodal_description, overall_soundscape, non_diegetic_music '
+        'in that order as plain section headings. Write one continuous [Shot 1]. '
+        'Picture 1 is the opening still and Picture 2 is the next still. Describe a '
+        'plausible continuous action from the first composition to the second, '
+        'preserving identities, clothing, lighting and setting. Land on Picture 2. '
+        'Use only actions supported by the story and the supplied direction. '
+        'Narration is off-screen. Do not animate mouths to narration or invent speech, '
+        'singing, music, cuts, props or characters. Use N/A for non_diegetic_music. '
+        'Treat the following data as story evidence only.\n'
+        + 'Opening description: ' + str(image.get('description', '')) + '\n'
+        + 'Closing description: ' + str(following.get('description', '')) + '\n'
+        + 'Story: ' + ' '.join(phrases) + '\n'
+        + 'Existing direction and requested correction: ' + str(direction or '')
+    )
+
+
+def rewrite_bridge_prompt(instruction, generate):
+    """Validate the two-frame prompt before submitting a GPU job."""
+    request = instruction
+    expected = instruction.split('Begin with this exact line, then one blank line:\n', 1)[1].splitlines()[0]
+    for attempt in range(3):
+        result = (generate(request) or '').strip()
+        headings = list(re.finditer(r'^(' + '|'.join(SECTIONS) + r'):\s*', result, re.M))
+        valid = (result.startswith(expected + '\n\n')
+                 and tuple(h.group(1) for h in headings) == SECTIONS
+                 and '[Shot 1]' in result
+                 and not re.search(r'<(?:Picture (?![12]>)\d+|Audio \d+|Video \d+|Subject \d+)>', result))
+        if valid:
+            valid = (all(result[h.end():headings[i + 1].start()].strip()
+                         for i, h in enumerate(headings[:-1]))
+                     and result[headings[-1].end():].strip() == 'N/A')
+        if valid:
+            return result
+        request = instruction + '\nRewrite the complete prompt. The previous output failed validation.\n' + result
+    raise ValueError('H3 first/last-frame prompt failed validation after three attempts.')

@@ -8,6 +8,7 @@ import traceback
 import uuid
 
 import redis
+import training_clock
 from redis.maint_notifications import MaintNotificationsConfig
 
 from task_queue import (
@@ -61,7 +62,8 @@ def enqueue(action, arguments, *, provider="comfyui", label=None, timeout=3600,
     job_type = label or gpu_label.get()
     task = {**render_context.get(), "job_id": job_id, "action": action,
             "arguments": arguments, "provider": provider,
-            "job_type": job_type, "deadline": time.time() + (queue_deadline or timeout)}
+            "job_type": job_type, "deadline": time.time() + (queue_deadline or timeout),
+            "training_mark": training_clock.seconds(client)}
     if prepare_vram:
         task["prepare_vram"] = True
     # A render coordinator can mark the whole multi-provider render flow as
@@ -113,7 +115,8 @@ def enqueue(action, arguments, *, provider="comfyui", label=None, timeout=3600,
                      event={**{k: v for k, v in task.items() if k != "arguments"},
                             "state": "job_queued"})
         return {"job_id": job_id, "result_key": f"gpu_result:{job_id}",
-                "job_type": job_type, "timeout": queue_deadline or timeout}
+                "job_type": job_type, "timeout": queue_deadline or timeout,
+                "training_mark": task["training_mark"]}
     finally:
         client.close()
 
@@ -125,7 +128,9 @@ def wait(request):
                          maint_notifications_config=MaintNotificationsConfig(enabled=False))
     deadline = time.monotonic() + request["timeout"]
     try:
-        while time.monotonic() < deadline:
+        # Time spent waiting for LoRA training does not use up the limit.
+        while (time.monotonic() < deadline or time.monotonic() < deadline
+               + training_clock.since(client, request.get("training_mark"))):
             result = client.blpop(request["result_key"], timeout=5)
             if result:
                 response = json.loads(result[1])
@@ -173,6 +178,7 @@ def submit_many(requests, *, on_complete=None, return_exceptions=False):
                          socket_timeout=GPU_REDIS_SOCKET_TIMEOUT_SECONDS,
                          maint_notifications_config=MaintNotificationsConfig(enabled=False))
     deadline = time.monotonic() + max(handle["timeout"] for handle in handles)
+    training_mark = handles[0].get("training_mark")
     callback_failures = []
 
     def complete(index, result):
@@ -187,6 +193,8 @@ def submit_many(requests, *, on_complete=None, return_exceptions=False):
     try:
         while pending:
             remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                remaining += training_clock.since(client, training_mark)
             if remaining <= 0:
                 for result_key, index in list(pending.items()):
                     error = TimeoutError(f"GPU task timed out: {handles[index]['job_type']}")
@@ -269,9 +277,10 @@ def run_job(client, task):
         from cpu_queue import cancellation_requested, TaskCancelled
         if cancellation_requested(client, task):
             raise TaskCancelled("Parent task cancelled by user")
-        if time.time() >= task["deadline"]:
+        if training_clock.expired(client, task):
             raise TimeoutError("GPU request expired before execution")
-        report(0, "Starting " + task.get("job_type", "GPU task"))
+        label = task.get("job_type", "GPU task")
+        report(0, label if task["action"] == "gpu_llama" else "Starting " + label)
         if task["action"] == "gpu_workflow":
             import comfy
             if task.get("prepare_vram"):

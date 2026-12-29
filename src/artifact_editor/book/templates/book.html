@@ -9,14 +9,17 @@
 <script defer src="{{ url_for('static', filename='js/book-source-upload.js', v='1') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-tabs.js', v='3') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-character-references.js', v='1') }}"></script>
-<script src="{{ url_for('static', filename='js/characters.js', v='8') }}"></script>
+<script src="{{ url_for('static', filename='js/characters.js', v='10') }}"></script>
+<script defer src="{{ url_for('static', filename='js/character-lora.js', v='25') }}"></script>
+<script defer src="{{ url_for('static', filename='js/book-character-queues.js', v='2') }}"></script>
 <script defer src="{{ url_for('static', filename='js/library-storage.js', v='5') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-lora-training.js', v='websocket-1') }}"></script>
 <script defer src="{{ url_for('static', filename='js/book-source-timings.js', v='websocket-3') }}"></script>
-<script type="module" src="{{ url_for('static', filename='js/book-pages.js', v='8') }}"></script>
+<script type="module" src="{{ url_for('static', filename='js/book-pages.js', v='9') }}"></script>
 {% endblock %}
 
 {% block styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='styles/book-character-queues.css', v='2') }}">
 <style>
     #book-cover {
         display: grid;
@@ -138,9 +141,19 @@
 {% endblock %}
 
 {% block body %}
+<div id="book-character-queues-home" hidden>
+    <div id="book-character-queues" aria-label="Character training output">
+        <section class="character-training-output" aria-label="Train task output">
+            <h3>Train output</h3>
+            <p data-training-output-status role="status">No training run yet.</p>
+            <pre data-training-output tabindex="0" aria-label="Training log" hidden></pre>
+        </section>
+    </div>
+</div>
 
 <h2>{{ pretty_title }}</h2>
 <h3>By <i>{{author.pretty_name}}</i></h3>
+{% if book.config.get('story_id') %}<p><a href="/story-builder/{{ book.config.get('story_id')|urlencode }}/">Open in StoryBuilder</a></p>{% endif %}
 <section id="book-storage" aria-label="Book location" data-storage-available="{{ 'true' if storage_available else 'false' }}" data-shelf-available="{{ 'true' if shelf_available else 'false' }}" data-transfer-websocket="{{ websocket_url('/library-transfers-ws') }}" data-transfer-complete-url="{{ url_for('library.library') }}">
     <div class="library-book" data-author="{{ author.name }}" data-title="{{ title }}" data-location="{{ book_location }}" data-transfer-state="{{ storage_transfer.get('state', '') }}" data-location-url="{{ url_for('library.move_book', author=author.name, title=title) }}">
         <p>Location: {{ book_location|title }}{% if book_location == 'shelf' %} · Read/write{% endif %}</p>
@@ -200,7 +213,7 @@
     <wa-tab-panel name="{{ panel }}">
         <h3>{{ label }}</h3>
         <p>{% if kind == 'book_page' %}Copied into the Book Page section when a chapter is imported.{% else %}Use &lt;CHAPTER TITLE&gt; and &lt;CHAPTER NUMBER&gt;. These expand for each chapter before import.{% endif %}</p>
-        <p>Template changes apply on the next chapter import. Editing a copied section in Text makes that section independent of the template.</p>
+        <p>To apply the saved template to an existing chapter, open its Text actions and choose <strong>Regenerate {{ 'Book Page' if kind == 'book_page' else 'Chapter Page' }}</strong>. Editing a copied section in Text makes that section independent of the template.</p>
         <div class="book-page-template" data-save-url="{{ url_for('library.book.save_page_template', author=author.name, title=title, kind=kind) }}">
             {% if kind == 'chapter_page' %}
             <wa-checkbox class="disable-chapter-page" {% if book.config.get('disable_chapter_page', false) %}checked{% endif %}>Disable chapter page</wa-checkbox>
@@ -219,6 +232,16 @@
              data-video-url="{{ url_for('library.book.book_textoviva_video', author=author.name, title=title) }}">
             <h3>Textoviva</h3>
             <p>Create one video with all {{ textoviva_status.count }} chapters in order. Chapter one stays intact; later chapters omit Book Page sections. Existing chapter frames and narration are reused; later updates replace only changed chapter segments.</p>
+            <div class="wa-cluster">
+                <wa-select id="book-video-transition" label="Chapter Transitions" value="{{ textoviva_transition.mode }}">
+                    <wa-option value="cut">Cut</wa-option>
+                    <wa-option value="fade">Fade</wa-option>
+                </wa-select>
+                <div id="book-video-fade-settings" {% if textoviva_transition.mode != 'fade' %}hidden{% endif %}>
+                    <wa-input id="book-video-fade-duration" type="number" step="any" label="Transition duration (seconds)"
+                              hint="Split equally between fade out and fade in." value="{{ textoviva_transition.duration }}"></wa-input>
+                </div>
+            </div>
             <wa-button id="create-book-video" variant="brand" {% if not textoviva_status.enabled %}disabled{% endif %}>Create book video</wa-button>
             <p id="book-video-chapter-updates" role="status" aria-live="polite">Checking chapter updates…</p>
             <p id="book-textoviva-status" role="status" aria-live="polite"></p>
@@ -231,7 +254,9 @@
     <wa-tab-panel name="characters">
         <div id="book-characters-loader"
             hx-get="{{ url_for('library.book.characters_panel', author=author.name, title=title) }}"
-            hx-trigger="book-characters:load queue:none" hx-swap="outerHTML">
+            hx-trigger="book-characters:load, intersect once" hx-sync="this:drop" hx-swap="outerHTML"
+            hx-on::response-error="this.querySelector('[role=status]').textContent = 'Characters failed to load (HTTP ' + event.detail.xhr.status + '). Reload to try again.'"
+            hx-on::send-error="this.querySelector('[role=status]').textContent = 'Characters failed to load: connection error. Reload to try again.'">
             <p role="status">Loading characters…</p>
         </div>
     </wa-tab-panel>

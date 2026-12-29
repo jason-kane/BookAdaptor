@@ -7,7 +7,8 @@
       <wa-card class="author-book" data-series="{{ book.series }}" data-title="{{ book.title }}" data-year="{{ book.publication_year }}" data-date="{{ book.publication_date }}" data-processed="{{ 'true' if book.processed else 'false' }}">
         <a href="{{ url_for('library.book.table_of_contents', author=author.name, title=book.title) }}">
           <img loading="lazy" src="{{ url_for('library.book_cover', author=author.name, title=book.title) }}" alt="Cover of {{ book.title }}">
-          <h4>{{ book.title }}</h4>
+          <h4>{{ book.shown_title }}</h4>
+          {% if book.shown_title != book.title %}<small>Folder: {{ book.title }}</small>{% endif %}
         </a>
         <p class="publication-date">{{ book.publication_date or book.publication_year or 'Publication date unknown' }}</p>
         <a class="series-source" {% if book.series_source %}href="{{ book.series_source }}"{% else %}hidden{% endif %} target="_blank" rel="noopener noreferrer">Series source</a>

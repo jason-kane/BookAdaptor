@@ -89,7 +89,7 @@ def run_job(client, task):
         wizard.save(book, draft)
     pending = [item for item in draft['images'] if (item['id'] in task['image_ids'] if task.get('image_ids') else wizard.needs_caption(item, draft['trigger']))]
     try:
-        report_progress(client, task, 'running', 0, f'Generating captions: 0/{len(pending)}')
+        report_progress(client, task, 'running', 0, f'[0/{len(pending)}] Generating captions')
         for start in range(0, len(pending), 3):
             with training.locked(book, draft_id):
                 current = wizard.load(book, draft_id)
@@ -130,7 +130,7 @@ def run_job(client, task):
                 wizard.save(book, current)
             done = min(start + 3, len(pending))
             report_progress(client, task, 'running', round(100 * done / max(1, len(pending))),
-                            f'Generating captions: {done}/{len(pending)}')
+                            f'[{done}/{len(pending)}] Generating captions')
             if errors:
                 raise RuntimeError('Some images could not be captioned. Retry to process the remaining images. ' + errors[0])
         with training.locked(book, draft_id):

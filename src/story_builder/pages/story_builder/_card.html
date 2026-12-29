@@ -1,0 +1,28 @@
+<a class="story-card" data-state="{{ card.state }}" id="{{ card.id }}-link" href="{{ base }}/items/{{ card.ref }}"
+   hx-get="{{ base }}/items/{{ card.ref }}" hx-target="#story-editor-body" data-story-edit>
+  <span class="wa-split wa-gap-xs">
+    <strong>{{ card.label }}</strong>
+    <wa-tag size="s" variant="{{ card.variant }}" appearance="{{ 'outlined' if card.state == 'missing' else 'filled' }}">{{ card.state_label }}</wa-tag>
+  </span>
+  {% if card.name %}<span class="wa-heading-s">{{ card.name }}</span>{% endif %}
+  {% if card.value %}<span class="story-card-text">{{ card.value }}</span>
+  {% elif card.waiting %}<span class="wa-caption-m">Left to the AI</span>
+  {% elif not card.name %}<span class="wa-caption-m">Select to write this yourself</span>{% endif %}
+  {% if card.due %}<span class="wa-caption-s">{{ card.due }}</span>{% endif %}
+  {% if card.told_from %}<span class="wa-caption-s">Told from {{ card.told_from }}{% if card.told_from_state == 'suggested' %} (suggested){% endif %}</span>{% endif %}
+  {# Live updates use these pages too, and may still run the code from before a card had jokes. #}
+  {% if card.get('gag') %}<span class="wa-caption-s">Visual gag{% if card.gag_state == 'suggested' %} (suggested){% endif %}: {{ card.gag }}</span>{% endif %}
+  {% if card.get('jokes') %}<span class="wa-caption-s">Jokes{% if card.jokes_state == 'suggested' %} (suggested){% endif %}:
+    {%- for name, part in card.jokes %} {{ name }}, {{ part }}{{ ';' if not loop.last }}{% endfor %}</span>{% endif %}
+  {% if card.get('no_joke') %}<span class="wa-caption-s">No joke yet</span>{% endif %}
+  {% if card.get('always') %}<span class="wa-caption-s">Happens every time</span>{% endif %}
+  {% if card.get('used') %}<span class="wa-caption-s">{{ card.used }}</span>{% endif %}
+  {% if card.linked %}<span class="wa-caption-s">With {{ card.linked|join(', ') }}</span>{% endif %}
+  {% if card.words or card.by_ai %}
+  <span class="wa-caption-s">
+    {%- if card.words %}{{ '{:,}'.format(card.words) }} words · {{ minutes(card.words) }} min{% if card.inside %} (within {{ card.inside }}){% endif %}{% endif %}
+    {%- if card.words and card.by_ai %} · {% endif %}
+    {%- if card.by_ai %}AI wrote it, you kept it{% endif -%}
+  </span>
+  {% endif %}
+</a>

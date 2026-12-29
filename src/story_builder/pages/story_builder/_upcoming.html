@@ -1,0 +1,12 @@
+{# The first part with a scene still to draft, as text, or nothing. #}
+{% macro upcoming(story, shape) -%}
+{%- set found = namespace(number='') -%}
+{%- for number in shape.parts -%}
+{%- for passage in shape.in_part(number) -%}
+{%- for beat in story.beats if beat.key == passage.key and not (beat.drafts and beat.drafts[-1].text and (not shape.script|default(none) or beat.drafts[-1].script is not none)) -%}
+{%- if not found.number -%}{%- set found.number = number|string -%}{%- endif -%}
+{%- endfor -%}
+{%- endfor -%}
+{%- endfor -%}
+{{ found.number }}
+{%- endmacro %}

@@ -49,8 +49,9 @@
             const control = button(action);
             if (!control) return;
             const state = status.dataset.videoState;
-            if (!['complete', 'failed', 'cancelled'].includes(state) || terminal.has(status.dataset.videoJob)) return;
-            if (JSON.parse(control.getAttribute('hx-vals')).job_id !== status.dataset.videoJob) return;
+            if (!['complete', 'failed', 'cancelled', 'paused'].includes(state) || terminal.has(status.dataset.videoJob)) return;
+            const normalize = id => String(id).replaceAll('-', '');
+            if (normalize(JSON.parse(control.getAttribute('hx-vals')).job_id) !== normalize(status.dataset.videoJob)) return;
             if (state === 'complete') disableBoth(false);
             terminal.add(status.dataset.videoJob);
             control.disabled = false;

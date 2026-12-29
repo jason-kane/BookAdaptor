@@ -11,6 +11,7 @@ def test_styler_page_exposes_prompt_picker_search_and_queue(styler_ui):
     assert soup.select_one('select[name="base_style_prompt"] option[selected]')['value'] == 'kid_friendly'
     assert soup.select_one('#styler-job-queue')
     assert soup.select_one('[data-styler-search]')
+    assert soup.select_one('[data-topic-build] + [data-clear-styler-queue]')
     ui.backfill.stop.assert_called_once_with(ui.store.r)
     ui.jobs.clear_queued_samples.assert_called_once_with(ui.store.r)
 
@@ -85,6 +86,14 @@ def test_target_card_and_navigation_preserve_selected_prompt(styler_ui):
     response = ui.client.get('/styles/target_card?style=ink&tag=pen')
     assert response.status_code == 200 and 'Ink card' in response.text
     ui.style.as_card.assert_called_once_with(tag='pen', oob=False)
+
+
+def test_gpu_target_page_preserves_pending_samples_and_backfill(styler_ui):
+    response = styler_ui.client.get('/styles/?queue_target=ink&base_style_prompt=kid_friendly')
+    assert response.status_code == 200
+    assert b'styler-topic-picker.js?v=' in response.data
+    styler_ui.backfill.stop.assert_not_called()
+    styler_ui.jobs.clear_queued_samples.assert_not_called()
 
 
 @pytest.mark.parametrize('url', ['/styles/find_target', '/styles/target_card?style=ink'])

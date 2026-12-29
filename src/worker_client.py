@@ -22,12 +22,11 @@ def worker_task_context(**fields):
 
 
 def sentence_task_label(chapter_number=None, text_block=None, text_blocks=None):
-    """Describe which chapter and input block sentence detection is processing."""
-    chapter = f'chapter {chapter_number}' if chapter_number is not None else 'chapter text'
-    label = f'Splitting {chapter} into sentences'
+    """Show input-block progress, or the chapter when block counts are unknown."""
     if text_block is not None and text_blocks is not None:
-        label += f' · block {text_block} of {text_blocks}'
-    return label
+        return f'[{text_block}/{text_blocks}] Per sentence...'
+    chapter = f'chapter {chapter_number}' if chapter_number is not None else 'chapter text'
+    return f'Splitting {chapter} into sentences'
 
 
 def call_worker(operation, **arguments):
@@ -66,6 +65,7 @@ def call_worker_via_queue(operation, arguments):
     from cpu_queue import connection, cancellation_requested, TaskCancelled
     from gpu_tasks import render_context
     from task_queue import VIDEO_QUEUE, enqueue_task
+    import training_clock
 
     client = connection()
     job_id = uuid.uuid4().hex
@@ -74,12 +74,13 @@ def call_worker_via_queue(operation, arguments):
     context = _task_context.get()
     task = {**render_context.get(), **context, "job_id": job_id,
             "action": "worker_rpc", "operation": operation,
-            "arguments": arguments, "deadline": deadline}
+            "arguments": arguments, "deadline": deadline,
+            "training_mark": training_clock.seconds(client)}
     if operation == "sentences":
         task["job_type"] = sentence_task_label(**context)
     try:
         enqueue_task(client, VIDEO_QUEUE, task)
-        while time.time() < deadline:
+        while not training_clock.expired(client, task):
             if cancellation_requested(client, task):
                 raise TaskCancelled("Parent task cancelled by user")
             response = client.blpop(result_key, timeout=5)

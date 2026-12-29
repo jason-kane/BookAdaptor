@@ -24,8 +24,13 @@ def normalize_chapter_identity(value):
     return identity
 
 
+def image_url(author, title, chapter_number, language, height, index):
+    """Address a chapter image, whatever characters the names hold."""
+    parts = (author, title, chapter_number, language, "images", height, f"{index}.png")
+    return "/library/" + "/".join(quote(str(part), safe="") for part in parts)
+
+
 def completed_image(identity, image_index, generation_id):
-    author, title, language = (quote(identity[key], safe="") for key in ("author", "title", "language"))
     index = int(image_index)
     if index < 0 or not isinstance(generation_id, str) or not generation_id:
         raise ValueError("Invalid generated image identity")
@@ -33,8 +38,8 @@ def completed_image(identity, image_index, generation_id):
         "id": generation_id,
         "index": index,
         "url": (
-            f"/library/{author}/{title}/{identity['chapter_number']}/{language}/images/640/{index}.png?"
-            + urlencode({"v": generation_id})
+            image_url(identity["author"], identity["title"], identity["chapter_number"], identity["language"], 640, index)
+            + "?" + urlencode({"v": generation_id})
         ),
     }
 
@@ -94,6 +99,9 @@ def publish_image_completion(chapter, image, client=None):
             "state": "chapter_image_complete", **identity,
             "image": completed_image(identity, image["index"], image["image_generation_id"]),
         }
+        from artifact_editor.images.cast_quality import still_note
+        if note := still_note(image):
+            payload["image"]["note"] = note
         from artifact_editor.library.book_size import mark_dirty
         mark_dirty(client, identity['author'], identity['title'])
         client.publish(CHAPTER_IMAGE_EVENTS, json.dumps(payload))

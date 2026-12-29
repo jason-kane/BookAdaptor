@@ -62,7 +62,7 @@ def templates(book):
 def expand(delta, chapter):
     """Replace macros even when Quill split a token across formatting runs."""
     result = deepcopy(delta)
-    title = chapter.chapter_title
+    title = chapter.chapter_title or ''
     # The default title is already represented by the chapter number line.
     if title == f'Chapter {chapter.number}':
         title = ''
@@ -96,6 +96,8 @@ def template_section(kind, book, chapter):
 
 def enabled_pages(book, chapter):
     """Respect the book's page switch and intentionally blank templates."""
+    if chapter.config.get('story_script'):
+        return []
     return [kind for kind in ('book_page', 'chapter_page')
             if not (kind == 'chapter_page' and book.config.get('disable_chapter_page', False))
             and any(op['insert'].strip()
@@ -219,6 +221,8 @@ def prepare_sections(chapter, sections=None, delta=None):
     """Initialize legacy text once; refresh only copies explicitly tied to templates."""
     book = book_for(chapter)
     page_kinds = enabled_pages(book, chapter)
+    if sections is not None and chapter.config.get('story_script'):
+        sections = [s for s in sections if s.get('section_type', 'chapter_text') == 'chapter_text']
     if sections is not None and book.config.get('disable_chapter_page', False):
         sections = [s for s in sections if s.get('section_type') != 'chapter_page']
     if sections is not None:
@@ -346,7 +350,7 @@ def sections_snapshot(chapter):
         return load_sections(chapter), sections_revision(chapter)
 
 
-def save_sections(chapter, sections, expected_revision):
+def save_sections(chapter, sections, expected_revision, *, update_timeline=None):
     """A stale editor may not replace newer authoritative sections."""
     from filelock import FileLock
     import uuid
@@ -356,10 +360,21 @@ def save_sections(chapter, sections, expected_revision):
     with FileLock(str(path) + '.lock'):
         if not expected_revision or expected_revision != sections_revision(chapter):
             raise SectionsChangedError('Text sections changed elsewhere. Reload the chapter before saving text or changing phrase boundaries.')
+        previous = path.read_bytes() if update_timeline is not None and path.is_file() else None
         temporary = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
         try:
             temporary.write_text(json.dumps(sections, ensure_ascii=False, indent=2), encoding='utf-8')
             temporary.replace(path)
+            if update_timeline is not None:
+                try:
+                    update_timeline()
+                except Exception:
+                    if previous is None:
+                        path.unlink()
+                    else:
+                        temporary.write_bytes(previous)
+                        temporary.replace(path)
+                    raise
         finally:
             temporary.unlink(missing_ok=True)
         return sections_revision(chapter)

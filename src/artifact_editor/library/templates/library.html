@@ -108,7 +108,8 @@ body:has(.library-page) > .wa-stack > .wa-split { flex-wrap: wrap; gap: .75rem 1
             {% if book.location != 'storage' and not book.conflict %}
             <a href="{{ url_for('library.book.table_of_contents', author=author.name, title=book.title) }}">
             {% else %}<div class="library-book-heading">{% endif %}
-              <h4>{{ book.title }}</h4>
+              <h4>{{ book.shown_title }}</h4>
+              {% if book.shown_title != book.title %}<small>Folder: {{ book.title }}</small>{% endif %}
             {% if book.location != 'storage' and not book.conflict %}</a>{% else %}</div>{% endif %}
             {% if book.publication_date or book.publication_year %}<p>{{ book.publication_date or book.publication_year }}</p>{% endif %}
             <wa-badge class="library-book-size" title="Approximate disk usage" appearance="filled" variant="neutral">On disk {{ book.disk_size }}</wa-badge>

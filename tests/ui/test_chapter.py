@@ -30,6 +30,41 @@ def test_title_edit_is_saved(chapter_ui):
     chapter_ui.chapter.set_chapter_title.assert_called_once_with('The Door')
 
 
+@pytest.mark.parametrize('kind,key,text,expected', [
+    ('book_page', 'title_page_delta', 'The Book\n', 'The Book\n'),
+    ('chapter_page', 'chapter_page_delta', '<CHAPTER NUMBER>. <CHAPTER TITLE>\n', '1. Chapter One\n'),
+])
+def test_page_regeneration_loads_saved_template(chapter_ui, monkeypatch, kind, key, text, expected):
+    from artifact_editor.book import pages
+
+    book = pages.book_for(chapter_ui.chapter)
+    book.config[key] = {'ops': [{'insert': text, 'attributes': {'bold': True}}]}
+    monkeypatch.setattr(pages, 'book_for', lambda chapter: book)
+    response = chapter_ui.client.get(f'/chapter/sections/page-template/{kind}')
+    assert response.status_code == 200
+    assert response.headers['Cache-Control'] == 'no-store'
+    assert response.json == {
+        'section_type': kind, 'template': kind, 'typesetting_method': 'plain',
+        'ops': [{'insert': expected, 'attributes': {'bold': True}}],
+    }
+    assert not list(chapter_ui.root.rglob('chapter.sections.json'))
+
+
+@pytest.mark.parametrize('config', [
+    {'disable_chapter_page': True},
+    {'chapter_page_delta': {'ops': []}},
+])
+def test_page_regeneration_respects_unavailable_templates(chapter_ui, monkeypatch, config):
+    from artifact_editor.book import pages
+
+    book = pages.book_for(chapter_ui.chapter)
+    book.config['chapter_page_delta'] = {'ops': [{'insert': '<CHAPTER TITLE>\n'}]}
+    book.config.update(config)
+    monkeypatch.setattr(pages, 'book_for', lambda chapter: book)
+    assert chapter_ui.client.get('/chapter/sections/page-template/chapter_page').status_code == 422
+    assert chapter_ui.client.get('/chapter/sections/page-template/chapter_text').status_code == 404
+
+
 @pytest.mark.parametrize('field', ['mood', 'theme'])
 def test_mood_and_theme_manual_edits_persist(chapter_ui, field):
     ui = chapter_ui

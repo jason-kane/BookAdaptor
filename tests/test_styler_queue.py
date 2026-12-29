@@ -41,7 +41,7 @@ def job(identity, action='styler_sample', **extra):
 
 def test_active_animation_entry_recovers_image_number_from_saved_workflow():
     entry = queue_functions()['styler_queue_entry'](job('animation', 'gpu_workflow',
-        job_type='Step 11/12: Generating missing animations', chapter_number=32,
+        job_type='[11/12] Generating missing animations', chapter_number=32,
         arguments={'workflow': {'nodes': [{'title': 'FILENAME_PREFIX',
                     'widgets_values': ['aeso-fabl-032_img_12_h3turbo_00']}]}}))
     assert entry['image_index'] == 12
@@ -49,7 +49,7 @@ def test_active_animation_entry_recovers_image_number_from_saved_workflow():
 
 
 def test_snapshot_worker_order_priority_model_interactive_scan_background():
-    # Video work is LPUSH/BRPOP FIFO; priority tags and background tags use LPOP.
+    # Video and priority work are FIFO. Background tags use LPOP.
     client = client_with_queues(
         priority=[job('urgent', 'styler_tag_sample')],
         video=[job('background', background_category='LOST'), job('scan', 'styler_scan_image_tags'),
@@ -61,6 +61,17 @@ def test_snapshot_worker_order_priority_model_interactive_scan_background():
     assert snapshot['running']['job_id'] == 'running'
     assert snapshot['queue_count'] == 7
     assert snapshot['overflow_count'] == 0
+
+
+def test_new_priority_jobs_follow_older_jobs_even_across_providers():
+    client = client_with_queues(
+        priority=[job('new-score', 'gpu_llama', provider='llama_context'),
+                  job('older-caption', 'gpu_llama', provider='llama')])
+    original_get = client.get.side_effect
+    client.get.side_effect = lambda key: (
+        'llama_context' if key == 'gpu:active-service' else original_get(key))
+    snapshot = queue_functions()['styler_queue_snapshot'](client, 'priority', 'tags')
+    assert [item['job_id'] for item in snapshot['jobs']] == ['older-caption', 'new-score']
 
 
 def test_snapshot_counts_deduplication_and_progress_identity():
@@ -161,6 +172,39 @@ def test_history_lua_on_redis(monkeypatch):
         client.delete(key, key + ':failed')
 
 
+@pytest.mark.skipif(not os.environ.get('QUEUE_TEST_REDIS_URL'), reason='requires Redis')
+def test_clear_styler_queue_preserves_running_and_other_gpu_jobs():
+    import redis
+    import uuid
+    from styler.jobs import remove_queued_styler_tasks
+
+    prefix = f'test:clear-styler:{uuid.uuid4().hex}'
+    queues = tuple(f'{prefix}:{name}' for name in ('priority', 'video', 'tag', 'idle'))
+    running_key = f'{prefix}:running'
+    client = redis.Redis.from_url(os.environ['QUEUE_TEST_REDIS_URL'], decode_responses=True)
+    priority, video, tags, idle = queues
+    before = json.dumps(job('chapter-a', 'gpu_workflow'))
+    after = json.dumps(job('chapter-b', 'gpu_llama'))
+    active = json.dumps(job('running'))
+    metadata = json.dumps(job('stockpile', 'stockpile_image_metadata'))
+    try:
+        client.rpush(priority, json.dumps(job('promoted', 'styler_tag_group')))
+        client.rpush(video, before, json.dumps(job('sample')), active, after, 'invalid JSON')
+        client.rpush(tags, json.dumps(job('tag', 'styler_tag_sample')))
+        client.rpush(idle, metadata, json.dumps(job('topic', 'styler_topic_taxonomy_rebuild')), metadata)
+        client.set(running_key, active)
+
+        removed = remove_queued_styler_tasks(client, queues, running_key)
+        assert {item['job_id'] for item in removed} == {'promoted', 'sample', 'tag', 'stockpile', 'topic'}
+        assert len(removed) == 5
+        assert client.lrange(video, 0, -1) == [before, active, after, 'invalid JSON']
+        assert all(client.llen(queue) == 0 for queue in (priority, tags, idle))
+        assert client.get(running_key) == active
+        assert remove_queued_styler_tasks(client, queues, running_key) == []
+    finally:
+        client.delete(*queues, running_key)
+
+
 def test_running_progress_triggers_plan_for_an_unrequested_job(monkeypatch):
     import cpu_queue
     import itertools
@@ -171,7 +215,7 @@ def test_running_progress_triggers_plan_for_an_unrequested_job(monkeypatch):
     client = Mock()
     monkeypatch.setattr(cpu_queue, 'snapshot', lambda _: {'state': 'cpu_queue_plan'})
     pubsub = client.pubsub.return_value
-    pubsub.get_message.side_effect = [dict(type='message', data=json.dumps(dict(job_id='other-page-job', state='running', percent=62))), None]
+    pubsub.get_message.side_effect = [dict(type='message', channel='video_events', data=json.dumps(dict(job_id='other-page-job', state='running', percent=62))), None]
     ws = Mock()
     ws.receive.side_effect = [None, StopIteration]
     snapshot = Mock(side_effect=[dict(running=dict(job_id='other-page-job', percent=10)),
@@ -386,7 +430,7 @@ def test_dedicated_lora_trainer_appears_in_shared_gpu_snapshot(monkeypatch):
     from artifact_editor.book import lora_training
     row = dict(job_id='training', action='lora_training', job_type='Training LoRA',
                filename='Denslow', provider='none', externally_managed=True,
-               state='running', percent=50, message='Training LoRA: 1500/3000 steps', priority=False)
+               state='running', percent=50, message='[1,500/3,000] Training LoRA', priority=False)
     monkeypatch.setattr(lora_training, 'queue_entries', lambda: [dict(row)])
     functions = queue_functions()
     functions.update(GPU_SWITCH_REQUEST_KEY='gpu-switch', _pending_gpu_switch_id=lambda *args, **kwargs: None)
@@ -403,10 +447,10 @@ def test_dedicated_lora_trainer_appears_in_shared_gpu_snapshot(monkeypatch):
 def test_worker_owned_task_cannot_remain_queued_from_submission_payload():
     client = client_with_queues(running=job('character-fill', 'character_image',
         state='queued', message='Queued to fill missing images', percent=0))
-    client.hgetall.return_value = {'state':'running', 'percent':'95', 'message':'Filling LoRA image 20/20'}
+    client.hgetall.return_value = {'state':'running', 'percent':'95', 'message':'[20/20] Filling LoRA image'}
     running = queue_functions()['styler_queue_snapshot'](client, 'priority', 'tags')['running']
     assert running['state'] == 'running'
-    assert running['message'] == 'Filling LoRA image 20/20'
+    assert running['message'] == '[20/20] Filling LoRA image'
     assert float(running['percent']) == 95
 
 

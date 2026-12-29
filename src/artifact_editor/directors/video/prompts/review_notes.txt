@@ -1,0 +1,4 @@
+Each shot also has a NOTE on every person in it, and the STILL PROMPT an image model is given. The assistant wrote those too. Look for two more mistakes in the notes:
+- contradiction: a note says two things that can't both be true, or something the shot's action rules out, such as holding a thing already dropped or put down
+- wrong_person: a note puts somebody in the picture who isn't one of its people
+For these, where is note; wrong is copied exactly from the note; and fix is only the words that go in its place, or the word nothing if the words should simply go. A note may add small detail the script leaves open. That is not a mistake.

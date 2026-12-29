@@ -449,6 +449,10 @@ def draw_frame(
             }
             if image_dict.get('source_image'):
                 frame_inputs['citation'] = citation
+            if 'action_caption' in image_dict:
+                frame_inputs.update(text_source='action-captions-v1', caption=image_dict['action_caption'])
+            elif image_dict.get('full_frame'):
+                frame_inputs['text_source'] = 'full-frame-v1'
             if not force and frame_is_current(frame_fn, frame_inputs):
                 return
             invalidate_frame_metadata(frame_fn)
@@ -494,7 +498,17 @@ def draw_frame(
             else:
                 log.debug('Fullscreen image, no text_image needed')
 
-            if aspect == "widescreen":
+            if 'action_caption' in image_dict or image_dict.get('full_frame'):
+                from PIL import ImageOps
+                from artifact_editor.video.action_captions import overlay_caption
+
+                if motion_image is not None:
+                    canvas = motion_image.convert('RGBA')
+                else:
+                    with Image.open(image_pfn) as source:
+                        canvas = ImageOps.fit(source.convert('RGBA'), G['SIZE'], Image.Resampling.LANCZOS)
+                overlay_caption(canvas, image_dict.get('action_caption'), citation.get('show_citation'))
+            elif aspect == "widescreen":
                 log.debug('Creating widescreen canvas')
                 # make an output dimensioned canvas
                 canvas = Image.new("RGBA", size=(G["HSIZE"], G["VSIZE"]), color="black")

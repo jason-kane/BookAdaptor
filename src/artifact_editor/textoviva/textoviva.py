@@ -20,6 +20,7 @@ from flask import url_for
 from bs4 import Tag
 from worker_client import sentence_pipeline
 
+from artifact_editor import directors
 from artifact_editor.phrases import phrases
 import const
 import logger
@@ -301,7 +302,7 @@ class Textoviva:
                 speaker = phrase_xml.attrs.get("speaker", "Narrator")
                 report(
                     5,
-                    f"Creating speech audio for line {phrase_position}/{len(chapter_phrases)} · {speaker}",
+                    f"[{phrase_position}/{len(chapter_phrases)}] Creating speech audio for line · {speaker}",
                 )
                 phrase_xml = self.speak(
                     chapter=self.chapter,
@@ -356,18 +357,13 @@ class Textoviva:
             from artifact_editor.images.source_motion import active_motion
             metadata_images = [image for image in self.chapter.images() if not active_motion(image)]
             for position, image_xml in enumerate(metadata_images):
-                image_label = f"Image {position + 1}/{len(metadata_images)}"
+                image_label = f"[{position + 1}/{len(metadata_images)}]"
 
                 def report_metadata(percent, message):
-                    report(10, f"{image_label} · {message}")
+                    report(10, f"{image_label} {message}")
 
                 report_metadata(0, "Preparing metadata")
-                images.generate_metadata_from_text(
-                    chapter=self.chapter,
-                    image_xml=image_xml,
-                    force_all=False,
-                    progress=report_metadata,
-                )
+                directors.of(self.chapter).complete(image_xml, progress=report_metadata)
             self.chapter.save_images()
 
         self.generate_missing_images(progress=progress)
@@ -404,12 +400,13 @@ class Textoviva:
             prefix = f"image_{int(image_xml['index']):06d}_"
             frame_dir = os.path.join(animation_root, prefix + "00")
             from artifact_editor.images.animation_quality import prepare_animation_source, upscale_animation
+            from artifact_editor.presentation import is_video
             target_size = prepare_animation_source(self.chapter, image_xml)
             if extracted_frames_are_current(animation_path, frame_dir, const.FPS, target_size):
                 log.info("Reusing extracted animation frames", image_index=image_xml["index"])
                 continue
 
-            upscale_animation(animation_path, target_size)
+            upscale_animation(animation_path, target_size, crop=is_video(self.chapter))
             for directory in glob.glob(os.path.join(animation_root, prefix + "*")):
                 if os.path.isdir(directory):
                     shutil.rmtree(directory)
@@ -428,7 +425,9 @@ class Textoviva:
 
         # generate text scrolling rate
         report(65, "Preparing camera movement")
-        self.chapter.build_frame_to_camera(aspect=self.chapter.get_aspect())
+        from artifact_editor import presentation
+        if not presentation.fills_frame(self.chapter):
+            self.chapter.build_frame_to_camera(aspect=self.chapter.get_aspect())
 
         # if everything is where it belongs, this should assemble it into a
         # video.
@@ -476,6 +475,12 @@ class Textoviva:
         self.prepare_missing_image_prompts()
 
         report = progress or (lambda percent, message: None)
+        from artifact_editor import directors, presentation
+        filmed, names = presentation.is_video(self.chapter), {}
+        if filmed:
+            undrawn = [image for image in self.chapter.images() if not image.has_attr("sequence_parent")
+                       and not os.path.isfile(self.chapter.get_image_filename(image) or "")]
+            directors.of(self.chapter).before_drawing(undrawn, report)
         from artifact_editor.chapter.plot_outline import ensure_plot_outline
         report(0, 'Checking required plot outline')
         ensure_plot_outline(self.chapter)
@@ -547,6 +552,11 @@ class Textoviva:
                 seed=image_seed,
             )
             template_environment = {"SEED": image_seed}
+            if filmed:
+                image_xml.attrs["seed"] = str(image_seed)
+                template_environment["FILENAME_PREFIX"] = (
+                    f"{self.chapter.nice}_img_{int(image_xml['index'])}_{workflow_template}_{uuid.uuid4().hex}")
+                names[image_xml["index"]] = template_environment["FILENAME_PREFIX"]
             if image_xml.attrs.get("render_profile") == "theater":
                 # Keep the diffusion pass modest while using the final film
                 # aspect from the outset. ComfyUI then scales the saved image
@@ -586,7 +596,7 @@ class Textoviva:
         if pending:
             completed_count = 0
             failed_count = 0
-            report(0, f"Generated 0 of {total_pending} images")
+            report(0, f"[0/{total_pending}] Generating images")
 
             def collect_image(position, result):
                 nonlocal completed_count, failed_count
@@ -596,7 +606,7 @@ class Textoviva:
                     failed_count += 1
                     report(
                         100 * completed_count / total_work,
-                        f"Generated {completed_count} of {total_pending} images · {failed_count} failed · Image {image_index} failed",
+                        f"[{completed_count}/{total_pending}] Generating images · {failed_count} failed · Image {image_index} failed",
                     )
                     return
                 candidates = selector_htmx.gather_candidate_images(image_xml, self.chapter)
@@ -609,6 +619,9 @@ class Textoviva:
                     # progress view can then reveal it while later GPU tasks
                     # remain queued.
                     image_xml.attrs['image_generation_id'] = uuid.uuid4().hex
+                    if filmed:
+                        from artifact_editor.images.still_prompt import final_prompt
+                        image_xml.attrs['final_prompt'] = final_prompt(names[image_index])
                     try:
                         self.chapter.save_image(image_xml)
                     except RecordDeletedError:
@@ -622,7 +635,7 @@ class Textoviva:
                 failure_detail = f" · {failed_count} failed" if failed_count else ""
                 report(
                     100 * completed_count / total_work,
-                    f"Generated {completed_count} of {total_pending} images{failure_detail} · Image {image_index} complete",
+                    f"[{completed_count}/{total_pending}] Generating images{failure_detail} · Image {image_index} complete",
                 )
 
             results = comfy.run_workflow_fn_batch(
@@ -650,9 +663,9 @@ class Textoviva:
         for position, root_index in enumerate(extensions):
             redraw_extensions(self.chapter, root_index, progress=lambda percent, message:
                 report(100 * (total_pending + position + percent / 100) / total_work,
-                       f'Sequence {position + 1} of {len(extensions)} · {message}'))
+                       f'[{position + 1}/{len(extensions)}] Sequence · {message}'))
             report(100 * (total_pending + position + 1) / total_work,
-                   f'Sequence {position + 1} of {len(extensions)} · Images and animations complete')
+                   f'[{position + 1}/{len(extensions)}] Sequence · Images and animations complete')
 
         # Animation preparation must use current selections and timeline
         # structure, including edits made while these stills were generating.
@@ -685,6 +698,12 @@ class Textoviva:
         else:
             # Bulk preparation honors per-image opt-outs. Explicit per-image
             # re-renders remain available when the user requests one directly.
+            if not prepare_prompts_only:
+                from artifact_editor.images.cast_quality import clip_held
+                from artifact_editor.images.jobs import check_stills
+                if check_stills(self.chapter, progress=lambda percent, message: report(0, message)):
+                    animation_images = list(self.chapter.images())
+                animation_images = [image for image in animation_images if not clip_held(image)]
             animation_images = [image for image in animation_images
                                 if image.get('do_not_animate') != '1']
         missing = [image for image in animation_images
@@ -713,18 +732,18 @@ class Textoviva:
                 image = self.chapter.get_image(start_index)
                 if image is None or not is_stale(self.chapter, image):
                     continue  # A preceding branch repair already handled it.
-                report(0, f'Rebuilding stale extension sequence from image {start_index} '
-                       f'({position + 1} of {len(stale_starts)})')
+                report(0, f'[{position + 1}/{len(stale_starts)}] Rebuilding stale extension '
+                       f'sequence from image {start_index}')
                 redraw_extensions(
                     self.chapter, start_index,
                     progress=lambda percent, message: report(
-                        int(percent * 0.35), f'Extension sequence {position + 1} of '
-                        f'{len(stale_starts)} · {message}'),
+                        int(percent * 0.35), f'[{position + 1}/{len(stale_starts)}] '
+                        f'Extension sequence · {message}'),
                 )
             if stale_starts:
                 self.chapter.load_xml(force=True)
                 animation_images = [image for image in self.chapter.images()
-                                    if image.get('do_not_animate') != '1']
+                                    if image.get('do_not_animate') != '1' and not clip_held(image)]
         from artifact_editor.chapter.timeline import image_timings
         from artifact_editor.images.animation_source import animation_frame_count, animation_filename
 
@@ -809,15 +828,13 @@ class Textoviva:
                 start = int(100 * position / len(work_items))
                 end = int(100 * (position + 1) / len(work_items))
                 image_label = (
-                    f"Preparing animation description for Image {image_xml.attrs['index']} "
-                    f"({position + 1}/{len(work_items)})"
+                    f"[{position + 1}/{len(work_items)}] "
+                    f"Preparing animation description for Image {image_xml.attrs['index']}"
                 )
                 report(start, image_label)
                 if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml, self.chapter, draft=True):
-                    image_xml.attrs["animation_prompt"] = images.generate_animation_prompt(
-                        chapter=self.chapter,
-                        image_xml=image_xml, draft=True,
-                    )
+                    image_xml.attrs["animation_prompt"] = directors.of(self.chapter).movement(
+                        image_xml, draft=True)
                     self.chapter.save_image(image_xml)
                 report(end, image_label)
             return
@@ -825,15 +842,12 @@ class Textoviva:
         for animation_position, (image_xml, force) in enumerate(work_items):
             chunk_start = int(100 * animation_position / len(work_items))
             chunk_end = int(100 * (animation_position + 1) / len(work_items))
-            image_label = f"Animating Image {image_xml.attrs['index']} ({animation_position + 1}/{len(work_items)})"
+            image_label = f"[{animation_position + 1}/{len(work_items)}] Animating Image {image_xml.attrs['index']}"
             report(chunk_start, image_label)
 
             if not image_xml.attrs.get("animation_prompt") or needs_h3_prompt(image_xml, self.chapter):
                 report(chunk_start, f"{image_label} · Preparing prompt")
-                image_xml.attrs["animation_prompt"] = images.generate_animation_prompt(
-                    chapter=self.chapter,
-                    image_xml=image_xml,
-                )
+                image_xml.attrs["animation_prompt"] = directors.of(self.chapter).movement(image_xml)
                 self.chapter.save_image(image_xml)
 
             # Theater and multi-shot edits can enqueue all independent shot
@@ -842,10 +856,7 @@ class Textoviva:
             if _allow_batch and selected is not None and len(animation_images) > 1:
                 for batch_image, _ in work_items:
                     if not batch_image.attrs.get("animation_prompt") or needs_h3_prompt(batch_image, self.chapter):
-                        batch_image.attrs["animation_prompt"] = images.generate_animation_prompt(
-                            chapter=self.chapter,
-                            image_xml=batch_image,
-                        )
+                        batch_image.attrs["animation_prompt"] = directors.of(self.chapter).movement(batch_image)
                         self.chapter.save_image(batch_image)
                 return self._generate_animation_batch(
                     [image for image, _ in work_items], progress=progress, force=True,
@@ -1007,6 +1018,7 @@ class Textoviva:
                 )
                 try:
                     from comfy import workflow_progress
+                    from progress_labels import prefix_label
 
                     parent_progress = workflow_progress.get()
 
@@ -1018,8 +1030,8 @@ class Textoviva:
                         )
                         report(
                             overall,
-                            f"{workflow_label} · {image_label} · "
-                            f"{message.removeprefix('ComfyUI: ')}",
+                            f"{prefix_label(workflow_label, image_label)} · "
+                            f"{message.replace('ComfyUI: ', '', 1)}",
                         )
 
                     progress_token = workflow_progress.set(report_workflow_progress)
@@ -1085,8 +1097,9 @@ class Textoviva:
                 )
                 if animation_target_size:
                     from artifact_editor.images.animation_quality import upscale_animation
+                    from artifact_editor.presentation import is_video
 
-                    upscale_animation(candidate, animation_target_size)
+                    upscale_animation(candidate, animation_target_size, crop=is_video(self.chapter))
                 shutil.move(candidate, animated_path)
                 image_xml['animated_src'] = animated_src
                 self.chapter.save_image(image_xml)
@@ -1254,7 +1267,8 @@ class Textoviva:
                     return
                 candidate = max(candidates, key=os.path.getmtime)
                 from artifact_editor.images.animation_quality import upscale_animation
-                upscale_animation(candidate, item["target_size"])
+                from artifact_editor.presentation import is_video
+                upscale_animation(candidate, item["target_size"], crop=is_video(self.chapter))
                 shutil.move(candidate, item["animated_path"])
                 image_xml["animated_src"] = item["animated_src"]
                 self.chapter.save_image(image_xml)
@@ -1479,157 +1493,11 @@ def get_style_old(style_name, from_all=False):
     return prompt_filter, negative_prompt
 
 
-VERSION = 1.37
-
 def check_upgrade(category_name: str | None=None):
-    version = r.get("styles_version")
-    if version is None:
-        log.info("No styles_version found in redis, importing all styles")
+    """Use Styler's importer, the only code that writes the style catalog."""
+    from styler.styles import check_upgrade as upgrade
+    upgrade(category_name)
 
-    try:
-        upgrading = r.get("upgrading")
-    except redis.exceptions.ResponseError as e:
-        log.warning("Error checking upgrading flag in redis: %s", e)
-        upgrading = None
-
-    if upgrading:
-        log.info("Styles upgrade in progress, skipping check_upgrade()")
-        return
-
-    r.set("upgrading", "1", ex=300)
-    # set the flag to indicate upgrade in progress
-
-    if version is None or float(version) < VERSION or category_name is not None:
-        log.info("Upgrading styles in redis from version %s to %s", version, VERSION)
-
-        # initial import into redis, or loaded whenever
-        # redis is cleared.
-        bulk_data = {}
-
-        # wipe it clean
-        r.flushdb()
-
-        log.info("Importing styles into redis")
-
-        for directory in os.listdir(const.STYLES_DIR):
-            for fn in glob.glob(os.path.join(const.STYLES_DIR, directory, "*.json")):
-                log.info("Found style file %s", fn)
-                with open(fn, "r") as f:
-                    try:
-                        styles = json.loads(f.read())
-                    except json.JSONDecodeError as e:
-                        log.error("Error decoding JSON from %s: %s", fn, e)
-                        raise
-
-                    for style in styles:
-                        # some reserved words
-                        if style['name'] in ['tags', 'categories']:
-                            continue
-
-                        key = as_id(style['name'])
-
-                        # add tags
-                        dir_tag = os.path.basename(directory).lower()
-                        json_tag = os.path.splitext(
-                            os.path.basename(fn)
-                        )[0].lower()
-
-                        r.sadd(key + "/tags", dir_tag)
-                        r.sadd(key + "/tags", json_tag)
-
-                        # add tag indexes
-                        r.sadd("tags", dir_tag)
-                        r.sadd("tags", json_tag)
-
-                        r.sadd(dir_tag + "/tags", key)
-                        r.sadd(json_tag + "/tags", key)
-
-                        # save the style itself
-                        try:
-                            r.hset(key, mapping={
-                                "name": style.get("name", ""),
-                                "prompt": style.get("prompt", "{prompt}"),
-                                "negative_prompt": style.get("negative_prompt", ""),
-                            })
-                        except redis.exceptions.ResponseError as e:
-                            log.error("Error saving style '%s' to redis: %s", key, e)
-                            raise
-
-                        # for tag in style["name"].split("_") + [ group ]:
-                        #     r.sadd(key + "/tags", tag)
-                        #     r.sadd("tags", tag)  # for reverse lookup of all tags
-
-
-
-            # if category["tag"] not in ["era"]:
-            #     # log.info('Skipping category "%s"', category["category"])
-            #     continue
-
-            #log.info('Scanning category "%s"', category["category"])
-            # each json file in the directory is a group
-            # for group in set(style_groups_in_category(category["category"])):
-            #     log.info(
-            #         'Importing styles in group "%s" of category "%s"', group, category
-            #     )
-            #     ticker = 100
-            #     bulk_data = {}
-            #     for style in styles_in_group(category["category"], group):
-            #         key = as_id(f"{category['category']}/{style['name']}")
-
-            #         #if ticker % 5000 == 0:
-            #         if True:
-            #             log.info(
-            #                 "[%s] Importing style to hset(%s)",
-            #                 ticker,
-            #                 key,
-            #                 style=style,
-            #             )
-
-            #         bulk_data[key] = style
-
-            #         # style.setdefault("tags", [])
-            #         # for tag in style["name"].split("_") + [ group ]:
-            #         #     if tag not in style["tags"]:
-            #         #         style["tags"].append(tag)
-
-            #         # r.hset(key, mapping=style)
-
-            #         r.sadd(key + "/tags", category["category"])
-            #         # log.info("category %s", category)
-            #         r.sadd(key + "/tags", group)
-
-            #         for tag in style["name"].split("_") + [ group ]:
-            #             r.sadd(key + "/tags", tag)
-            #             r.sadd("tags", tag)  # for reverse lookup of all tags
-
-            #         ticker += 1
-
-                # massive speedup
-                # # log.info("Executing bulk import of %s styles into redis", len(bulk_data))
-                # pipe = r.pipeline(transaction=False)
-                # for key, style in bulk_data.items():
-                #     # for fast reverse lookup
-                #     # pipe.rpush(category["category"], key)
-                #     # pipe.rpush(group, key)
-                #     log.info(
-                #         "Saving style",
-                #         key=key,
-                #         mapping=style
-                #     )
-                #     pipe.hset(key, mapping=style)
-
-                # pipe.execute()
-                # log.info("Bulk import complete")
-
-        # if len(bulk_data) == 0:
-        #     log.info("No styles imported")
-
-        r.set("styles_version", VERSION)
-
-    else:
-        log.info("Styles version %s found in redis, no import needed", version)
-
-    r.delete("upgrading")  # clear the flag after upgrade is done
 
 class Style:
     def __init__(self, style_tag):

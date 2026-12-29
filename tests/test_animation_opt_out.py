@@ -51,7 +51,7 @@ def test_explicit_animation_uses_selected_still_while_bulk_requires_fresh_extens
         pass
 
     def progress(percent, message):
-        if message.startswith('Animating Image 4'):
+        if 'Animating Image 4' in message:
             raise ReadyToAnimate()
 
     generate = load('src/artifact_editor/textoviva/textoviva.py', 'generate_missing_animations',

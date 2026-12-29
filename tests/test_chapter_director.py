@@ -12,6 +12,8 @@ import pytest
 
 @pytest.fixture
 def director(monkeypatch, tmp_path):
+    # Load queue dependencies before replacing artifact_editor with the isolated fixture.
+    import gpu_tasks
     path = Path(__file__).parents[1] / 'src/artifact_editor/chapter/director.py'
     spec = importlib.util.spec_from_file_location('artifact_editor.chapter.isolated_director', path)
     module = importlib.util.module_from_spec(spec)
@@ -59,6 +61,7 @@ def director(monkeypatch, tmp_path):
                                       '<phrase index="5" duration="2">She brought her back her little one, safe and sound.</phrase></paragraph></chapter>', 'xml')
             self.save_timeline = Mock()
         def get_xml(self): return self.soup
+        def get_image(self, index): return self.soup.find('image', index=str(index))
         def get_chapterdir(self): return self.chapterdir
         def images(self): return self.soup.find_all('image')
         def get_scene(self, image): return {'description': image.get('description')}
@@ -196,7 +199,7 @@ def test_retry_skips_successful_coverage_images_and_retains_their_fixes(resumabl
         saved = progress.summary(chapter)
         assert saved['current']
         assert any(step['key'] == 'coverage:31'
-                   and step['label'] == 'Plot coverage · Image 1/2 (ID 31)'
+                   and step['label'] == '[1/2] Plot coverage · Image ID 31'
                    for step in saved['steps'])
         import json
         report_path = progress.path(chapter).with_name('director-review.json')
@@ -667,6 +670,23 @@ def test_mid_review_character_edit_cannot_be_saved_as_a_successful_checkpoint(re
     assert outline.ensure_plot_outline.call_count == 2
 
 
+def test_loop_preparation_retries_changed_inputs_with_a_bound(director, monkeypatch):
+    module, chapter, _ = director
+    progress = sys.modules['artifact_editor.chapter.director_progress']
+    prepare = Mock(side_effect=[progress.DirectorInputsChanged('changed'), {'status': 'reviewed'}])
+    monkeypatch.setattr(module, '_direct_chapter', prepare)
+    messages = []
+    assert module.direct_chapter(chapter, prepare_only=True, retry_input_changes=True,
+                                 progress=lambda p, m: messages.append(m)) == {'status': 'reviewed'}
+    assert prepare.call_count == 2
+    assert prepare.call_args.kwargs['resume'] is True
+    assert messages and 'updated plan' in messages[0]
+    prepare.side_effect = progress.DirectorInputsChanged('changed again')
+    with pytest.raises(progress.DirectorInputsChanged):
+        module.direct_chapter(chapter, prepare_only=True, retry_input_changes=True)
+    assert prepare.call_count == 5
+
+
 def test_mid_review_media_edit_is_preserved_and_invalidates_the_checkpoint(resumable_production, monkeypatch):
     module, chapter, outline, _, narrative = resumable_production
     def select_another_image(*args, **kwargs):
@@ -728,7 +748,7 @@ def test_decisive_action_check_catches_casey_swing_omitted_by_general_review(
 
     def model(prompt, *, label, response_schema, **kwargs):
         assert kwargs.get('force') is not True
-        if label.startswith('Director reviewing'):
+        if 'Director reviewing' in label:
             return {'summary': 'No further narrative findings.', 'issues': []}
         if label in {'Director outlining the plot', 'Director verifying plot outline'}:
             assert 'The pitcher releases the ball and follows through.' not in prompt
@@ -911,6 +931,23 @@ def test_coverage_only_falls_back_to_full_review(director, monkeypatch, override
     assert result['summary'] == 'Full review.'
     assert model.call_count == 2
     assert model.call_args.kwargs['max_output_tokens'] == 2048
+
+
+@pytest.mark.parametrize('confidence,accepted', [(79, False), (85, True)])
+def test_coverage_only_accepts_evidenced_motion_free_sound(director, monkeypatch, confidence, accepted):
+    module, chapter, _ = director
+    event = 'A third knock sounded through the house.'
+    chapter.soup.phrase.string = event
+    chapter.soup.image['description'] = 'Mr. White stands rigid beside the closed door.'
+    shot = module.plan_snapshot(chapter, {'Mr. White'})['shots'][0]
+    beat = dict(event=event, needs_motion=False, priority='critical', source_quote=event)
+    model = Mock(return_value=dict(covered=True, confidence_percent=confidence,
+                                   reason='The narration supplies the knock; the still shows his reaction.',
+                                   existing_motion_quote=chapter.soup.image['description']))
+    action = load_action(module, monkeypatch)
+    result = action.check_coverage_only(SimpleNamespace(json_prompt=model), chapter, shot, [beat],
+                                        event, lambda _: True)
+    assert (result is not None) == accepted
 
 
 @pytest.mark.parametrize('supporting,expected', [(False, False), (True, True)])
@@ -1140,6 +1177,58 @@ def test_recommended_prompt_recovery_ends_with_specific_error_after_three_failur
     assert finding['recommended_prompt_attempts'] == 3
     assert finding['coverage_validation_error'].startswith('Recommended prompt recovery exhausted after 3 attempts:')
     assert len([label for label in calls if label.startswith('Director writing recommended')]) == 3
+
+
+def test_recommended_repair_reviews_projected_cast_without_mutating_chapter(director, monkeypatch):
+    module, chapter, _ = director
+    action = load_action(module, monkeypatch)
+    chapter.get_scene = lambda image: {'characters': {
+        tag: {'description': tag} for tag in image.get('scene_characters', '').split(',') if tag}}
+    shot = dict(index='31', metadata={'scene_characters': 'Fox', 'focus_character': 'Fox'},
+                image_generation_scene={'characters': {'Fox': {'description': 'Fox'}}})
+    catalog = {'Fox': {'name': 'Fox'}, 'Visitor': {'name': 'Visitor', 'aliases': ['Guest']}}
+    candidate = dict(scene_characters='Fox, Guest', focus_character='Guest', description='A guest speaks.')
+    projected = action.project_recommended_shot(chapter, shot, candidate, catalog)
+    assert projected['metadata']['scene_characters'] == 'Fox,Visitor'
+    assert projected['metadata']['focus_character'] == 'Visitor'
+    assert 'Visitor' in projected['image_generation_scene']['characters']
+    assert chapter.get_xml().find('image', index='31').get('scene_characters') is None
+    assert shot['metadata']['scene_characters'] == 'Fox'
+    with pytest.raises(ValueError, match='absent from the scene cast'):
+        action.project_recommended_shot(chapter, shot,
+            dict(scene_characters='Fox', focus_character='Visitor'), catalog)
+
+
+def test_recommended_recovery_can_change_cast_and_review_the_result(director, monkeypatch):
+    module, chapter, _ = director
+    action = load_action(module, monkeypatch)
+    chapter.get_scene = lambda image: {'characters': {
+        tag: {'description': tag} for tag in image.get('scene_characters', '').split(',') if tag}}
+    source = 'The visitor opens the door.'
+    shot = dict(index='31', sequence_parent='12', do_not_animate=False, source_image=False,
+                metadata=dict(description='Fox waits.', prompt='Fox waits.', scene_characters='Fox'))
+    beat = dict(phrase='5', event=source, needs_motion=True, priority='critical', source_quote=source)
+    catalog = {'Fox': {'name': 'Fox'}, 'Visitor': {'name': 'Visitor'}}
+
+    def model(prompt, *, label, **kwargs):
+        if label.startswith(('Director checking decisive action', 'Director correcting decisive action')):
+            return {'summary': 'Missing action.', 'issues': [dict(
+                target='image', index='31', reason='The visitor opens the door.', confidence_percent=95,
+                source_quote=source, manual_change_required=True, motion_scope='ambient_only',
+                changes={}, existing_motion_quote='', problem_fields=[])]}
+        if label.startswith('Director writing recommended image prompt'):
+            assert 'scene_characters' in kwargs['response_schema']['required']
+            return dict(description='Visitor at the closed door.', image_prompt='Visitor at the closed door.',
+                        scene_characters='Visitor', focus_character='Visitor',
+                        animation_prompt='Visitor opens the door.', extension_prompt='Reframe to Visitor at the door.')
+        assert label.startswith('Director sanity-checking')
+        assert '"characters": {"Visitor":' in prompt
+        return dict(valid=True, reason='The visitor opens the door.')
+
+    result = action.review_action(SimpleNamespace(json_prompt=model), chapter, shot, [beat], source,
+                                  catalog, lambda _: True)
+    assert result['issues'][0]['changes']['scene_characters'] == 'Visitor'
+    assert chapter.get_xml().find('image', index='31').get('scene_characters') is None
 
 
 @pytest.mark.parametrize('actor,event,still', [
@@ -3111,7 +3200,7 @@ def test_focused_character_edit_array_is_limited_to_visible_cast(director, monke
             assert set(fields) == {'animation_prompt'}
 
 
-def test_director_prefers_five_and_counts_extensions_outside_review_batch(director, monkeypatch):
+def test_director_counts_extensions_outside_review_batch(director, monkeypatch):
     module, chapter, _ = director
     continuity = continuity_module(module, monkeypatch)
     chapter.soup = BeautifulSoup('<chapter><paragraph>' + ''.join(
@@ -3124,7 +3213,7 @@ def test_director_prefers_five_and_counts_extensions_outside_review_batch(direct
     assert len(batches) == 2
     for prompt in (module.review_batches('They talked together.', {}, plan)[0]['prompt'],
                    batches[0]['prompt'], batches[1]['prompt']):
-        assert 'Aim for 5 or fewer extensions per base' in prompt
+        assert 'Keep continuous action in the same sequence' in prompt
         assert '"sequence_extension_count": 6' in prompt
     assert all('sequence_extension_count' not in shot for shot in plan['shots'])
 
@@ -3150,3 +3239,85 @@ def test_director_limits_combined_joins_and_keeps_independent_shots(director):
     assert images[12]['sequence_parent'] == '11'
     module.apply_structure(chapter.soup, images[13], injection(12))
     assert images[13]['sequence_parent'] == '11'
+
+
+def test_automated_review_skips_invalid_injection_and_keeps_valid_edits(director):
+    module, chapter, _ = director
+    conversation(chapter)
+    images = chapter.soup.find_all('image')
+    issues = [structural_issue(2, injection(3)), structural_issue(3, injection(2))]
+    patches = [(images[1], {module.STRUCTURE_KEY: issues[0]['structure']}),
+               (images[2], {module.STRUCTURE_KEY: issues[1]['structure']})]
+    selected = module._select_patches(dict(issues=issues), patches, chapter=chapter, approved=True)
+    assert selected == [patches[1]]
+    assert issues[0]['application_status'] == 'skipped_invalid_structure'
+    assert 'earlier image' in issues[0]['validation_error']
+    assert issues[1]['application_status'] == 'selected'
+    assert not images[1].has_attr('sequence_parent')
+
+
+def test_automated_review_skips_conflicting_injection_text(director):
+    module, chapter, _ = director
+    conversation(chapter)
+    chapter._director_prepare_only = True
+    issue = structural_issue(2, injection(1))
+    issue['changes']['extension_prompt'] = 'A different action'
+    result = dict(summary='Conflicting instructions', issues=[issue])
+    patches = module.validate_review(result, chapter, 'They sat together. They listened together.', {})
+    assert module._select_patches(result, patches, chapter=chapter, approved=True) == []
+    assert issue['application_status'] == 'skipped_invalid_structure'
+    assert not chapter.soup.find('image', index='2').has_attr('sequence_parent')
+
+
+def test_inferred_scene_makes_extension_independent(director, monkeypatch):
+    module, chapter, _ = director
+    chapter.soup = BeautifulSoup(
+        '<chapter><paragraph><scene index="0" description="Study" tod="day"/>'
+        '<image index="0"/><phrase>They talk.</phrase>'
+        '<image index="1" sequence_parent="0" workflow_image_template="extend" extension_source_image="0"/><phrase>He replies.</phrase>'
+        '<image index="2" sequence_parent="0" extension_source_image="1"/><phrase>She listens.</phrase>'
+        '</paragraph></chapter>', 'xml')
+    images = chapter.soup.find_all('image')
+    path = Path(__file__).parents[1] / 'src/artifact_editor/images/extensions.py'
+    spec = importlib.util.spec_from_file_location('test_extensions', path)
+    extensions = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(extensions)
+    monkeypatch.setitem(sys.modules, 'artifact_editor.images.extensions', extensions)
+    monkeypatch.setattr(sys.modules['const'], 'DEFAULT_IMAGE_TEMPLATE', 'default', raising=False)
+    monkeypatch.setitem(sys.modules, 'artifact_editor.textoviva.workflow',
+                        SimpleNamespace(default_image_workflow=lambda chapter, default: default))
+    module._apply_patches(chapter, [
+        (images[0], {'setting': 'Study'}),
+        (images[1], {'setting': 'Hall', 'animation_prompt': 'He replies'}),
+    ], {}, {})
+    assert len(chapter.soup.find_all('scene')) == 2
+    assert chapter.soup.scene['description'] == 'Study'
+    assert not images[1].has_attr('sequence_parent')
+    assert images[1]['workflow_image_template'] == 'default'
+    assert images[2]['sequence_parent'] == '1'
+    assert images[1]['animation_prompt'] == 'He replies'
+
+
+def test_prompt_progress_counts_document_order_and_preserves_stage(director):
+    from gpu_tasks import gpu_label, task_label
+    module, chapter, _ = director
+    chapter.soup.paragraph.append(BeautifulSoup(
+        '<image index="0" prompt="Forest"/>', 'xml').image)
+    chapter.soup.paragraph.append(BeautifulSoup(
+        '<phrase index="6" duration="2">They left.</phrase>', 'xml').phrase)
+    labels, updates = [], []
+    def generate(chapter_copy, image, **kwargs):
+        labels.append(gpu_label.get())
+        image['animation_prompt'] = 'They walk.'
+    images = sys.modules['artifact_editor.images.images']
+    images.generate_animation_prompt.side_effect = generate
+    images.generate_missing_metadata.side_effect = lambda c, progress: progress(100, 'Missing metadata complete')
+    stage = '[9/13] Director reviewing visual plan'
+    with task_label(stage):
+        module.direct_chapter(chapter, reviewer=lambda _: dict(summary='Ready', issues=[]),
+                              progress=lambda p, m: updates.append((p, m)))
+        assert gpu_label.get() == stage
+    detail = 'Image 2/2 · ID 0 · Writing animation prompt'
+    assert labels == [f'{stage} · {detail}']
+    assert updates[0] == (5, 'Missing metadata complete')
+    assert updates[1][1] == detail and 5 < updates[1][0] < 20

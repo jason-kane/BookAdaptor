@@ -68,6 +68,8 @@ def image_stream(soup):
 
     The opening image covers any lead-in. Illustration-only shots (including a
     silent final shot) retain their own pauses even when there is no speech.
+    A pause from a film script (``script_pause``) was written for the shot it
+    follows, so it cuts to that shot instead of holding the one before.
     """
     pending = []
     seen_image = False
@@ -83,6 +85,10 @@ def image_stream(soup):
         elif pending and item.name == "phrase":
             yield from pending[1:]
             yield pending[0]
+            pending = []
+            yield item
+        elif pending and item.get("script_pause"):
+            yield from pending
             pending = []
             yield item
         elif pending:
@@ -411,7 +417,7 @@ def phrase_requires_audio(phrase):
             or bool(tokens(phrase.get_text(' '))))
 
 
-def chapter_audio_tracks(chapter, library_dir, make_silence):
+def chapter_audio_tracks(chapter, library_dir, make_silence, *, caption_tracks=None):
     """Collect narration and generated silence WAVs in XML document order."""
     import wave
     from contextlib import closing
@@ -442,6 +448,8 @@ def chapter_audio_tracks(chapter, library_dir, make_silence):
             if not tag.get("src") or not phrase_path(tag).is_file():
                 raise ValueError(f"Phrase {tag.get('index', '?')} is missing narration audio")
             tracks.append(str(phrase_path(tag)))
+            if caption_tracks is not None:
+                caption_tracks.append((tag, tracks[-1]))
             continue
         duration = (Decimal(tag.get("duration", "0")) if tag.name == "sound"
                     else silence_duration(tag.get("duration", "0")))
@@ -455,6 +463,8 @@ def chapter_audio_tracks(chapter, library_dir, make_silence):
             target.writeframes(b"")
         make_silence(str(filename), float(duration), outfile=None)
         tracks.append(str(filename))
+        if caption_tracks is not None:
+            caption_tracks.append((None, tracks[-1]))
     if soup.find("sound") is not None:
         import const
         from .sound_effects import mix_sound_tracks

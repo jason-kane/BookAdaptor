@@ -395,6 +395,33 @@ def regenerate_animation(image_index):
     if unresolved:
         return render_template('chapter_missing_sounds.html', missing_sound_effects=unresolved), 409
     prompt = request.form.get("animation_prompt", "")
+    if request.form.get("repair_next") == "1":
+        from artifact_editor.images.h3_repair import next_extension_image
+        following = next_extension_image(image_xml)
+        if following is None:
+            return "Repair requires a following image in the same extension.", 400
+        following_path = g.chapter.get_image_filename(following)
+        if not following_path or not Path(following_path).is_file():
+            return "Generate the next extension image before repairing this animation.", 409
+        job_id = uuid.uuid4().hex
+        task = {
+            "action": "textoviva_regenerate_animation",
+            "job_type": f"Image {image_index} animation repair",
+            "job_id": job_id,
+            "author": g.chapter.author.name,
+            "title": g.chapter.title,
+            "chapter_number": g.chapter.number,
+            "language": g.chapter.language,
+            "image_index": image_index,
+            "animation_prompt": prompt,
+            "repair_next": True,
+        }
+        client = redis.Redis(host=os.environ.get("REDIS_HOST", "redis"), decode_responses=True)
+        from task_queue import VIDEO_QUEUE, enqueue_task
+        from worker_startup import ensure_worker_services
+        enqueue_task(client, VIDEO_QUEUE, task)
+        ensure_worker_services()
+        return f'<div id="video-progress-{job_id}">Image animation repair queued.</div>'
     if not prompt.strip():
         return "Enter an animation description."
     image_xml.attrs["animation_prompt"] = prompt
@@ -513,6 +540,27 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
                     one_shot_id = candidate["job_id"]
                     one_shot_state = client.hgetall(f"video_job:{one_shot_id}") or candidate
                     break
+            from artifact_editor.chapter.one_shot import read as read_one_shot
+            saved = read_one_shot(chapter)
+            if saved.get('status') in ('running', 'paused') and saved.get('job_id'):
+                saved_job_id = saved['job_id']
+                saved_job_state = client.hgetall(f"video_job:{saved_job_id}")
+                # A failed historical queue record must not hide a resumable
+                # checkpoint. Prefer any live task, otherwise use the saved
+                # checkpoint state so the button submits a fresh resume job.
+                if not one_shot_state or one_shot_state.get('state') not in {'queued', 'running', 'pausing'}:
+                    one_shot_id = saved_job_id
+                    if saved.get('status') == 'paused' and (
+                        not saved_job_state or saved_job_state.get('state') in {'failed', 'cancelled', 'complete'}
+                    ):
+                        one_shot_state = {
+                            **saved_job_state,
+                            'state': 'paused',
+                            'message': 'Resume from saved checkpoints.',
+                        }
+                    else:
+                        one_shot_state = saved_job_state or {
+                            'state': 'paused', 'message': 'Resume from saved checkpoints.'}
         except redis.RedisError:
             log.exception("Could not load the active One Shot job for the Textoviva player")
         finally:
@@ -525,7 +573,13 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
             "chapter_number": chapter.number,
             "language": chapter.language,
         }), quote=True)
-        one_shot_busy = one_shot_state.get("state") in {"queued", "running"} if one_shot_state else False
+        one_shot_busy = one_shot_state.get("state") in {"queued", "running", "pausing"} if one_shot_state else False
+        one_shot_label = 'Resume One Shot' if one_shot_state and one_shot_state.get('state') == 'paused' else 'One Shot'
+        if one_shot_label == 'Resume One Shot':
+            one_shot_id = uuid.uuid4().hex
+            task_data = json.loads(__import__('html').unescape(one_shot_task))
+            task_data['job_id'] = one_shot_id
+            one_shot_task = escape(json.dumps(task_data), quote=True)
         one_shot_status = ""
         if one_shot_state:
             state = escape(one_shot_state.get("state", "queued"), quote=True)
@@ -538,8 +592,9 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
         one_shot = f"""<div id="textoviva-one-shot" class="wa-stack"
             hx-ext="ws" ws-connect="{websocket_url()}">
             <wa-button ws-send hx-trigger="click" hx-vals='{one_shot_task}'
+                title="Cast trains missing character LoRAs and builds reference sheets before generating chapter images."
                 variant="brand" appearance="accent" data-workflow-action="textoviva_one_shot"{' disabled' if one_shot_busy else ''}>
-                One Shot
+                {one_shot_label}
             </wa-button>
             {one_shot_status or f'<div id="video-progress-{one_shot_id}" role="status" aria-live="polite"></div>'}
         </div>"""
@@ -547,7 +602,10 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
     if embedded:
         from artifact_editor.chapter.six_shooter import read as read_six_shooter
         workflow_state = read_six_shooter(chapter)
-        active_action = 'textoviva_score' if workflow_state.get('rounds') == 20 else 'textoviva_six_shooter'
+        from artifact_editor import directors
+        director = directors.of(chapter)
+        stopped = director.obstacle(workflow_state)
+        active_action = director.action_of(workflow_state)
         workflow_job = {}
         client = redis.Redis(host=os.environ.get("REDIS_HOST", "redis"), decode_responses=True)
         try:
@@ -576,14 +634,16 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
         finally:
             client.close()
         pending = workflow_state.get('status') in ('running', 'paused')
-        for rounds, label, slug, action in (
-            (6, 'Six Shooter', 'textoviva-six-shooter', 'textoviva_six_shooter'),
-            (20, 'Score', 'textoviva-score', 'textoviva_score'),
-        ):
+        one_shot += render_template('textoviva_director.html', chapter=chapter, director=director, stopped=stopped,
+                                    others=directors.others(chapter), running=pending or workflow_job.get('state') in ('queued', 'running', 'pausing'))
+        if stopped and workflow_job.get('state') not in ('queued', 'running', 'pausing'):
+            pending, workflow_state, workflow_job = False, {}, {}
+        for action, (label, rounds) in director.runs.items():
+            slug = action.replace('_', '-')
             run_state = workflow_state if pending and workflow_state.get('rounds', 6) == rounds else {}
             run_job = workflow_job if active_action == action else {}
             blocked = (pending or workflow_job.get('state') in ('queued', 'running')) and active_action != action
-            run_busy = run_job.get('state') in {'queued', 'running'}
+            run_busy = run_job.get('state') in {'queued', 'running', 'pausing'}
             run_id = run_job.get('job_id') if run_busy else uuid.uuid4().hex
             run_task = escape(json.dumps(dict(action=action, job_id=run_id,
                 author=chapter.author.name, title=chapter.title, chapter_number=chapter.number,
@@ -597,8 +657,8 @@ def player_stack(chapter: Chapter, image_xml: Tag, embedded=False) -> str:
             run_label = f'Resume {label}' if run_state and not run_busy else label
             one_shot += f"""<div id="{slug}" class="wa-stack" hx-ext="ws" ws-connect="{websocket_url()}">
                 <wa-button ws-send hx-trigger="click" hx-vals='{run_task}' data-workflow-action="{action}"
-                    variant="brand" appearance="accent"{' disabled' if run_busy or blocked else ''}>{run_label}</wa-button>
-                <small>{rounds} Director passes, then a complete video. Resume from saved checkpoints after a failure.</small>
+                    variant="brand" appearance="accent"{' disabled' if run_busy or blocked or stopped else ''}>{run_label}</wa-button>
+                <small>{escape(director.passes.format(rounds=rounds))}</small>
                 {run_status or f'<div id="video-progress-{run_id}" role="status" aria-live="polite"></div>'}
             </div>"""
 
@@ -673,6 +733,17 @@ def playback_timeline():
         "phrases": phrases,
         "images": [image for image in images if image["end"] >= image["start"]],
     }
+
+
+@bp.post("/director")
+def choose_director():
+    """Have the other director make this chapter's video."""
+    from artifact_editor import directors
+    try:
+        directors.choose(g.chapter, request.form.get('director', ''))
+    except ValueError as error:
+        return escape(str(error))
+    return '', 200, {'HX-Refresh': 'true'}
 
 
 @bp.get("/player")

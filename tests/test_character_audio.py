@@ -341,3 +341,17 @@ def test_recorded_preview_route_returns_player_or_helpful_empty_state(monkeypatc
     assert status == 200
     assert headers['Cache-Control'] == 'no-store'
     assert ('controls' in body and '/sample/random.wav' in body) if available else 'No aligned recording' in body
+
+
+def test_missing_narrator_uses_book_default_without_creating_other_speakers():
+    narrator = {'tag': 'Narrator', 'voices': [{'id': 'bm_daniel', 'strength': 79}]}
+    chapter = object()
+    chars = SimpleNamespace(get_character=Mock(side_effect=[None, narrator, None]),
+                            add_character=Mock(return_value=narrator))
+    configure = helpers.function('src/artifact_editor/llm.py', 'configure_character_voice',
+                                 characters=chars)
+    assert configure(chapter, 'Narrator') is narrator
+    assert configure(chapter, 'Narrator') is narrator
+    with pytest.raises(ValueError, match='Unknown could not be loaded'):
+        configure(chapter, 'Unknown')
+    chars.add_character.assert_called_once_with(chapter, 'Narrator')

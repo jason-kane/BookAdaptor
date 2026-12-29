@@ -169,7 +169,16 @@ def generate_image(chapter, scene, description):
     import comfy
     import const
     from artifact_editor.reference_images import reference_workflow
+    from artifact_editor import presentation
     workflow, environment = reference_workflow('scenes', description + '\nTime of day: ' + scene.get('tod', 'unknown') + '\nLighting: ' + str(lighting(scene)))
+    if presentation.is_video(chapter):  # It is the set of the film, so it has the film's shape and style.
+        from artifact_editor import config
+        from artifact_editor.reference_images import styled_prompt
+        environment['PROMPT'] = styled_prompt(config.get_config(chapter.bookdir).get('default_style'), environment['PROMPT'], 'scene')
+        width, height = presentation.drawing_size(presentation.picture_size(chapter))
+        for node in workflow.values():
+            if node.get('class_type') in ('EmptySD3LatentImage', 'EmptyLatentImage'):
+                node['inputs'].update(width=width, height=height)
     comfy.run_workflow(workflow, template_environment=environment)
     candidates = glob.glob(os.path.join(const.COMFY_DIRS['artifactserver']['OUTPUT_DIR'], environment['FILENAME_PREFIX'] + '*.png'))
     if not candidates:

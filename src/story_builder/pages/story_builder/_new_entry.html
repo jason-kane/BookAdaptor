@@ -1,0 +1,24 @@
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/entries" hx-post="{{ base }}/entries"
+      hx-target="#story-editor-body" data-title="Add {{ label|lower }}">
+  <input type="hidden" name="section" value="{{ section }}">
+  {% if error %}
+  <wa-callout variant="warning" size="s" role="alert"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ error }}</wa-callout>
+  {% endif %}
+  <wa-input name="name" label="Name" maxlength="200" autocomplete="off" value="{{ name }}"></wa-input>
+  <wa-textarea name="value" label="{{ 'What we see at first' if setup else 'How it’s set up, or the rule' if joke else 'Description' }}" rows="5" resize="auto" value="{{ value }}"></wa-textarea>
+  {% if joke %}
+  <wa-textarea name="payoff" label="How it’s delivered" rows="3" resize="auto" value="{{ payoff }}"
+               hint="What happens, played completely straight. Choose the scenes in each scene’s own editor."></wa-textarea>
+  <input type="hidden" name="always" value="">
+  <wa-checkbox name="always" value="1" hint="It’s a rule, not only for the scenes you choose. Every scene’s draft is told about it, and the check looks for it."{% if always %} checked{% endif %}>Happens every time</wa-checkbox>
+  {% endif %}
+  {% if setup %}
+  <wa-textarea name="payoff" label="What it turns out to mean" rows="3" resize="auto" value="{{ payoff }}"
+               hint="Kept from the AI while it writes anything before the payoff."></wa-textarea>
+  <div class="wa-cluster">
+    <wa-number-input name="planted_in" label="Planted in {{ word }}" min="1" max="{{ count }}" value="{{ planted_in }}"></wa-number-input>
+    <wa-number-input name="pays_off_in" label="Pays off in {{ word }}" min="1" max="{{ count }}" value="{{ pays_off_in }}"></wa-number-input>
+  </div>
+  {% endif %}
+  <div><wa-button type="submit" variant="brand">Add</wa-button></div>
+</form>

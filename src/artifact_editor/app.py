@@ -33,6 +33,7 @@ from artifact_editor.publish.tiktok.oauth import bp as tiktok_oauth
 from artifact_editor.static import bp as static
 from styler.views import bp as styles
 from sound_factory.views import bp as sound_factory
+from story_builder.views import bp as story_builder
 from artifact_editor.therapy.views import bp as therapy
 from artifact_editor.workflow_templates.views import bp as workflow_templates
 from artifact_editor.todo.views import bp as todo
@@ -159,6 +160,9 @@ def create_app(config_dict: t.Optional[dict] = None) -> Flask:
 
     from artifact_editor.websocket_url import websocket_url
     app.jinja_env.globals["websocket_url"] = websocket_url
+    from artifact_editor.presentation import fills_frame, text_name
+    from artifact_editor.images.cast_quality import still_attempts, still_note
+    app.jinja_env.globals.update(fills_frame=fills_frame, text_name=text_name, still_note=still_note, still_attempts=still_attempts)
     app.register_blueprint(youtube_oauth)
     app.register_blueprint(tiktok_oauth)
 
@@ -201,6 +205,7 @@ def create_app(config_dict: t.Optional[dict] = None) -> Flask:
 
     app.register_blueprint(theater, url_prefix="/theater")
     app.register_blueprint(sound_factory, url_prefix="/sound-factory")
+    app.register_blueprint(story_builder, url_prefix="/story-builder")
 
     app.register_blueprint(
         workflow_templates,

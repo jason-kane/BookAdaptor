@@ -1,0 +1,27 @@
+<div class="wa-stack wa-gap-m">
+  <form class="wa-stack wa-gap-s" method="post" action="{{ base }}/drafts" data-title="{{ label }}" hx-post="{{ base }}/drafts" hx-target="#story-editor-body">
+    <input type="hidden" name="scope" value="beat:{{ key }}"><input type="hidden" name="provider" value="{{ ai.provider }}">
+    {% if error %}<wa-callout variant="warning" size="s" role="alert"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ error }}</wa-callout>{% endif %}
+    {% if draft and draft.origin == 'person' %}
+    <p>You wrote or changed this scene, so the AI leaves it alone. Set your version aside if you want the AI to write a new one. It stays in the list below.</p>
+    <div><wa-button appearance="outlined" hx-post="{{ base }}/scripts/{{ key }}" hx-vals='{"action": "aside", "seen": "{{ seen }}"}'>Set my version aside</wa-button></div>
+    {% elif ai.draft_reason %}<p>{{ ai.draft_reason }}</p>
+    {% elif busy %}<p>A script is being written now.</p>
+    {% else %}
+    <p>{{ 'It is written again from the plan. The version you have now is kept.' if draft else 'It is written from the plan.' }}{% if cost %} It costs about ${{ '%.3f'|format(cost) }}.{% endif %}</p>
+    <div><wa-button type="submit" variant="brand"><wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ 'Write this scene again' if draft else 'Write this scene’s script' }}</wa-button></div>
+    {% endif %}
+  </form>
+  {% if earlier %}
+  <h3 class="wa-heading-s">Earlier versions</h3>
+  {% for old in earlier %}
+  <wa-details summary="Version {{ old.number }}, {{ 'prose' if old.script is none else 'script' }}, {{ 'yours' if old.origin == 'person' else 'by the AI' }}" appearance="plain">
+    <form class="wa-stack wa-gap-xs" method="post" action="{{ base }}/drafts/{{ key }}" hx-post="{{ base }}/drafts/{{ key }}" hx-target="#story-editor-body">
+      <input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="number" value="{{ old.number }}">
+      <div class="story-text">{{ old.text }}</div>
+      {% if old.script is not none %}<div><wa-button type="submit" size="s" appearance="outlined">Use this one</wa-button></div>{% endif %}
+    </form>
+  </wa-details>
+  {% endfor %}
+  {% endif %}
+</div>

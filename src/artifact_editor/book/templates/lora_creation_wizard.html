@@ -1,13 +1,16 @@
 {% extends "base.html" %}
 {% block title %}<title>Create LoRA · {{ title }}</title>{% endblock %}
 {% set min_training_images = 5 if draft and draft.get('character_tag') else 30 %}
+{% block breadcrumbs %}
+{% set lora_character_tag = (draft or values).get('character_tag') %}
+{% set lora_character_name = character_catalog.get(lora_character_tag, {}).get('name') if lora_character_tag else '' %}
+{% include "lora-breadcrumbs.html" %}
+{% endblock %}
 {% block scripts %}
-<script defer src="/static/js/lora-live.js?v=3"></script>
-<script defer src="/static/js/styler-samples.js?v=llama-description-1" data-styler-websocket="{{ websocket_url().replace('/ws', '/styler-ws') }}"></script>
-<script src="/static/js/lora-wizard.js?v=websocket-3" defer></script>
+<script defer src="/static/js/lora-live.js?v=4"></script>
+<script src="/static/js/lora-wizard.js?v=caption-review-1" defer></script>
 {% endblock %}
 {% block styles %}
-<link rel="stylesheet" href="/static/styles/gpu-queue.css?v=dual-llama-1">
 <style>
 .lora-wizard { max-width: 960px; margin: 2rem auto; padding: 1rem; }
 .lora-steps { display: flex; flex-wrap: wrap; gap: .75rem; padding: 0; list-style: none; }
@@ -41,34 +44,133 @@
 .lora-caption wa-textarea::part(label) { padding-inline-end: 2rem; }
 .lora-caption .caption-wand { position: absolute; top: 0; right: 0; z-index: 1; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; min-height: 0; padding: .25rem; border: 0; border-radius: .3rem; cursor: pointer; }
 .caption-wand svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.8; }
+
+/* Caption review */
+.lora-wizard.is-caption-review { max-width: 1000px; min-width: 0; }
+.is-caption-review > *, .is-caption-review form, .is-caption-review .lora-reference { min-width: 0; }
+.is-caption-review .lora-steps { gap: .4rem; margin: 0; }
+.is-caption-review .lora-steps li { font-size: .85rem; }
+.is-caption-review .lora-steps [aria-current] { outline-width: 1px; }
+.lora-review-intro h2, .lora-review-intro p { margin: 0 0 .4rem; }
+.lora-review-intro p, .lora-review-tools p { color: var(--wa-color-text-quiet, #aaa); }
+.lora-review-tools { border: 1px solid var(--wa-color-surface-border, #555); border-radius: .6rem; padding: .65rem .9rem; }
+.lora-review-tools summary { cursor: pointer; font-weight: 600; }
+.lora-review-tools[open] summary { margin-bottom: .75rem; }
+.lora-review-tools form + form { margin-top: 1rem; }
+.lora-caption-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; }
+.lora-caption-list .lora-reference {
+    display: grid; grid-template-columns: minmax(110px, 170px) minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto; align-items: start; gap: .5rem 1rem;
+    padding: .8rem; background: var(--wa-color-surface-default, #202024);
+    border-radius: .7rem; box-sizing: border-box;
+}
+.lora-caption-list .lora-reference > .lora-image-open {
+    grid-column: 1; grid-row: 1 / 4; height: auto; min-height: 0; max-height: none;
+    align-self: center; margin: .65rem 0; background: #121318; color: #ddd; border: 0;
+    box-shadow: none; border-radius: .4rem; line-height: 1.3;
+}
+.lora-caption-list .lora-image-open img { width: 100%; height: 190px; object-fit: contain; }
+.lora-image-number { display: block; padding: .3rem; font-size: .8rem; text-align: center; }
+.lora-caption-list .lora-reference > wa-select,
+.lora-caption-list .lora-reference > .lora-caption,
+.lora-caption-list .lora-reference > [data-image-save-status],
+.lora-caption-list .lora-reference > [name="remove_image"] { grid-column: 2; min-width: 0; }
+.lora-caption-list wa-select, .lora-caption-list wa-textarea { width: 100%; min-width: 0; }
+.lora-caption-list .lora-caption { min-width: 0; }
+.lora-caption-list [data-image-save-status] { color: var(--wa-color-text-quiet, #aaa); font-size: .8rem; }
+.lora-review-navigation {
+    position: sticky; bottom: .5rem; z-index: 2; display: flex; align-items: center;
+    justify-content: space-between; gap: .75rem; padding: .65rem .8rem;
+    background: var(--wa-color-surface-default, #202024);
+    border: 1px solid var(--wa-color-surface-border, #555); border-radius: .65rem;
+    box-shadow: 0 .2rem .8rem rgb(0 0 0 / 20%);
+}
+#lora-image-viewer[open] { display: block; }
+#lora-image-viewer .lora-reference {
+    display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: .75rem 1rem; align-items: start;
+}
+#lora-image-viewer .lora-reference > img {
+    grid-column: 1; grid-row: 1 / 5; width: 100%; height: min(65vh, 700px); object-fit: contain;
+}
+#lora-image-viewer .lora-reference > :not(img) { grid-column: 2; min-width: 0; }
+#lora-image-viewer .lora-reference > wa-select, #lora-image-viewer .lora-caption { width: 100%; }
+#lora-image-viewer .lora-viewer-header { display: flex; justify-content: space-between; gap: 1rem; }
+@media (max-width: 700px) {
+    #lora-image-viewer .lora-reference { grid-template-columns: minmax(0, 1fr); }
+    #lora-image-viewer .lora-reference > img { grid-row: auto; height: 40vh; }
+    #lora-image-viewer .lora-reference > :not(img) { grid-column: 1; }
+}
+@media (min-width: 1100px) {
+    .lora-wizard.is-caption-review { width: min(900px, calc(100% - 21rem)); max-width: none; margin-left: max(1rem, calc((100% - 21rem - 900px) / 2)); margin-right: 21rem; box-sizing: border-box; }
+}
+@media (max-width: 540px) {
+    .lora-wizard.is-caption-review { margin: .5rem auto; padding: .65rem; }
+    .lora-caption-list .lora-reference { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+    .lora-caption-list .lora-reference > .lora-image-open,
+    .lora-caption-list .lora-reference > wa-select, .lora-caption-list .lora-reference > .lora-caption,
+    .lora-caption-list .lora-reference > [data-image-save-status], .lora-caption-list .lora-reference > [name="remove_image"] { grid-column: 1; grid-row: auto; }
+    .lora-caption-list .lora-image-open img { height: 200px; }
+}
+
+.lora-caption-list .lora-reference > [name="remove_image"] { grid-row: 4; justify-self: start; }
+.lora-caption-list .lora-reference > .lora-caption { grid-row: 2; }
+.lora-caption-list .lora-reference > [data-image-save-status] { grid-row: 3; }
+.lora-caption-list .lora-reference > .lora-image-open { grid-row: 1 / 5; }
+@media (max-width: 540px) {
+    .lora-caption-list .lora-reference > .lora-image-open,
+    .lora-caption-list .lora-reference > .lora-caption,
+    .lora-caption-list .lora-reference > [data-image-save-status],
+    .lora-caption-list .lora-reference > [name="remove_image"] { grid-row: auto; }
+}
+
 </style>
 {% endblock %}
 {% block body %}
-<main id="lora-wizard" class="lora-wizard wa-stack"
+<main id="lora-wizard" class="lora-wizard wa-stack{% if step == 3 %} is-caption-review{% endif %}"
     data-last-modified-image="{{ draft.get('last_modified_image_id', '') if draft else '' }}"
     {% if draft %}data-live-url="{{ websocket_url('/lora-wizard-ws?' ~ {'author': book.author.name, 'title': book.title, 'draft': draft.id}|urlencode) }}"
     data-status="{{ draft.status }}" data-caption-state="{{ draft.get('caption_state', '') }}"{% endif %}>
     <div><wa-button href="{{ book.bookurl }}">Back to book</wa-button></div>
+    {% if step == 3 %}
+    <div class="lora-review-intro">
+        <h2>Review captions</h2>
+        <p>{{ draft.name }} · {{ draft.images|length }} images · Trigger <strong>{{ draft.trigger }}</strong></p>
+        <p>Edit captions and character tags below. Changes save automatically.</p>
+    </div>
+    {% else %}
     <h2>Create a {{ 'Krea 2 character' if (draft or values).get('character_tag') else 'Z-Image Turbo' }} LoRA</h2>
     <p>Teach a consistent style, character, or concept for {{ title }}.</p>
+    {% endif %}
     <ol class="lora-steps" aria-label="Creation steps">
-        {% for label in steps %}<li {% if loop.index == step %}aria-current="step"{% endif %}>{{ loop.index }}. {{ label }}</li>{% endfor %}
+        {% for label in steps %}<li {% if loop.index == step %}aria-current="step"{% endif %}>{{ loop.index }}. {{ 'Character images' if loop.index == 2 and draft and draft.get('character_tag') else label }}</li>{% endfor %}
     </ol>
     {% if error %}<wa-callout variant="danger" role="alert">{{ error }}</wa-callout>{% endif %}
-    {% if step in (2, 3) %}
+    {% if step == 3 %}
+    <details class="lora-review-tools">
+        <summary>Caption tools</summary>
+        <form id="lora-add-character-form" action="{{ book.set_book_metadata_url }}loras/characters" method="post" class="wa-stack">
+            <div class="wa-cluster">
+                <wa-input name="name" label="New character" placeholder="Character name" maxlength="160" required></wa-input>
+                <wa-button type="submit">Add character</wa-button>
+            </div>
+            <span data-character-message role="status" aria-live="polite"></span>
+        </form>
+        <form method="post" action="{{ book.set_book_metadata_url }}loras/drafts/{{ draft.id }}/captions"
+            onsubmit="return confirm('Replace every caption? Your current caption edits will be overwritten.')">
+            <input type="hidden" name="replace_all" value="true">
+            <wa-button type="submit" {% if not draft.images or draft.get('caption_state') in ('queued', 'running') %}disabled{% endif %}>Replace all captions</wa-button>
+            <p>Regenerate every caption. Character tags are preserved.</p>
+        </form>
+    </details>
+    {% endif %}
+    {% if step == 2 %}
     <form id="lora-add-character-form" action="{{ book.set_book_metadata_url }}loras/characters" method="post" class="wa-stack">
         <div class="wa-cluster">
             <wa-input name="name" label="New character" placeholder="Character name" maxlength="160" required></wa-input>
             <wa-button type="submit">+ Add character</wa-button>
         </div>
         <span data-character-message role="status" aria-live="polite"></span>
-    </form>
-    {% endif %}
-    {% if step == 3 %}
-    <form method="post" action="{{ book.set_book_metadata_url }}loras/drafts/{{ draft.id }}/captions" class="wa-stack">
-        <input type="hidden" name="replace_all" value="true">
-        <wa-button type="submit" variant="brand" {% if not draft.images or draft.get('caption_state') in ('queued', 'running') %}disabled{% endif %}>🪄 Replace captions</wa-button>
-        <span>Replaces every caption. Character selections are preserved and included.</span>
     </form>
     {% endif %}
     <form method="post" class="wa-stack" {% if step == 2 and draft %}data-source-selection-autosave action="{{ book.set_book_metadata_url }}loras/new?draft={{ draft.id }}&amp;step=2"{% endif %}>
@@ -84,8 +186,12 @@
             hint="A distinctive word or phrase to include in captions and future image prompts." required></wa-input>
     {% elif step == 2 %}
         <h3>2. Choose {{ 'character training' if draft.get('character_tag') else 'book source' }} images</h3>
+        {% if draft.get('character_tag') %}
+        <p>All {{ source_images|length }} character training images are included.</p>
+        {% else %}
         <p>{{ source_images|length }} {{ 'training images for this character.' if draft.get('character_tag') else 'images found in this book’s source directory, including its subdirectories.' }} Choose {{ min_training_images }}–50 images. The first 50 are selected initially; uncheck extras or select replacements.</p>
         <p id="lora-source-selection-count" role="status" aria-live="polite"></p>
+        {% endif %}
         {% if not source_images %}
             <wa-callout variant="neutral">No images found in this book’s source directory. Add illustrations there, then reload this page.</wa-callout>
         {% elif source_images|length < min_training_images %}
@@ -94,8 +200,11 @@
         <div class="lora-references">
             {% for filename in source_images %}<div class="lora-reference wa-stack">
                 <img src="{{ book.set_book_metadata_url }}loras/source?file={{ filename|urlencode }}" alt="{{ filename }}" loading="lazy">
+                {% if draft.get('character_tag') %}<span>{{ filename }}</span>
+                {% else %}
                 <label><input type="checkbox" name="source_images" value="{{ filename }}"
                     {% if (request.method == 'POST' and filename in request.form.getlist('source_images')) or (request.method != 'POST' and (filename in (draft.get('selected_source_images', []) if draft.get('selected_source_images') else selected_sources) or (not draft.get('selected_source_images') and not draft.images and loop.index <= 50))) %}checked{% endif %}> {{ filename }}</label>
+                {% endif %}
                 {% set selected = request.form.getlist('characters_' ~ filename) if request.method == 'POST' else source_characters.get(filename, []) %}
                 <wa-select name="characters_{{ filename }}" label="Characters" multiple clearable placement="bottom"
                     placeholder="Choose characters" data-saved-characters='{{ selected|tojson }}' >
@@ -104,22 +213,21 @@
             </div>{% endfor %}
         </div>
     {% elif step == 3 %}
-        <h3>3. Review automatic captions</h3>
-        <p>Qwen3.5 captions the selected images locally and includes “{{ draft.trigger }}”. You can edit the results after captioning finishes. Selected characters are included as [NAME] tags in training captions.</p>
         <div id="lora-live-caption-status" role="status">
         {% if draft.get('caption_state') in ('queued', 'running') %}
             <wa-callout variant="neutral">{{ 'Queued for local Qwen captioning.' if draft.caption_state == 'queued' else 'Generating captions with local Qwen.' }}
-                {{ draft.images|selectattr('caption_generated')|list|length }} of {{ draft.images|length }} captions saved. This page updates automatically.</wa-callout>
+                [{{ draft.images|selectattr('caption_generated')|list|length }}/{{ draft.images|length }}] Captions saved. This page updates automatically.</wa-callout>
         {% elif draft.get('caption_state') == 'failed' %}
             <wa-callout variant="danger">{{ draft.caption_error }} Completed captions are saved.</wa-callout>
         {% endif %}
         </div>
-        <div class="lora-references">
-            {% for image in draft.images %}<div class="lora-reference wa-stack" id="lora-image-{{ image.id }}"
+        <div class="lora-references lora-caption-list">
+            {% for image in draft.images %}<div class="lora-reference" id="lora-image-{{ image.id }}"
                 data-lora-image="{{ image.id }}"
                 data-save-url="{{ book.set_book_metadata_url }}loras/drafts/{{ draft.id }}/images/{{ image.id }}">
-                <button type="button" class="lora-image-open" aria-label="Enlarge {{ image.original_name }}">
-                    <img src="{{ book.set_book_metadata_url }}loras/drafts/{{ draft.id }}/images/{{ image.id }}" alt="{{ image.original_name }}">
+                <button type="button" class="lora-image-open" aria-label="Enlarge image {{ loop.index }}">
+                    <img src="{{ book.set_book_metadata_url }}loras/drafts/{{ draft.id }}/images/{{ image.id }}" alt="Training image {{ loop.index }}" loading="lazy">
+                    <span class="lora-image-number">Image {{ loop.index }} · Enlarge</span>
                 </button>
                 {% set selected = request.form.getlist('characters_' ~ image.id) if request.method == 'POST' else image.get('character_tags', []) %}
                 <wa-select name="characters_{{ image.id }}" label="Characters" multiple clearable placement="bottom"
@@ -127,15 +235,17 @@
                     {% if draft.get('caption_state') in ('queued', 'running') %}disabled{% endif %}>
                     {% for tag, character in character_catalog.items() %}<wa-option value="{{ tag }}" {% if tag in selected %}selected{% endif %}>{{ character.get('name', tag) }}</wa-option>{% endfor %}
                 </wa-select>
+                {% if not draft.get('character_tag') %}
                 <button type="submit" name="remove_image" value="{{ image.id }}" formnovalidate
                     {% if draft.images|length <= 1 %}disabled{% endif %}
                     aria-label="Remove {{ image.original_name }} from training">Remove image</button>
+                {% endif %}
                 <div class="lora-caption">
                     <button type="button" class="caption-wand" aria-label="Generate caption for {{ image.original_name }}"
                         title="Generate automatic caption" {% if draft.get('caption_state') in ('queued', 'running') %}disabled{% endif %}>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 12-12 4 4L8 24M13 11l4 4M6 2v6M3 5h6M19 1v4M17 3h4M20 17v5M17.5 19.5h5" transform="translate(0 -2)"></path></svg>
                     </button>
-                <wa-textarea label="Caption for {{ image.original_name }}" name="caption_{{ image.id }}"
+                <wa-textarea label="Caption" name="caption_{{ image.id }}" rows="4" resize="vertical"
                     value="{{ request.form.get('caption_' ~ image.id, image.caption) }}" maxlength="4000" {% if draft.get('caption_state') in ('queued', 'running') %}disabled{% endif %} required></wa-textarea>
                 </div>
                 <span data-image-save-status role="status" aria-live="polite"></span>
@@ -176,9 +286,9 @@
         </div>
         <wa-button href="{{ book.set_book_metadata_url }}loras/drafts/{{ draft.id }}/log" target="_blank">View training log</wa-button>
     {% endif %}
-        <div class="wa-cluster">
+        <div class="wa-cluster{% if step == 3 %} lora-review-navigation{% endif %}">
             {% if step > 1 and draft.status not in ('queued', 'waiting_for_gpu', 'training', 'complete') and draft.get('caption_state') not in ('queued', 'running') %}<wa-button href="{{ book.set_book_metadata_url }}loras/new?draft={{ draft.id }}&amp;step={{ step - 1 }}">Back</wa-button>{% endif %}
-            {% if step < 4 %}<wa-button {% if step == 2 %}id="lora-select-source-submit" data-min-images="{{ min_training_images }}"{% endif %} type="submit" variant="brand" {% if (step == 2 and source_images|length < min_training_images) or (draft and draft.get('caption_state') in ('queued', 'running')) %}disabled{% endif %}>{{ 'Review dataset' if step == 3 else 'Use selected images' if step == 2 else 'Continue' }}</wa-button>
+            {% if step < 4 %}<wa-button {% if step == 2 %}id="lora-select-source-submit" data-min-images="{{ min_training_images }}"{% endif %} type="submit" variant="brand" {% if (step == 2 and source_images|length < min_training_images) or (draft and draft.get('caption_state') in ('queued', 'running')) %}disabled{% endif %}>{{ 'Review dataset' if step == 3 else ('Continue with all images' if draft.get('character_tag') else 'Use selected images') if step == 2 else 'Continue' }}</wa-button>
             {% else %}<wa-button type="submit" variant="brand" {% if draft.status in ('queued', 'waiting_for_gpu', 'training', 'complete') %}disabled{% endif %}>{{ 'Retry training' if draft.status == 'failed' else 'Train LoRA' }}</wa-button>{% endif %}
         </div>
     </form>
@@ -196,7 +306,6 @@
             <div data-viewer-content></div>
         </dialog>
     {% endif %}
-    {% if draft %}<p>Your progress is saved. Bookmark this page to return to this draft.</p>{% endif %}
+    {% if draft and step != 3 %}<p>Your progress is saved. Bookmark this page to return to this draft.</p>{% endif %}
 </main>
-{% include "job-queue.html" %}
 {% endblock %}

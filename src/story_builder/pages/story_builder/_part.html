@@ -1,0 +1,24 @@
+<div class="wa-stack wa-gap-m">
+  <div class="wa-grid wa-gap-s story-entries">
+    {% for card in slots %}{% include 'story_builder/_card.html' %}{% endfor %}
+  </div>
+  {% if due %}
+  <div class="wa-stack wa-gap-2xs">
+    <strong>Setups here</strong>
+    {% for entry in due %}
+    <span class="wa-caption-m">{{ 'Plant' if entry.planted_in == number else 'Pay off' }}: {{ entry.name or entry.value }}</span>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="wa-stack wa-gap-s">
+    {% for card in scenes %}<div id="{{ card.id }}">{% include 'story_builder/_card.html' %}</div>{% endfor %}
+  </div>
+  <div class="wa-cluster wa-gap-xs">
+    {% if ai.ready %}
+    <wa-button size="s" appearance="outlined" hx-post="{{ base }}/jobs" hx-vals='{"kind": "plan_part", "target": "{{ number }}", "provider": "{{ ai.provider }}"}' hx-swap="none"{% if busy %} disabled{% endif %}>
+      <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>Plan the scenes</wa-button>
+    {% endif %}
+    <wa-button size="s" appearance="plain" hx-post="{{ base }}/parts/{{ number }}/scenes" hx-vals='{"change": "more"}' hx-target="#story-editor-body">Add a scene</wa-button>
+    <wa-button size="s" appearance="plain" hx-post="{{ base }}/parts/{{ number }}/scenes" hx-vals='{"change": "fewer"}' hx-target="#story-editor-body">Remove the last scene</wa-button>
+  </div>
+</div>

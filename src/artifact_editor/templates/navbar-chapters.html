@@ -1,0 +1,16 @@
+{% macro chapter_label(entry) -%}
+  {% set numbered_title = 'Chapter ' ~ entry.number -%}
+  {{ numbered_title }}{% if entry.chapter_title and entry.chapter_title != numbered_title %}: {{ entry.chapter_title }}{% endif %}
+{%- endmacro %}
+<button type="button" id="navbar-chapters-trigger" popovertarget="navbar-chapters">
+  <span id="navbar-chapters-title">{{ chapter_label(chapter) }}</span>
+  <wa-icon name="chevron-down" aria-hidden="true"></wa-icon>
+</button>
+<nav id="navbar-chapters" aria-label="Chapters" popover>
+  {% for entry in chapter_choices %}
+  <a href="{{ url_for('library.book.chapter.chapter_base', **entry.kwargs) }}"
+     {% if entry.number == chapter.number %}aria-current="page"{% endif %}>
+    {{ chapter_label(entry) }}
+  </a>
+  {% endfor %}
+</nav>

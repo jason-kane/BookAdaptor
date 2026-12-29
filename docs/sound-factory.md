@@ -21,7 +21,8 @@ the repository root. Unset the token afterwards. Allow space for both the
 download and converted weights. The installer verifies a pinned [Diffusers
 converter](https://github.com/huggingface/diffusers/blob/de988b7ee77c393a63865d265d19e267ef9c7bf5/scripts/convert_stable_audio_3_to_diffusers.py),
 uses the bundled T5Gemma encoder, and installs the converted pipeline under
-`assets/models/stable-audio-3-medium`. Inference runs locally without a token.
+`comfy/ComfyUI/models/diffusers/stable-audio-3-medium`, with the other local
+models (`/models/diffusers` in the worker). Inference runs locally without a token.
 
 Describe the sound, choose 1–30 seconds (default 5), and select **Generate sound**.
 Keep the page open while the request waits for the GPU worker. The worker

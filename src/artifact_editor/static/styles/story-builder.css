@@ -1,0 +1,99 @@
+/* StoryBuilder pages. Everything else comes from Web Awesome. */
+.story-page { padding: var(--wa-space-l); min-width: 0; }
+.story-narrow { width: 100%; max-width: 70ch; margin-inline: auto; }
+.story-ask progress { width: 100%; }
+.story-text, .story-card-text { white-space: pre-line; overflow-wrap: anywhere; }
+
+.story-columns { display: grid; grid-template-columns: minmax(20ch, 38ch) minmax(0, 1fr); gap: var(--wa-space-xl); align-items: start; }
+.story-ask { position: sticky; top: var(--wa-space-4xl); max-height: calc(100vh - var(--wa-space-5xl)); overflow-y: auto; padding-inline-end: var(--wa-space-2xs); }
+.story-chapters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--wa-space-l); align-items: start; }
+
+.story-card {
+  display: flex; flex-direction: column; gap: var(--wa-space-2xs);
+  padding: var(--wa-space-s); color: inherit; text-decoration: none; overflow-wrap: anywhere;
+  background: var(--wa-color-surface-raised);
+  border: var(--wa-border-width-s) solid var(--wa-color-surface-border);
+  border-radius: var(--wa-border-radius-m);
+}
+.story-card[data-state='missing'] { background: transparent; border-style: dashed; }
+.story-card[data-state='suggested'] { border-color: var(--wa-color-warning-border-loud); }
+.story-card:hover { border-color: var(--wa-color-brand-border-loud); color: inherit; }
+.story-card:focus-visible { outline: var(--wa-focus-ring); outline-offset: var(--wa-focus-ring-offset); }
+.story-card-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+
+.story-quote { padding-inline-start: var(--wa-space-s); border-inline-start: var(--wa-border-width-m) solid var(--wa-color-surface-border); }
+
+.story-draft { max-width: 75ch; }
+.story-draft progress { width: 100%; }
+.story-passage { padding-block-end: var(--wa-space-m); border-block-end: var(--wa-border-width-s) solid var(--wa-color-surface-border); }
+.story-in-book { max-height: 40vh; overflow-y: auto; }
+
+@media (max-width: 75rem) { .story-chapters { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 56rem) {
+  .story-columns { grid-template-columns: minmax(0, 1fr); }
+  .story-ask { position: static; max-height: none; }
+}
+
+/* Longer stories: one collapsible row for each episode. */
+.story-part-summary { flex: 1; min-width: 0; padding-inline-end: var(--wa-space-s); }
+.story-part::part(content) { padding-block-start: var(--wa-space-s); }
+
+/* An episode with nothing to redraft leaves no gap. */
+.story-fragment:empty { display: none; }
+
+/* How full each episode is. The two hues are checked for colour-blind separation, and the episode part is hatched too. */
+.story-fullness { --season: #257de0; --episode: #f47230; }
+.wa-dark .story-fullness { --season: #338ced; --episode: #e76624; }
+.story-plot-season { background: var(--season); }
+.story-plot-episode { background: repeating-linear-gradient(135deg, var(--episode) 0 0.4em, color-mix(in oklab, var(--episode), black 28%) 0.4em 0.6em); }
+.story-key { inline-size: 1em; block-size: 1em; border-radius: var(--wa-border-radius-s); }
+.story-bars > ul { margin: 0; }
+.story-bar-row {
+  display: grid; grid-template-columns: minmax(10ch, 1fr) minmax(12ch, 2fr) 5ch 19ch 25ch;
+  gap: var(--wa-space-s); align-items: center; padding-block: var(--wa-space-2xs); color: inherit; text-decoration: none;
+}
+a.story-bar-row:hover { color: inherit; background: var(--wa-color-surface-raised); }
+a.story-bar-row:focus-visible, .story-plot-beat:focus-visible { outline: var(--wa-focus-ring); outline-offset: var(--wa-focus-ring-offset); }
+.story-bar { position: relative; display: flex; gap: 2px; block-size: 1.1em; background: var(--wa-color-surface-lowered); }
+.story-bar > :last-child { border-start-end-radius: var(--wa-border-radius-s); border-end-end-radius: var(--wa-border-radius-s); }
+.story-bar::after {
+  content: ''; position: absolute; inset-block: calc(-1 * var(--wa-space-2xs)); inset-inline-start: var(--full);
+  border-inline-start: 2px dashed var(--wa-color-text-normal);
+}
+.story-bar-axis { position: relative; block-size: 1.5em; }
+.story-bar-axis > span { position: absolute; inset-inline-start: var(--full); transform: translateX(-50%); white-space: nowrap; }
+.story-bar-total { text-align: end; font-variant-numeric: tabular-nums; }
+.story-plot { margin-block-start: var(--wa-space-l); scroll-margin-block-start: var(--wa-space-5xl); }
+.story-plot-beat {
+  display: flex; flex-direction: column; padding: var(--wa-space-2xs) var(--wa-space-s); color: inherit; text-decoration: none;
+  border-inline-start: var(--wa-border-width-m) solid var(--wa-color-surface-border);
+}
+.story-plot-beat:hover { color: inherit; border-color: var(--wa-color-brand-border-loud); }
+@media (max-width: 75rem) {
+  .story-bar-row { grid-template-columns: minmax(0, 1fr) 5ch; }
+  .story-bar, .story-bar-axis { grid-column: 1 / -1; }
+  .story-bar { order: 1; }
+  .story-bar-row > .wa-caption-s, .story-bar-row > .wa-cluster { order: 2; grid-column: 1 / -1; }
+  .story-bar-row[aria-hidden] > :first-child { display: none; }
+}
+
+/* A script, set out as film scripts are: speech in a narrow column, everything else across the page. */
+.story-script-page { inline-size: 100%; max-inline-size: 85ch; margin-inline: auto; }
+.story-scene { padding-block: var(--wa-space-l); border-block-start: var(--wa-border-width-s) solid var(--wa-color-surface-border); }
+.story-script { display: flex; flex-direction: column; gap: var(--wa-space-2xs); }
+.story-line {
+  display: flex; flex-direction: column; padding: var(--wa-space-2xs) var(--wa-space-s); color: inherit; text-decoration: none;
+  overflow-wrap: anywhere; border-radius: var(--wa-border-radius-m); border-inline-start: var(--wa-border-width-m) solid transparent;
+}
+.story-line:hover { color: inherit; background: var(--wa-color-surface-lowered); }
+.story-line:focus-visible { outline: var(--wa-focus-ring); outline-offset: var(--wa-focus-ring-offset); }
+.story-line[data-look] { border-inline-start-color: var(--wa-color-warning-border-loud); }
+.story-slug > strong { text-transform: uppercase; }
+.story-script > .story-speech { inline-size: min(100%, 48ch); align-self: center; }
+.story-look { color: var(--wa-color-warning-on-quiet); }
+.story-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); border: 0; padding: 0; margin: 0; }
+.story-who > wa-input { grid-column: 1 / -1; }
+
+/* The same script on a chapter page's Script tab, without what only makes sense on its own page. */
+.story-here, .story-in-chapter .story-elsewhere { display: none; }
+.story-in-chapter .story-here { display: revert; }

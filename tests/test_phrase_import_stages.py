@@ -73,6 +73,15 @@ def test_split_is_reused_without_typesetting_or_planning(prepared):
     p.scope['finish_chapter_import'].assert_not_called()
 
 
+def test_split_revision_tracks_persisted_split(prepared):
+    p = prepared
+    assert p.state.split_revision(p.chapter)
+    p.state.split_path(p.chapter).unlink()
+    assert p.state.split_revision(p.chapter) is None
+    p.state.remember_split(p.chapter, p.fingerprint)
+    assert p.state.split_revision(p.chapter)
+
+
 @pytest.mark.parametrize('failure', ['enqueue_typesetting', 'finish_chapter_import'])
 def test_failed_import_can_retry_without_splitting_even_after_timeline_edit(prepared, failure):
     p = prepared

@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}<title>{{ story.title }} · StoryBuilder</title>{% endblock %}
+{% block breadcrumbs %}
+<wa-breadcrumb-item href="/">Home</wa-breadcrumb-item>
+<wa-breadcrumb-item href="{{ url_for('story_builder.index') }}">StoryBuilder</wa-breadcrumb-item>
+<wa-breadcrumb-item>{{ story.title }}</wa-breadcrumb-item>
+{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/story-builder.css', v='7') }}">{% endblock %}
+{% block scripts %}<script defer src="{{ url_for('static', filename='js/story-builder.js', v='4') }}"></script>{% endblock %}
+{% block body %}
+<main class="story-page wa-stack wa-gap-l" id="story-builder" data-live="{{ shape.live }}"
+      data-socket="{{ websocket_url('/story-builder-ws') }}?story={{ story.id }}">
+  <header class="wa-split wa-align-items-start">
+    <div class="wa-stack wa-gap-xs">{{ parts['story-title'] }}{{ parts['story-book'] }}</div>
+    <wa-button size="s" appearance="plain" variant="danger" data-dialog="open story-delete">Delete story</wa-button>
+  </header>
+  <div class="story-columns">
+    <aside class="story-ask wa-stack wa-gap-m">
+      {{ parts['story-progress'] }}
+      {{ parts['story-question'] }}
+      {{ parts['story-ai'] }}
+      {{ parts['story-jobs'] }}
+      <wa-details summary="Your notes" appearance="plain"><div class="story-text">{{ story.intake_text }}</div></wa-details>
+      <wa-details summary="Template: {{ template_name }}" appearance="plain">
+        <div class="wa-stack wa-gap-xs">
+          {% if template_problem %}<wa-callout variant="danger" size="s"><wa-icon slot="icon" name="circle-exclamation"></wa-icon>{{ template_problem }}</wa-callout>{% endif %}
+          <span class="wa-caption-m">Version {{ story.template_version }}. What the AI is told, and the file to edit:</span>
+          <ul class="wa-stack wa-gap-2xs wa-list-plain">
+            {% for prompt in prompts %}
+            <li class="wa-caption-s"><strong>{{ prompt.label }}</strong>{% if prompt.shared %} (shared default){% endif %}<br><span class="story-text">{{ prompt.file }}</span></li>
+            {% endfor %}
+          </ul>
+        </div>
+      </wa-details>
+      <p class="wa-caption-s" id="story-offline" hidden>Live updates are off. Reload to see changes made elsewhere.</p>
+    </aside>
+    <wa-tab-group class="story-board">
+      {% for tab in shape.tabs %}<wa-tab panel="{{ tab.name }}">{{ tab.title }}</wa-tab>
+      {% endfor %}
+      <wa-tab panel="draft">{{ 'Script' if shape.script else 'Draft' }}</wa-tab>
+      {% for tab in shape.tabs %}
+      <wa-tab-panel name="{{ tab.name }}">
+        <div class="wa-stack {{ 'wa-gap-l' if tab.parts else 'wa-gap-xl' }}">
+          {% if loop.first and shape.has('plan_season') %}{{ parts['story-season'] }}{% endif %}
+          {% for section in tab.sections %}{{ parts['story-section-' + section] }}{% endfor %}
+          {% if tab.parts and 'story-fullness' in parts %}{{ parts['story-fullness'] }}{% endif %}
+          {% if tab.parts and shape.repeats %}
+          <div class="wa-stack wa-gap-s">
+            {% for number in shape.parts %}
+            <wa-details class="story-part" id="story-episode-{{ number }}"><div slot="summary" class="story-part-summary">{{ parts['story-chapter-%d'|format(number)] }}</div>{{ parts['story-part-%d'|format(number)] }}{{ parts['story-plot-%d'|format(number)] }}</wa-details>
+            {{ parts['story-part-redraft-%d'|format(number)] }}
+            {% endfor %}
+          </div>
+          {% elif tab.parts %}
+          <div class="story-chapters">
+            {% for number in shape.parts %}
+            <section class="wa-stack wa-gap-s">
+              {{ parts['story-chapter-%d'|format(number)] }}
+              {% for beat in shape.beats if beat.chapter == number %}{{ parts[card_id('beat:' + beat.key)] }}{% endfor %}
+            </section>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
+      </wa-tab-panel>
+      {% endfor %}
+      <wa-tab-panel name="draft">
+        <div class="wa-stack {{ 'wa-gap-s' if shape.repeats else 'wa-gap-xl' }} story-draft">
+          {{ parts['story-draft'] }}
+          {% for number in shape.parts %}
+          {% if shape.repeats %}
+          <wa-details class="story-part"><div slot="summary" class="story-part-summary">{{ parts['story-draft-head-%d'|format(number)] }}</div>
+            <div class="wa-stack wa-gap-s">{{ parts['story-draft-%d'|format(number)] }}{{ parts['story-draft-book-%d'|format(number)] }}</div></wa-details>
+          {{ parts['story-draft-redraft-%d'|format(number)] }}
+          {% else %}
+          <section class="wa-stack wa-gap-s">
+            {{ parts['story-draft-%d'|format(number)] }}
+            {{ parts['story-draft-book-%d'|format(number)] }}
+          </section>
+          {% endif %}
+          {% endfor %}
+        </div>
+      </wa-tab-panel>
+    </wa-tab-group>
+  </div>
+</main>
+<wa-dialog id="story-editor" label="{{ heading or 'Edit' }}"{% if editor %} open{% endif %}><div id="story-editor-body">{{ editor }}</div></wa-dialog>
+<wa-dialog id="story-delete" label="Delete this story?">
+  <div class="wa-stack wa-gap-m">
+    <p>This deletes the notes, answers, plans, and drafts for “{{ story.title }}”. It can’t be undone. The book stays in the Library.</p>
+    <form class="wa-cluster" method="post" action="{{ base }}/delete">
+      <wa-button type="submit" variant="danger">Delete story</wa-button>
+      <wa-button appearance="outlined" data-dialog="close">Cancel</wa-button>
+    </form>
+  </div>
+</wa-dialog>
+{% endblock %}

@@ -1,21 +1,12 @@
-<link rel="stylesheet" href="/static/styles/cpu-queue.css?v=15">
-<script defer src="/static/js/cpu-queue.js?v=score-1"></script>
-<script defer src="/static/js/animation-notifications.js?v=3"></script>
-<script defer src="/static/js/queue-dependencies.js?v=2"></script>
-<link rel="stylesheet" href="/static/styles/queue-panels.css?v=1">
-<script defer src="/static/js/queue-panels.js?v=4"></script>
 <svg id="queue-dependency-lines" aria-hidden="true" focusable="false"></svg>
-<aside id="cpu-job-queue" data-queue-panel aria-label="CPU queue">
-    <header data-queue-drag-handle tabindex="0" aria-label="Move CPU queue" title="Drag to move. Arrow keys move; Shift moves faster.">
+<aside id="cpu-job-queue" data-queue-panel aria-label="CPU queue" hidden>
+    <header data-queue-drag-handle tabindex="0" aria-label="Move CPU queue" title="Drag or use arrow keys to move">
         <h2 style="display:flex; flex-direction:column; line-height:1.2;">
             <span data-cpu-model>CPU</span>
             <span data-cpu-capacity style="font-weight:400;" hidden></span>
         </h2>
         <span id="cpu-queue-count"></span>
-        <wa-button id="cpu-queue-toggle" size="small" appearance="plain"
-            aria-label="Minimize CPU queue" aria-expanded="true" title="Minimize CPU queue">
-            <wa-icon name="chevron-down" aria-hidden="true"></wa-icon>
-        </wa-button>
+        <button type="button" class="navbar-queue-close" aria-label="Close CPU queue" title="Close CPU queue">×</button>
     </header>
     <div class="cpu-queue-body">
         <section class="cpu-resource-meters" aria-label="Host resource usage">

@@ -3,7 +3,7 @@ import importlib.util
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -62,7 +62,7 @@ def test_failure_resumes_render_without_reimporting_or_repeating_director(shoote
     assert module.read(chapter)['status'] == 'complete'
     loop.start.assert_called_once_with(chapter, rounds=6)
     loop.run.assert_called_once()
-    operations['import_chapter_content'].assert_called_once_with(chapter, sections_json='original text')
+    operations['import_chapter_content'].assert_called_once_with(chapter, sections_json='original text', progress=ANY)
     operations['audio'].assert_called_once()
     chapter.textoviva.prepare_missing_image_prompts.assert_called_once()
     chapter.textoviva.generate_missing_animations.assert_called_once()

@@ -1,0 +1,23 @@
+{% set url = base ~ '/plot/' ~ key ~ ('/' ~ row.id if row else '') %}
+<form class="wa-stack wa-gap-m" method="post" action="{{ url }}" data-title="{{ heading }}" hx-post="{{ url }}" hx-target="#story-editor-body">
+  {% if row %}<input type="hidden" name="revision" value="{{ row.revision }}">{% endif %}
+  {% if error %}
+  <wa-callout variant="warning" size="s" role="alert"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ error }}</wa-callout>
+  {% endif %}
+  {% if outline %}<div class="wa-stack wa-gap-2xs story-quote"><strong class="wa-caption-m">The scene’s outline</strong><span class="story-text">{{ outline }}</span></div>{% endif %}
+  <wa-textarea name="value" label="What happens, and what it changes" rows="2" resize="auto" maxlength="1000" value="{{ value }}"></wa-textarea>
+  <wa-radio-group name="kind" label="Which plot it moves" value="{{ kind }}">
+    <wa-radio value="season">Season: the arc, or something a later {{ word|lower }} needs</wa-radio>
+    <wa-radio value="episode">{{ word }}: this {{ word|lower }}’s own story</wa-radio>
+    <wa-radio value="both">Both, half to each</wa-radio>
+  </wa-radio-group>
+  <wa-radio-group name="size" label="Size" value="{{ size }}">
+    <wa-radio value="small">Small, {{ mins(minutes.small) }} min: one action, line, or discovery</wa-radio>
+    <wa-radio value="medium">Medium, {{ mins(minutes.medium) }} min: an exchange or action that has to be played out</wa-radio>
+    <wa-radio value="large">Large, {{ mins(minutes.large) }} min: several turns, and most of its scene</wa-radio>
+  </wa-radio-group>
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button type="submit" variant="brand">{{ 'Keep or save' if row and row.state == 'suggested' else 'Save' }}</wa-button>
+    {% if row %}<wa-button appearance="plain" variant="danger" hx-post="{{ url }}/delete" hx-confirm="Remove this plot beat?">Remove</wa-button>{% endif %}
+  </div>
+</form>

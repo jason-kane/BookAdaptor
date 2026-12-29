@@ -85,6 +85,45 @@ def clear_queued_samples(client, queue='video_render_jobs'):
     ''', 1, queue)
 
 
+def remove_queued_styler_tasks(client, queues, running_key):
+    """Remove pending Styler work across GPU queues in one Redis operation."""
+    removed = client.eval('''
+        local running_id
+        local current = redis.call('GET', KEYS[1])
+        if current then
+            local ok, task = pcall(cjson.decode, current)
+            if ok and type(task) == 'table' then running_id = task.job_id end
+        end
+        local removed, seen = {}, {}
+        for index = 2, #KEYS do
+            local queue = KEYS[index]
+            local kept = {}
+            local changed = false
+            for _, payload in ipairs(redis.call('LRANGE', queue, 0, -1)) do
+                local ok, task = pcall(cjson.decode, payload)
+                local action = ok and type(task) == 'table' and task.action
+                if type(action) == 'string' and (action:sub(1, 7) == 'styler_'
+                        or action == 'stockpile_image_metadata') and type(task.job_id) == 'string'
+                        and task.job_id ~= running_id then
+                    changed = true
+                    if not seen[task.job_id] then
+                        removed[#removed + 1] = payload
+                        seen[task.job_id] = true
+                    end
+                else
+                    kept[#kept + 1] = payload
+                end
+            end
+            if changed then
+                redis.call('DEL', queue)
+                for _, payload in ipairs(kept) do redis.call('RPUSH', queue, payload) end
+            end
+        end
+        return removed
+    ''', len(queues) + 1, running_key, *queues)
+    return [json.loads(payload) for payload in removed]
+
+
 def sample_task(message):
     tag, engine = message['style_tag'], message['engine']
     base_style_prompt = message.get('base_style_prompt', 'classic')
@@ -209,11 +248,15 @@ def run_sample_job(client, task):
         workflow_progress.reset(token)
         client.delete(f"styler_progress:{task['job_id']}")
         client.delete(f"styler_pending:{task['job_id']}")
-    publish_queue_event(client, EVENTS, event)
     if event['state'] == 'complete' and not (task.get('idle_maintenance') or task.get('background_category')):
         from styler.image_tags import schedule
         try:
-            schedule(client, task, path)
+            # Queue the interactive follow-up before the worker chooses another
+            # provider. Waiting for the browser's retag would race that choice.
+            untagged = not event['image_tags']
+            schedule(client, task, path, priority=untagged, force=untagged)
+            event['tagging_requested'] = True
         except Exception:
             import logging
             logging.getLogger(__name__).exception('Unable to queue image tagging')
+    publish_queue_event(client, EVENTS, event)

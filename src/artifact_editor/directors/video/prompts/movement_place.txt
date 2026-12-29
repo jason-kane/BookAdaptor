@@ -1,0 +1,1 @@
+The scene's description can name several rooms. This shot is in the room its action happens in, which the shots before it lead to. Name that room and what stands in it, and no other.

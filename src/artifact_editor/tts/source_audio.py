@@ -573,6 +573,19 @@ def _retimed_phrases(path, modified, size, number, rows):
     return index_phrases(phrases, data['words'], chapter_number=number)
 
 
+def matches_numbered_heading(chapter, phrase, record):
+    """Reuse the reviewed number-only clip after removing a heading prefix."""
+    number = str(chapter.number)
+    return (
+        phrase.get('section_type') == 'chapter_page'
+        and tokens(phrase.get_text(' ')) == [number]
+        and record.get('tokens') in (['chapter', number], ['section', number])
+        and record.get('heading_match', {}).get('chapter') == chapter.number
+        and not any(record.get(key) for key in ('error', 'reuse_from', 'fallback_audio'))
+        and alignment_tokens(record.get('recorded_text', '')) == [number]
+    )
+
+
 def locate(chapter, phrase, voice):
     import const
     book = Path(const.LIBRARY_DIR) / chapter.bookdir
@@ -590,7 +603,8 @@ def locate(chapter, phrase, voice):
         records = _retimed_phrases(str(manifest), metadata.st_mtime_ns, metadata.st_size,
                                    int(chapter.number), rows) or records
     record = records.get(phrase_key(phrase))
-    if record is None or record.get('tokens') != tokens(phrase.get_text(' ')):
+    if record is None or (record.get('tokens') != tokens(phrase.get_text(' '))
+                          and not matches_numbered_heading(chapter, phrase, record)):
         raise ValueError(f'Chapter {chapter.number}, phrase {phrase_key(phrase)}: '
                          'This phrase has changed or is absent from the source recording. Re-align the chapter.')
     if record.get('error'):

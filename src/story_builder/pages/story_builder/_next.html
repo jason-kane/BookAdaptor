@@ -1,0 +1,23 @@
+{%- from 'story_builder/_upcoming.html' import upcoming as first_undrafted -%}
+{%- set upcoming = first_undrafted(story, shape)|trim -%}
+{%- set latest = (upcoming|int - 1) if upcoming else shape.parts|length -%}
+{%- if story.runs|selectattr('state', 'in', ['queued', 'running'])|list -%}
+<div class="wa-stack wa-gap-2xs">
+  <h2 class="wa-heading-m">{{ 'Writing the script now' if shape.script|default(none) else 'Drafting now' }}</h2>
+  <span class="wa-caption-m">Follow it, or stop it, on the {{ 'Script' if shape.script|default(none) else 'Draft' }} tab.</span>
+  {% if shape.script|default(none) and latest %}<div><wa-button size="s" appearance="outlined" href="{{ base }}/scripts/{{ latest }}"><wa-icon slot="start" name="file-lines"></wa-icon>Open script of {{ shape.word|lower }} {{ latest }}</wa-button></div>{% endif %}
+</div>
+{%- elif upcoming -%}
+<div class="wa-stack wa-gap-xs">
+  <h2 class="wa-heading-m">Next: {{ 'write the script of' if shape.script|default(none) else 'draft' }} {{ shape.word|lower }} {{ upcoming }}</h2>
+  <div><wa-button size="s" {% if ai.draft_reason %}appearance="outlined" disabled{% else %}variant="brand" hx-get="{{ base }}/drafts/estimate?scope=chapter:{{ upcoming }}" hx-target="#story-editor-body"{% endif %}>
+    <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ 'Write the script of' if shape.script|default(none) else 'Draft' }} {{ shape.word|lower }} {{ upcoming }}</wa-button></div>
+  <span class="wa-caption-s">{{ ai.draft_reason or 'Shows the cost before anything starts.' }}</span>
+  {% if shape.script|default(none) and latest %}<div><wa-button size="s" appearance="outlined" href="{{ base }}/scripts/{{ latest }}"><wa-icon slot="start" name="file-lines"></wa-icon>Open script of {{ shape.word|lower }} {{ latest }}</wa-button></div>{% endif %}
+</div>
+{%- elif shape.script|default(none) -%}
+<div class="wa-stack wa-gap-xs">
+  <h2 class="wa-heading-m">Every script is written</h2>
+  <div><wa-button size="s" variant="brand" href="{{ base }}/scripts/1"><wa-icon slot="start" name="file-lines"></wa-icon>Open script of {{ shape.word|lower }} 1</wa-button></div>
+</div>
+{%- endif -%}

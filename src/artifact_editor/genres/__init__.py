@@ -10,7 +10,7 @@ from collections.abc import Iterable
 import json
 from pathlib import Path
 
-from . import baseball
+from . import baseball, litrpg
 
 # IDs contain no whitespace so the same values work in the book multi-select.
 GENRES = {
@@ -23,13 +23,14 @@ GENRES = {
     'folklore': 'Folklore',
     'historical-fiction': 'Historical fiction',
     'horror': 'Horror',
+    'litrpg': 'LitRPG',
     'mystery': 'Mystery',
     'poetry': 'Poetry',
     'romance': 'Romance',
     'science-fiction': 'Science fiction',
     'sports': 'Sports',
 }
-RULES = {'baseball': baseball.GUIDANCE}
+RULES = {'baseball': baseball.GUIDANCE, 'litrpg': litrpg.GUIDANCE}
 
 
 def normalize(value: object) -> list[str]:

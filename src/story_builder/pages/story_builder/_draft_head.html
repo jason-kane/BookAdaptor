@@ -1,0 +1,5 @@
+<div class="wa-split wa-gap-xs">
+  <h2 class="wa-heading-m">{{ shape.word }} {{ state.number }}{% if name %}: {{ name }}{% endif %}</h2>
+  <span class="wa-caption-m">{{ state.done }} of {{ state.passages|length }} scenes{% if shape.script|default(none) and state.done %}, about {{ runs(state) }} min{% elif state.words %}, {{ '{:,}'.format(state.words) }} words, about {{ minutes(state.words) }} min{% endif %}
+    {%- if state.check == 'needed' %} · needs a check{% elif state.problems %} · {{ state.problems|length }} to look at{% elif state.check == 'done' %} · checked{% endif %}</span>
+</div>

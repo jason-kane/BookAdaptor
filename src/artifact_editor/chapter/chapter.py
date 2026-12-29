@@ -10,6 +10,7 @@ import traceback
 import uuid
 from hashlib import md5
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Generator, Iterable
 
 import comfy
@@ -27,6 +28,7 @@ import artifact_editor.db.session as session
 from artifact_editor import (
     camera,
     config,
+    presentation,
     tools,
 )
 from artifact_editor.author.author import Author as AuthorOld
@@ -634,6 +636,7 @@ class Chapter:
     def timeline(self):
         """Yield phrases and image slots in chapter document order."""
         from .timeline import image_timings, phrase_audio_missing, phrase_timings, sound_timings
+        from artifact_editor.images.extensions import stale_image_indices
 
         self.load_xml()
         if self.soup:
@@ -648,18 +651,18 @@ class Chapter:
                 animation_filename,
                 animation_frame_count,
             )
-            for image in self.soup.find_all("image"):
+            images = self.soup.find_all("image")
+            stale = stale_image_indices(self, images, image_times)
+            for image in images:
                 timing = image_times.get(str(image["index"]))
                 directory = Path(const.LIBRARY_DIR) / self.get_paragraph_dir(
                     int(image.find_parent("paragraph")["index"]))
                 image_animation_available[str(image["index"])] = bool(animation_filename(image, directory))
                 count = animation_frame_count(image, directory, const.FPS)
                 required = int(timing["frames"] if timing is not None else image.get("frames", 0))
-                image_animation_ready[str(image["index"])] = animation_is_complete(image, count, required)
-                if image.has_attr('sequence_parent'):
-                    from artifact_editor.images.extensions import is_stale
-                    if is_stale(self, image):
-                        image_animation_ready[str(image['index'])] = False
+                image_animation_ready[str(image["index"])] = (
+                    str(image["index"]) not in stale and animation_is_complete(image, count, required)
+                )
                 if timing is not None:
                     timing["animation_frames"] = count
                     timing["animation_shortfall"] = count is not None and count < timing["frames"]
@@ -686,11 +689,10 @@ class Chapter:
                            "timing": silence_times.get(str(tag["index"]))}
                 else:
                     image_filename = self.get_image_filename(tag)
-                    from artifact_editor.images.extensions import is_stale
                     yield {"type": "image", "image": tag,
                            "animation_ready": image_animation_ready.get(str(tag["index"]), False),
                            "animation_available": image_animation_available.get(str(tag["index"]), False),
-                           "missing_image": not image_filename or not os.path.isfile(image_filename) or is_stale(self, tag),
+                           "missing_image": not image_filename or not os.path.isfile(image_filename) or str(tag["index"]) in stale,
                            "timing": image_times.get(str(tag["index"]))}
 
     def speakers(self) -> list[Speaker]:
@@ -1032,7 +1034,8 @@ class Chapter:
         Get the prompt for a given image, if it exists.
         """
         from artifact_editor.props.props import include_in_prompt
-        return include_in_prompt(self, image_xml, as_str(image_xml.attrs.get("prompt") or ""))
+        from artifact_editor.images.script_shots import plain
+        return plain(image_xml, include_in_prompt(self, image_xml, as_str(image_xml.attrs.get("prompt") or "")))
 
     def get_last_frame(
         self,
@@ -1488,28 +1491,43 @@ class Chapter:
             workflow_name = os.path.splitext(os.path.basename(workflow_filename))[0]
 
         template_environment = dict(template_environment or {})
+        h3_last_frame = template_environment.pop("H3_LAST_FRAME_PATH", None)
         reference_template = workflow.get('extra', {}).get('bookadaptor', {}).get('character_references', False)
         if reference_template and image_xml.name == 'image' and video_index in (None, ''):
             from artifact_editor.characters.loras import template_references
             template_environment['CHARACTER_REFERENCES'] = template_references(
                 self, image_xml, strength_scale=workflow['extra']['bookadaptor'].get('character_lora_strength_scale', 1.0))
+        from artifact_editor import presentation
         if image_xml.name == "image":
             if video_index not in (None, ""):
                 from artifact_editor.images.animation_quality import (
+                    animation_output_size,
                     dimensions_for_quality,
                     prepare_animation_source,
                 )
 
-                target_size = prepare_animation_source(self, image_xml)
+                # Repair must leave both existing stills untouched.
+                target_size = (animation_output_size(self, image_xml) if h3_last_frame
+                               else prepare_animation_source(self, image_xml))
                 if workflow_name.split("_", 1)[0] == "h3turbo":
                     model_width, model_height = dimensions_for_quality(
                         image_xml.get("animation_quality", "low"), *target_size
                     )
                     template_environment.setdefault("WIDTH", model_width)
                     template_environment.setdefault("HEIGHT", model_height)
+                elif presentation.is_video(self) and workflow_name.split("_", 1)[0] != "h3ref":
+                    # H3 Reference takes its shape from the still. The others would draw a square.
+                    model_width, model_height = presentation.drawing_size(target_size)
+                    template_environment.setdefault("WIDTH", model_width)
+                    template_environment.setdefault("HEIGHT", model_height)
             elif os.path.basename(workflow_filename).split(".")[1] in ("t2i", "ti2i", "ref2i"):
-                template_environment.setdefault("UPSCALE_WIDTH", const.IMG_TARGET_WIDTH)
-                template_environment.setdefault("UPSCALE_HEIGHT", const.IMG_TARGET_HEIGHT)
+                picture_width, picture_height = presentation.picture_size(self)
+                template_environment.setdefault("UPSCALE_WIDTH", picture_width)
+                template_environment.setdefault("UPSCALE_HEIGHT", picture_height)
+                if presentation.is_video(self):
+                    model_width, model_height = presentation.drawing_size((picture_width, picture_height))
+                    template_environment.setdefault("WIDTH", model_width)
+                    template_environment.setdefault("HEIGHT", model_height)
 
         height = int(template_environment.get("HEIGHT", 1024))
         width = int(template_environment.get("WIDTH", 1024))
@@ -1602,6 +1620,13 @@ class Chapter:
                         template_environment['PROMPT'] += '\n' + redraw_instructions(references, final_cast)
                     else:
                         template_environment['PROMPT'] += '\n' + reference_instructions(references)
+            elif template_environment.get('CAST_REPAIR_IMAGE'):
+                repair_image = template_environment['CAST_REPAIR_IMAGE']
+                template_environment['IMAGE_1'] = repair_image
+                references = [{'slot': 'IMAGE_1', 'image': '<image1>', 'kind': 'continuation',
+                               'name': 'Still being corrected', 'path': Path(repair_image)}]
+                references += [{'slot': f'IMAGE_{number}', 'image': f'<image{number}>', 'kind': kind, 'name': name, 'path': Path(path)}
+                               for number, (kind, name, path) in enumerate(template_environment.pop('CAST_REPAIR_ALSO', ()), 2)]
             else:
                 from artifact_editor.characters.narrator import narrator_is_character
                 from artifact_editor.characters.characters import get_book_catalog
@@ -1850,6 +1875,8 @@ class Chapter:
                         )
                         if image_xml.name == 'image' and image_xml.get('styler_sample') != 'true':
                             prompt += shot_plot_context(self, image_xml, animation=True)
+                    from artifact_editor.images.script_shots import plain
+                    prompt = plain(image_xml, prompt)
                     node["widgets_values"] = [prompt]
                     node["widgets_values_named"] = {"value": prompt}
 
@@ -1926,6 +1953,11 @@ class Chapter:
             out_nodes.append(node)
 
         workflow["nodes"] = out_nodes
+
+        if h3_last_frame:
+            from artifact_editor.images.h3_repair import connect_last_frame
+            connect_last_frame(workflow, h3_last_frame,
+                               const.COMFY_DIRS["artifactserver"]["INPUT_DIR"])
 
         # Final sizing for Library and Theater Generate Image workflows.
         # It stays inside the ComfyUI graph so the collected candidate is
@@ -2015,6 +2047,14 @@ class Chapter:
                 apply_to_workflow(workflow, image_selection(self, image_xml))
                 if image_xml.attrs.get("styler_sample") != "true":
                     self.save_image(image_xml)
+            if presentation.is_video(self) and image_xml.attrs.get("styler_sample") != "true":
+                from artifact_editor.directors.video import scene as settled
+                from artifact_editor.directors.video.people import facts
+                from artifact_editor.images.still_prompt import for_video
+                for_video(workflow, correction=template_environment.get("STILL_CORRECTION", ""),
+                          name=template_environment.get("FILENAME_PREFIX", ""), people=(known := facts(self, image_xml)),
+                          place=settled.told(image_xml),
+                          wears=' '.join(settled.wears(image_xml, [tag for tag, row in known.items() if row['seen']])))
 
         if force_name:
             workflow_fn = os.path.join(
@@ -2561,6 +2601,8 @@ class Chapter:
             "camera": as_str(image_xml.attrs.get("camera") or ""),
             "lighting": lighting(image_xml),
         })
+        from artifact_editor import directors
+        out.update(directors.of(self).scene_notes(image_xml))
 
         # deep-remove every key with an empty value,
         # we want to descent into dicts inside 'out' and remove empty values there too.
@@ -2616,6 +2658,12 @@ class Chapter:
         """
         self.load_xml()  # cached load
         return self.soup.find("sound", index=str(sound_index))
+
+    @property
+    def outlines(self) -> bool:
+        """Whether this chapter's director works from an outline of the narration."""
+        from artifact_editor import directors
+        return directors.of(self).outlines
 
     def get_aspect(self) -> aspect:
         """
@@ -3123,9 +3171,16 @@ class Chapter:
             chapter_configdict = {}
 
         # ultimate default with the path values
-        # Story continuity is controlled by the book, even for saved chapter snapshots.
+        # Book-wide settings override even previously saved chapter snapshots.
         chapter_configdict.pop("vignette_chapters", None)
+        chapter_configdict.pop("action_captions", None)
+        for setting in presentation.BOOK_SETTINGS:
+            chapter_configdict.pop(setting, None)
+        book_aspect = unified_config.get("aspect_ratio")
         unified_config.update(chapter_configdict)
+        if book_aspect and presentation.is_video(SimpleNamespace(config=unified_config)):
+            # A chapter's saved copy may be from before the book's shape was changed.
+            unified_config["aspect_ratio"] = book_aspect
 
         # feed some defaults
         if "author" not in unified_config:
@@ -3288,12 +3343,12 @@ class Chapter:
         log.error("No word found for frame index %s", frame_index)
         return None
 
-    def get_all_audio_tracks(self) -> list[str]:
+    def get_all_audio_tracks(self, *, caption_tracks=None) -> list[str]:
         from artifact_editor.phrases.phrases import wav_append_delay
 
         from .timeline import chapter_audio_tracks
 
-        return chapter_audio_tracks(self, const.LIBRARY_DIR, wav_append_delay)
+        return chapter_audio_tracks(self, const.LIBRARY_DIR, wav_append_delay, caption_tracks=caption_tracks)
 
     def safe_title(self):
         full_title = self.config["title"]

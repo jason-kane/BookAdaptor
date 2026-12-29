@@ -44,7 +44,7 @@
                 && String(chapter.language) === String(identity.language)
                 && chapter.aspect === aspect;
         }).map(task => {
-            const match = String(task.label || '').match(/^Frame\s+(\d+)\s+of\s+/i);
+            const match = String(task.label || '').match(/^(?:\[|Frame\s+)(\d+)(?:\/\d+\]\s+Rendering frame|\s+of\s+)/i);
             return match ? Number(match[1]) - 2 : -1;
         }).filter(index => index >= 0);
         if (!frames.length) return;

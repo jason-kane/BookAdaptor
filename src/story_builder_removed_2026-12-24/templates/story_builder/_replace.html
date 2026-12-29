@@ -1,0 +1,13 @@
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/chapters/{{ number }}/book" data-title="Replace chapter {{ number }} in the book?"
+      hx-post="{{ base }}/chapters/{{ number }}/book" hx-target="#story-editor-body">
+  <input type="hidden" name="seen" value="{{ seen }}">
+  <p>{{ 'The book has text for this chapter that StoryBuilder didn’t put there, or that was edited since.' if edited else 'The book already has a draft of this chapter.' }} Replacing it keeps a copy of the old text in the chapter’s folder.</p>
+  {% if split %}
+  <wa-callout variant="warning" size="s"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>BookAdaptor has already split this chapter into phrases. After replacing the text, use “Remove all Phrases” on the chapter page and split it again.</wa-callout>
+  {% endif %}
+  <div class="wa-stack wa-gap-2xs story-quote"><strong class="wa-caption-m">In the book now, {{ '{:,}'.format(count(current)) }} words</strong><div class="story-text story-in-book">{{ current }}</div></div>
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button type="submit" variant="danger">Replace it with this draft</wa-button>
+    <wa-button appearance="outlined" data-dialog="close">Keep what’s there</wa-button>
+  </div>
+</form>

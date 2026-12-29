@@ -41,6 +41,27 @@ def test_exact_projection_tracks_repeated_words_to_original_quill_offsets():
     assert projected[1]['character_start']==len('Redredblue.')
 
 
+def test_apply_saved_number_heading_only_changes_one_phrase():
+    soup = BeautifulSoup(
+        '<chapter><phrase section_type="chapter_page" src="one.wav">\nChapter 1\n\n</phrase>'
+        '<phrase>Without, </phrase><phrase>the night was cold.</phrase></chapter>', 'xml')
+    source = [
+        {'section_type': 'chapter_page', 'typesetting_method': 'plain', 'ops': [{'insert': '1\n\n'}]},
+        {'section_type': 'chapter_text', 'typesetting_method': 'plain',
+         'ops': [{'insert': 'Without, the night was cold.'}]},
+    ]
+    phrase, updated = boundaries.phrase_text_edit(soup, source)
+    assert phrase is soup.phrase
+    assert updated == '\n1\n\n'
+    assert phrase['src'] == 'one.wav'
+    phrase.string = updated
+    assert boundaries.phrase_text_edit(soup, source) is None
+    source[0]['ops'][0]['insert'] = '2\n\n'
+    source[1]['ops'][0]['insert'] = 'Outside, the night was cold.'
+    with pytest.raises(ValueError, match='one existing phrase'):
+        boundaries.phrase_text_edit(soup, source)
+
+
 @pytest.mark.parametrize('left,right,source', [
     ('"deck"', ', ', '"deck", '), ('"', 'most pessimum"', '"most pessimum"'),
     ('One', 'word.', 'One word.'),
@@ -93,12 +114,71 @@ def test_cannot_move_words_across_source_media_or_silence_boundary():
     assert str(soup)==before
 
 
+@pytest.fixture
+def phrase_removal_timeline(monkeypatch):
+    timeline_name = 'artifact_editor.chapter.timeline'
+    timeline_spec = importlib.util.spec_from_file_location(
+        timeline_name, Path('src/artifact_editor/chapter/timeline.py'))
+    timeline = importlib.util.module_from_spec(timeline_spec)
+    timeline_spec.loader.exec_module(timeline)
+    monkeypatch.setitem(sys.modules, timeline_name, timeline)
+
+
+def test_delete_phrase_removes_source_words_and_rebases_later_sound_cues(phrase_removal_timeline):
+    soup = chapter()
+    source = sections()
+    sound = soup.new_tag('sound', index='0', anchor_word='4')
+    soup.paragraph.append(sound)
+    updated = boundaries.remove_phrase_words(soup, source, 0, 'Red red blue.')
+    assert soup.find('phrase', index='0') is None
+    assert soup.phrase['index'] == '1'
+    assert soup.phrase['src'] == 'b.wav'
+    assert sound['anchor_word'] == '1'
+    assert soup.image.get('animation_invalidated_ns')
+    text = ''.join(op['insert'] for op in updated[0]['ops'])
+    assert text == '[Illustration: image025]\n\n\n\nGreen green gold.\n'
+    assert 'Red ' in ''.join(op['insert'] for op in source[0]['ops'])
+    assert updated[0]['ops'][-1]['attributes'] == {'font': 'Cardo'}
+
+
+def test_delete_phrase_already_removed_from_text(phrase_removal_timeline):
+    soup = chapter()
+    source = sections()
+    source[0]['ops'] = [{'insert': 'Green green gold.\n'}]
+    assert boundaries.remove_phrase_words(soup, source, 0, 'Red red blue.') == source
+    assert soup.phrase['index'] == '1'
+
+    soup = chapter()
+    source[0]['ops'] = [{'insert': 'Green gold.\n'}]
+    before = str(soup)
+    with pytest.raises(ValueError, match='Apply Text to Phrase'):
+        boundaries.remove_phrase_words(soup, source, 0, 'Red red blue.')
+    assert str(soup) == before
+
+
+def test_failed_timeline_save_restores_exact_text_file(monkeypatch, tmp_path):
+    from artifact_editor.book import pages
+
+    path = tmp_path / 'chapter.sections.json'
+    original = json.dumps(sections()).encode()
+    path.write_bytes(original)
+    monkeypatch.setattr(pages, 'sections_path', lambda _: path)
+
+    def fail():
+        raise RuntimeError('timeline write failed')
+
+    revision = pages.sections_revision(None)
+    with pytest.raises(RuntimeError, match='timeline write failed'):
+        pages.save_sections(None, sections(), revision, update_timeline=fail)
+    assert path.read_bytes() == original
+
+
 def test_stale_phrase_and_unimported_editor_words_are_rejected_without_mutation():
     soup=chapter();before=str(soup)
     with pytest.raises(ValueError,match='changed while editing'):
         boundaries.change_boundary(soup,sections(),0,'split',1,'Outdated text')
     source=sections();source[0]['ops'][-1]['insert']+='Added text.'
-    with pytest.raises(ValueError,match='Import the current Text'):
+    with pytest.raises(ValueError,match='Apply Text to Phrase'):
         boundaries.change_boundary(soup,source,0,'split',1)
     assert str(soup)==before
 

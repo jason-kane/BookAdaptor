@@ -19,7 +19,9 @@ import const
 import logger
 from artifact_editor import (
     camera,
+    presentation,
 )
+from artifact_editor.frames.frame_cache import saved_caption
 from artifact_editor.phrases.phrases import recalculate_image_frames
 
 from artifact_editor.chapter.chapter import (
@@ -239,9 +241,9 @@ def base(aspect="widescreen", frame_index=0):
                 "No phrase found for frame %s, redirecting to last frame..", frame_index
             )
             # just go to the last frame
-            return redirect(
-                f"/{g.author.name}/{g.title}/{g.chapter_number}/frames/{max(0, frame_index - 1)}"
-            )
+            return redirect(url_for(
+                "library.book.chapter.frames.base", frame_index=max(0, frame_index - 1), **g.chapter.kwargs
+            ))
 
     book = g.chapter.get_xml().find("chapter")
 
@@ -395,8 +397,11 @@ def redraw_frame(aspect="_widescreen"):
     # exactly how many pixels to offset the image of the text you have correctly for this exact
     # moment. ie: we display it, camera is responsible for appropriate positioning in the timeline.
 
-    camera.load_camera(chapter, aspect)
-    scroll_lock = camera.frame_to_camera(frame_index)
+    full_frame = presentation.fills_frame(chapter)
+    scroll_lock = None
+    if not full_frame:
+        camera.load_camera(chapter, aspect)
+        scroll_lock = camera.frame_to_camera(frame_index)
 
     # a bunch of metadata about the text for this frame and the image currently displayed.
     word_dict, image_dict = masterplan.from_frame(mp, frame_index)
@@ -404,6 +409,12 @@ def redraw_frame(aspect="_widescreen"):
     # so damn lazy.
     paragraph_tags = word_dict.get("paragraph_tags", {})
     image_dict["paragraph_tags"] = paragraph_tags
+
+    if full_frame:
+        image_dict.update(fullscreen=True, full_frame=True)
+        if presentation.has_captions(chapter):
+            # The caption was timed against the whole narration, so keep the one this frame has.
+            image_dict["action_caption"] = saved_caption(frame_fn)
 
     # override the image due to a camera configuration?  This would be something
     # like a slow pan over an image, wobble or zoom.

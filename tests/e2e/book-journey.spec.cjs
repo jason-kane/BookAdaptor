@@ -201,10 +201,21 @@ test.describe('Test Author / Test Book / Test Chapter — real UI journey', () =
     await links.click();
     chapterURL = page.url();
     await expect(page.locator('#chapter-sections .ql-editor').first()).toBeVisible();
-    if (await page.locator('#chapter_title input').inputValue() !== 'Test Chapter')
-      await saveResponse(page, '/update_title', () => fill(page.locator('#chapter_title'), 'Test Chapter'));
+    const meta = await tab(page.locator('#chapter-text-content wa-tab-group'), 'meta');
+    if (await meta.locator('#chapter_title input').inputValue() !== 'Test Chapter') {
+      await fill(meta.locator('#chapter_title'), 'Test Chapter');
+      await saveResponse(page, '/update_title', () => button(meta, 'Save name').click());
+      await expect(meta.getByRole('status')).toHaveText('Chapter name saved.');
+    }
+    const chapterMenu = page.locator('#navbar-chapters');
+    const chapterMenuTrigger = page.locator('#navbar-chapters-trigger');
+    await expect(chapterMenuTrigger).toContainText('Test Chapter');
+    await chapterMenuTrigger.click();
+    const chapterLink = chapterMenu.locator('a[aria-current="page"]');
+    await expect(chapterLink).toBeVisible();
+    await expect(chapterLink).toHaveAttribute('href', new URL(chapterURL).pathname);
     await page.reload();
-    await expect(page.locator('#chapter_title input')).toHaveValue('Test Chapter');
+    await expect(chapterMenuTrigger).toContainText('Test Chapter');
     await expect(page.locator('#chapter-sections')).toContainText('Mara Vale');
     // Restore the editable fixture through Text, including after an interrupted
     // section test. Adjacent sections of the same kind/style merge on reload.
@@ -470,6 +481,7 @@ test.describe('Test Author / Test Book / Test Chapter — real UI journey', () =
     await expect(page.locator('.chapter-container')).toHaveCount(1);
     await expect(page.locator('.chapter-container')).toContainText('Test Chapter');
     await page.goto(chapterURL);
-    await expect(page.locator('#chapter_title input')).toHaveValue('Test Chapter');
+    const meta = await tab(page.locator('#chapter-text-content wa-tab-group'), 'meta');
+    await expect(meta.locator('#chapter_title input')).toHaveValue('Test Chapter');
   });
 });

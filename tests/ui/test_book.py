@@ -31,7 +31,7 @@ def test_book_lora_training_feedback_and_button(book_ui, state, monkeypatch):
     assert soup.select_one('a')['href'].endswith(f'?draft={draft["id"]}&step=4')
     if state == 'training':
         assert soup.select_one('progress')['value'] == '25'
-        assert '300/1,200 steps' in soup.text
+        assert '[300/1,200] Training LoRA' in soup.text
         assert 'estimated remaining 03:00' in soup.text
     if state in ('complete', 'failed'):
         assert soup.select_one('progress') is None
@@ -253,7 +253,7 @@ def test_automatic_caption_progress_refreshes_without_manual_input(book_ui, tmp_
     lora_wizard.save(ui.book, draft)
     response = ui.client.get(ui.url + '/loras/new?draft=' + draft['id'] + '&step=3')
     soup = BeautifulSoup(response.text, 'html.parser')
-    assert '0 of 1 captions saved' in response.text
+    assert '[0/1] Captions saved' in response.text
     root = soup.select_one('#lora-wizard')
     assert '/lora-wizard-ws?' in root['data-live-url']
     assert draft['id'] in root['data-live-url']

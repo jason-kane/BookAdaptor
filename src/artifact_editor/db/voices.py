@@ -26,30 +26,31 @@ def read_voice(character):
 
 
 def write_voice(character, record, session, *, importing=False):
-    engine = record.get('tts_engine') or 'kokoro'
+    engine = record.get('tts_engine', character.tts_engine) or 'kokoro'
     if engine not in {'kokoro', 'elevenlabs'} and not (engine.startswith('source:') and engine[7:].strip()):
         raise ValueError('Unknown TTS engine.')
     character.tts_engine = engine
     if any(key in record for key in ('voice_gender', 'voice_language', 'voice_accent', 'voices', 'kokoro_voice')):
-        config = character.kokoro_config or CharacterKokoroConfig()
-        config.gender = record.get('voice_gender') or 'all'
-        config.language = record.get('voice_language') or 'all'
-        config.accent = record.get('voice_accent') or 'all'
-        voices = record.get('voices', [])
-        if not voices and record.get('kokoro_voice'):
-            voices = [{'id': record['kokoro_voice'], 'strength': 100}]
-        rows, seen = [], set()
-        for position, voice in enumerate(voices):
-            name = str(voice['id']).strip()
-            weight = float(voice['strength'])
-            if not name or name in seen or not math.isfinite(weight) or weight < 0:
-                raise ValueError('Kokoro voices must have unique IDs and finite nonnegative weights.')
-            seen.add(name)
-            rows.append(CharacterKokoroVoice(position=position, voice_id=name, weight=Decimal(str(weight))))
-        if config.character_id is not None:
-            config.voices.clear()
-            session.flush()
-        config.voices = rows
+        config = character.kokoro_config or CharacterKokoroConfig(voices=[])
+        config.gender = record.get('voice_gender', config.gender) or 'all'
+        config.language = record.get('voice_language', config.language) or 'all'
+        config.accent = record.get('voice_accent', config.accent) or 'all'
+        if 'voices' in record or 'kokoro_voice' in record:
+            voices = record.get('voices', [])
+            if not voices and record.get('kokoro_voice'):
+                voices = [{'id': record['kokoro_voice'], 'strength': 100}]
+            rows, seen = [], set()
+            for position, voice in enumerate(voices):
+                name = str(voice['id']).strip()
+                weight = float(voice['strength'])
+                if not name or name in seen or not math.isfinite(weight) or weight < 0:
+                    raise ValueError('Kokoro voices must have unique IDs and finite nonnegative weights.')
+                seen.add(name)
+                rows.append(CharacterKokoroVoice(position=position, voice_id=name, weight=Decimal(str(weight))))
+            if config.character_id is not None:
+                config.voices.clear()
+                session.flush()
+            config.voices = rows
         character.kokoro_config = config
     if any(key.startswith('elevenlabs_') for key in record):
         voice_id = record.get('elevenlabs_voice_id') or None

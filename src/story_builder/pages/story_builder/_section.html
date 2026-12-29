@@ -1,0 +1,27 @@
+<section class="wa-stack wa-gap-s">
+  <div class="wa-split">
+    <h2 class="wa-heading-m">{{ section.title }}</h2>
+    {% if section.add %}
+    <wa-button size="s" appearance="outlined"
+               hx-get="{{ base }}/entries/new?section={{ section.key }}" hx-target="#story-editor-body" data-story-edit>
+      <wa-icon slot="start" name="plus"></wa-icon>
+      Add {{ section.add }}
+    </wa-button>
+    {% endif %}
+  </div>
+  {% if section.role == 'joke' %}
+  <p class="wa-caption-m">For a comedy. How a joke is delivered is kept from the AI while it writes anything before that. Numbers are {{ shape.word|lower }} and scene.</p>
+  {% endif %}
+  {% if entries %}
+  <div class="wa-grid wa-gap-s story-entries">
+    {% for card in entries %}{% include 'story_builder/_card.html' %}{% endfor %}
+  </div>
+  {% else %}
+  <p class="wa-caption-m">Nothing here yet.</p>
+  {% endif %}
+  {% if gaps is defined and gaps %}
+  <wa-details summary="Still missing ({{ gaps|length }})" appearance="plain">
+    <ul class="wa-stack wa-gap-2xs">{% for gap in gaps %}<li>{{ gap }}</li>{% endfor %}</ul>
+  </wa-details>
+  {% endif %}
+</section>

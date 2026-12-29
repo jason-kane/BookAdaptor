@@ -1,0 +1,52 @@
+<header class="wa-stack wa-gap-s">
+  <h1 class="wa-heading-xl story-elsewhere">{{ shape.word }} {{ state.number }}{% if name %}: {{ name }}{% endif %}</h1>
+  <span class="wa-caption-m">{{ state.done }} of {{ state.passages|length }} scenes{% if state.done %}, {{ runs(state) }} of about {{ minutes(planned) }} min{% endif %}
+    {%- if looks %} · {{ looks }} thing{{ '' if looks == 1 else 's' }} to look at{% endif %}</span>
+  {% if run and run.state in ('queued', 'running') %}
+  <wa-callout size="s" variant="neutral"><wa-spinner slot="icon"></wa-spinner>
+    <div class="wa-cluster wa-gap-xs"><span>{{ run.name }}: {{ 'waiting for its turn' if run.state == 'queued' else run.doing }}</span>
+      <wa-button size="s" appearance="plain" hx-post="{{ base }}/drafts/runs/{{ run.id }}/cancel" hx-swap="none">Stop</wa-button></div>
+  </wa-callout>
+  {% elif run %}
+  <wa-callout size="s" variant="danger"><wa-icon slot="icon" name="circle-exclamation"></wa-icon>{{ run.name }} stopped{% if run.current %} at {{ run.current }}{% endif %}. {{ run.message }}</wa-callout>
+  {% endif %}
+  {% include 'story_builder/_redraft.html' %}
+  {% if link.state == 'linked' %}
+    {% if state.done == state.passages|length and not busy and state.in_book == 'older' %}
+    <wa-button size="s" variant="brand" hx-get="{{ base }}/chapters/{{ state.number }}/replace?updating=1"
+               hx-target="#story-editor-body" hx-disabled-elt="this">
+      <wa-icon slot="start" name="book"></wa-icon>Update BookAdaptor
+    </wa-button>
+    {% elif state.done == state.passages|length and state.check != 'needed' and not busy and state.in_book == 'no' %}
+    <wa-button class="story-elsewhere" size="s" variant="brand" hx-get="{{ base }}/chapters/{{ state.number }}/book"
+               hx-target="#story-editor-body" hx-disabled-elt="this">
+      <wa-icon slot="start" name="book"></wa-icon>Put in the book
+    </wa-button>
+    <span class="wa-caption-s story-elsewhere">Shows the pictures, lines, and pauses first. Nothing is written until you say so.</span>
+    {% elif state.in_book == 'no' and state.done == state.passages|length and state.check == 'needed' and not busy %}
+    <span class="wa-caption-m story-elsewhere">Next: <a href="#story-script-check">check this {{ shape.word|lower }}</a>. Then it can go in the book.</span>
+    {% endif %}
+    {% if state.in_book != 'no' %}
+    {% if outdated|default(false) and state.in_book == 'same' and not busy %}
+    <wa-callout size="s" variant="warning"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+      <div class="wa-stack wa-gap-xs">
+        <span>This {{ shape.word|lower }} went in the book before some faults were fixed: movement that left out the script’s action, added pictures that showed other places and clothes, and a review meant for books. Put it right before you press Score, and don’t resume a run that is paused now. Recordings stay.</span>
+        <div><wa-button size="s" variant="brand" hx-get="{{ base }}/chapters/{{ state.number }}/repair" hx-target="#story-editor-body" hx-disabled-elt="this">See what putting it right changes</wa-button></div>
+      </div>
+    </wa-callout>
+    {% elif state.in_book == 'same' %}
+    <span class="wa-caption-m">The book has this version of the script.</span>
+    {% elif not busy %}
+    <span class="wa-caption-m">The script has changed since it went in the book.</span>
+    {% endif %}
+    <div class="wa-cluster wa-gap-s">
+      <wa-button size="s" appearance="outlined" hx-get="{{ base }}/chapters/{{ state.number }}/replace" hx-target="#story-editor-body" hx-disabled-elt="this">
+        <wa-icon slot="start" name="book"></wa-icon>Put all of it in again
+      </wa-button>
+      <span class="wa-caption-m">Shows what is replaced first. Earlier copies are there too.</span>
+    </div>
+    <a class="story-elsewhere" href="/library/{{ link.author|urlencode }}/{{ link.title|urlencode }}/{{ state.number }}/english/">Open {{ shape.word|lower }} {{ state.number }} in the book</a>
+    {% endif %}
+  {% endif %}
+  <span class="wa-caption-s">Choose anything in the script to change it. A scene you have changed is yours, and the AI leaves it alone.</span>
+</header>

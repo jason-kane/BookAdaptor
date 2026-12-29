@@ -1,0 +1,55 @@
+{%- set link = base ~ '/scripts/' ~ key -%}
+<section class="story-scene wa-stack wa-gap-m" aria-label="{{ label }}">
+  <div class="wa-split wa-gap-xs">
+    <h2 class="wa-heading-m">{{ label }}</h2>
+    <span class="wa-cluster wa-gap-xs">
+      <span class="wa-caption-s">{% if draft %}{{ clock(total) }} of about {{ clock(wanted) }}, {{ silent }}% without speech{% if draft.origin == 'person' %} · yours{% endif %}{% else %}about {{ clock(wanted) }}{% endif %}</span>
+      <wa-button size="s" appearance="plain" hx-get="{{ base }}/drafts/{{ key }}" hx-target="#story-editor-body">{{ 'Versions' if versions else 'Write it' }}</wa-button>
+    </span>
+  </div>
+  <wa-details summary="The plan for this scene" appearance="plain"><div class="story-text">{{ plan or 'Not planned yet.' }}</div></wa-details>
+  {% if not draft %}
+  <p class="wa-caption-m">{{ 'This scene has a prose draft from before, and no script yet.' if prose else 'No script yet.' }}</p>
+  {% if prose %}<wa-details summary="The prose draft" appearance="plain"><div class="story-text">{{ prose.text }}</div></wa-details>{% endif %}
+  <div><wa-button size="s" appearance="outlined" hx-get="{{ link }}/edit?part=scene&amp;seen=" hx-target="#story-editor-body">Write it yourself</wa-button></div>
+  {% else %}
+  {% if changed_plan %}<span class="wa-caption-s">This scene’s plan changed after this was written.</span>{% endif %}
+  {% if general %}
+  <wa-callout size="s" variant="warning"><wa-icon slot="icon" name="magnifying-glass"></wa-icon>
+    <ul class="wa-stack wa-gap-2xs wa-list-plain">{% for problem in general %}<li>{{ problem.text }}</li>{% endfor %}</ul></wa-callout>
+  {% endif %}
+  <div class="story-script">
+    <a class="story-line story-slug" id="{{ key }}-scene" href="{{ link }}/edit?part=scene&amp;seen={{ seen }}" hx-get="{{ link }}/edit?part=scene&amp;seen={{ seen }}" hx-target="#story-editor-body">
+      <strong>{{ slug }}</strong>
+      <span class="wa-caption-s">{{ script.set }} {{ light }}{% if script.props %} Props: {{ script.props|join(', ') }}.{% endif %}</span>
+      {% for row in script.wears %}<span class="wa-caption-s">{{ row.name }} wears: {{ row.clothes }}</span>{% endfor %}
+    </a>
+    {% for row in script.elements %}
+    {% set edit = link ~ '/edit?part=' ~ loop.index0 ~ '&seen=' ~ seen %}
+    <a class="story-line story-{{ 'speech' if row.kind == 'line' else row.kind }}" id="{{ key }}-{{ loop.index0 }}" href="{{ edit }}" hx-get="{{ edit }}" hx-target="#story-editor-body"{% if marks[loop.index0] %} data-look{% endif %}>
+      {% if row.kind == 'action' %}
+      <span>{{ row.see }}</span>
+      <span class="wa-caption-s">{{ row.framing|replace('_', ' ') }}, {{ row.seconds ~ ' s' if row.seconds else 'under the lines' }}{% if row.gag %} · visual gag{% endif %}{% if row.who %} · {{ row.who|map(attribute='name')|join(', ') }}{% endif %}</span>
+      {% elif row.kind == 'line' %}
+      <strong>{{ row.speaker }}{% if row.mode != 'on_screen' %} <span class="wa-caption-s">({{ modes[row.mode] }})</span>{% endif %}</strong>
+      {% if row.delivery %}<span class="wa-caption-s">({{ row.delivery }})</span>{% endif %}
+      <span data-said>{{ row.text }}</span>
+      {% elif row.kind == 'sound' %}
+      <span>Sound: {{ row.see }}</span>
+      {% else %}
+      <span class="wa-caption-m">Pause, {{ row.seconds }} s</span>
+      {% endif %}
+      {% if row.yours is defined %}<span class="wa-caption-s story-yours">your edit</span>{% endif %}
+      {% for text in marks[loop.index0] %}<span class="wa-caption-s story-look"><wa-icon name="magnifying-glass" label="To look at"></wa-icon> {{ text }}</span>{% endfor %}
+    </a>
+    {% else %}
+    <div><wa-button size="s" appearance="outlined" hx-get="{{ link }}/edit?part=0&amp;add=action&amp;seen={{ seen }}" hx-target="#story-editor-body">Add the first action</wa-button></div>
+    {% endfor %}
+  </div>
+  {% if draft.invented %}
+  <wa-details summary="Made up by the AI, not settled ({{ draft.invented|length }})" appearance="plain">
+    <ul class="wa-stack wa-gap-2xs">{% for item in draft.invented %}<li>{{ item }}</li>{% endfor %}</ul>
+  </wa-details>
+  {% endif %}
+  {% endif %}
+</section>

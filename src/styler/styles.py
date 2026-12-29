@@ -269,6 +269,86 @@ def get_style_old(style_name, from_all=False):
 
 VERSION = 1.37
 
+IMPORTED_STYLES = 'styler:imported-styles'
+# A style with one of these names would overwrite the importer's own records.
+RESERVED_STYLES = {'tags', 'categories', 'styles_version', 'upgrading'}
+
+
+def style_catalog():
+    """Read every style file before anything is written, so a broken file changes nothing."""
+    catalog = {}
+    for directory in os.listdir(const.STYLES_DIR):
+        for fn in glob.glob(os.path.join(const.STYLES_DIR, directory, "*.json")):
+            log.info("Found style file %s", fn)
+            with open(fn, "r") as f:
+                try:
+                    styles = json.loads(f.read())
+                except json.JSONDecodeError as e:
+                    log.error("Error decoding JSON from %s: %s", fn, e)
+                    raise
+
+            file_tags = {directory.lower(), os.path.splitext(os.path.basename(fn))[0].lower()}
+            for style in styles:
+                key = as_id(style['name'])
+                if key in RESERVED_STYLES:
+                    continue
+                _, tags = catalog.get(key, (None, set()))
+                catalog[key] = ({
+                    "name": style.get("name", ""),
+                    "prompt": style.get("prompt", "{prompt}"),
+                    "negative_prompt": style.get("negative_prompt", ""),
+                }, tags | file_tags)
+    return catalog
+
+
+def import_styles(client):
+    """Bring Redis up to date with the style files without removing anything.
+
+    Redis also holds tags, tiers, queues and job records that exist nowhere else.
+    A style already in Redis only gets its prompts refreshed. One that is absent is
+    added once: if it was imported before, somebody deleted it, so it stays deleted.
+    """
+    catalog = style_catalog()
+    keys = list(catalog)
+    batches = [keys[start:start + 500] for start in range(0, len(keys), 500)]
+
+    def lookup(batch):
+        with client.pipeline(transaction=False) as pipe:
+            for key in batch:
+                pipe.exists(key)
+                pipe.hexists(key, 'prompt')
+            found = pipe.execute(raise_on_error=False)
+        return zip(batch, found[::2], found[1::2])
+
+    # Styles imported before this record existed: whatever is absent was deleted.
+    if not client.exists(IMPORTED_STYLES) and any(
+            is_style is True for batch in batches for _, _, is_style in lookup(batch)):
+        client.sadd(IMPORTED_STYLES, *keys)
+    imported = {value.decode() if isinstance(value, bytes) else value
+                for value in client.smembers(IMPORTED_STYLES)}
+
+    added = 0
+    for batch in batches:
+        with client.pipeline() as pipe:
+            for key, exists, is_style in lookup(batch):
+                fields, tags = catalog[key]
+                if is_style is True:
+                    pipe.hset(key, mapping={name: fields[name] for name in ('prompt', 'negative_prompt')})
+                    pipe.delete(f'styler:metadata:v1:{key}')
+                elif not exists and key not in imported:
+                    pipe.hset(key, mapping=fields)
+                    pipe.sadd(key + '/tags', *tags)
+                    pipe.sadd('tags', *tags)
+                    for tag in tags:
+                        pipe.sadd(tag + '/tags', key)
+                    added += 1
+                pipe.sadd(IMPORTED_STYLES, key)
+            pipe.execute()
+    if added:
+        client.delete('categories')  # A cached ranking of 'tags'; rebuilt when next read.
+    log.info("Imported styles", added=added, in_files=len(catalog))
+
+
 def check_upgrade(category_name: str | None=None):
     version = r.get("styles_version")
     if version is None:
@@ -289,128 +369,7 @@ def check_upgrade(category_name: str | None=None):
 
     if version is None or float(version) < VERSION or category_name is not None:
         log.info("Upgrading styles in redis from version %s to %s", version, VERSION)
-
-        # initial import into redis, or loaded whenever
-        # redis is cleared.
-        bulk_data = {}
-
-        # wipe it clean
-        r.flushdb()
-
-        log.info("Importing styles into redis")
-
-        for directory in os.listdir(const.STYLES_DIR):
-            for fn in glob.glob(os.path.join(const.STYLES_DIR, directory, "*.json")):
-                log.info("Found style file %s", fn)
-                with open(fn, "r") as f:
-                    try:
-                        styles = json.loads(f.read())
-                    except json.JSONDecodeError as e:
-                        log.error("Error decoding JSON from %s: %s", fn, e)
-                        raise
-
-                    for style in styles:
-                        # some reserved words
-                        if style['name'] in ['tags', 'categories']:
-                            continue
-
-                        key = as_id(style['name'])
-
-                        # add tags
-                        dir_tag = os.path.basename(directory).lower()
-                        json_tag = os.path.splitext(
-                            os.path.basename(fn)
-                        )[0].lower()
-
-                        r.sadd(key + "/tags", dir_tag)
-                        r.sadd(key + "/tags", json_tag)
-
-                        # add tag indexes
-                        r.sadd("tags", dir_tag)
-                        r.sadd("tags", json_tag)
-
-                        r.sadd(dir_tag + "/tags", key)
-                        r.sadd(json_tag + "/tags", key)
-
-                        # save the style itself
-                        try:
-                            r.hset(key, mapping={
-                                "name": style.get("name", ""),
-                                "prompt": style.get("prompt", "{prompt}"),
-                                "negative_prompt": style.get("negative_prompt", ""),
-                            })
-                        except redis.exceptions.ResponseError as e:
-                            log.error("Error saving style '%s' to redis: %s", key, e)
-                            raise
-
-                        # for tag in style["name"].split("_") + [ group ]:
-                        #     r.sadd(key + "/tags", tag)
-                        #     r.sadd("tags", tag)  # for reverse lookup of all tags
-
-
-
-            # if category["tag"] not in ["era"]:
-            #     # log.info('Skipping category "%s"', category["category"])
-            #     continue
-
-            #log.info('Scanning category "%s"', category["category"])
-            # each json file in the directory is a group
-            # for group in set(style_groups_in_category(category["category"])):
-            #     log.info(
-            #         'Importing styles in group "%s" of category "%s"', group, category
-            #     )
-            #     ticker = 100
-            #     bulk_data = {}
-            #     for style in styles_in_group(category["category"], group):
-            #         key = as_id(f"{category['category']}/{style['name']}")
-
-            #         #if ticker % 5000 == 0:
-            #         if True:
-            #             log.info(
-            #                 "[%s] Importing style to hset(%s)",
-            #                 ticker,
-            #                 key,
-            #                 style=style,
-            #             )
-
-            #         bulk_data[key] = style
-
-            #         # style.setdefault("tags", [])
-            #         # for tag in style["name"].split("_") + [ group ]:    
-            #         #     if tag not in style["tags"]:
-            #         #         style["tags"].append(tag)
-
-            #         # r.hset(key, mapping=style)
-
-            #         r.sadd(key + "/tags", category["category"])
-            #         # log.info("category %s", category)
-            #         r.sadd(key + "/tags", group)
-
-            #         for tag in style["name"].split("_") + [ group ]:
-            #             r.sadd(key + "/tags", tag)
-            #             r.sadd("tags", tag)  # for reverse lookup of all tags
-
-            #         ticker += 1
-
-                # massive speedup
-                # # log.info("Executing bulk import of %s styles into redis", len(bulk_data))
-                # pipe = r.pipeline(transaction=False)
-                # for key, style in bulk_data.items():
-                #     # for fast reverse lookup
-                #     # pipe.rpush(category["category"], key)
-                #     # pipe.rpush(group, key)
-                #     log.info(
-                #         "Saving style",
-                #         key=key,
-                #         mapping=style
-                #     )
-                #     pipe.hset(key, mapping=style)
-
-                # pipe.execute()
-                # log.info("Bulk import complete")
-
-        # if len(bulk_data) == 0:
-        #     log.info("No styles imported")
+        import_styles(r)
 
         # User-created style merges are stored separately from the imported
         # catalog so a Redis rebuild does not bring merged entries back.

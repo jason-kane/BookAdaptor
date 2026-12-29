@@ -30,7 +30,7 @@ def test_comfy_priority_request_is_selected_while_llama_has_background_work(monk
         _active_task_provider=active)
     client = Mock()
     assert dispatch(client, allow_background=False) == task
-    pop.assert_called_once_with(client, 'priority', allow_background=False)
+    pop.assert_called_once_with(client, 'priority', allow_background=False, oldest_first=True)
 
 
 def test_user_request_switches_provider_despite_other_queued_work(monkeypatch):
@@ -51,7 +51,7 @@ def test_user_request_switches_provider_despite_other_queued_work(monkeypatch):
     task = {'job_id': 'clicked', 'action': 'timeline_image', 'provider': 'comfyui', 'priority': True}
     assert dispatch(client, callback, client, task) is None
     enqueue.assert_called_once_with(client, task_queue.PRIORITY_QUEUE, task,
-                                    front=True, ensure_ascii=False)
+                                    front=False, ensure_ascii=False)
     assert switch.call_args.args == (client, 'comfy')
     assert switch.call_args.kwargs['transition_task']['trigger_job_id'] == 'clicked'
     callback.assert_not_called()
@@ -68,6 +68,28 @@ def test_lora_captions_requeued_after_provider_switch_do_not_enter_video_rendere
             'bookdir': 'Writer/Book', 'draft_id': 'draft'}
     assert dispatch(client, task) == 'captioned'
     caption_job.assert_called_once_with(client, task)
+
+
+def test_priority_lora_rpc_keeps_place_during_provider_switch(monkeypatch):
+    from contextlib import nullcontext
+
+    switch = Mock(return_value=nullcontext())
+    monkeypatch.setitem(sys.modules, 'gpu_service', SimpleNamespace(
+        service_switching_enabled=lambda: True, use_gpu_service=switch))
+    enqueue = Mock()
+    dispatch = server_function('run_tracked_task',
+        _active_task_provider=lambda _: 'llama_context',
+        _has_queued_provider_task=lambda *_: True,
+        enqueue_task=enqueue, PRIORITY_QUEUE=task_queue.PRIORITY_QUEUE,
+        VIDEO_QUEUE=task_queue.VIDEO_QUEUE, TAG_QUEUE=task_queue.TAG_QUEUE,
+        IDLE_QUEUE=task_queue.IDLE_QUEUE, log=Mock())
+    client, callback = Mock(), Mock()
+    task = {'job_id': 'caption', 'action': 'gpu_llama', 'provider': 'llama', 'priority': True}
+    assert dispatch(client, callback, client, task) is None
+    enqueue.assert_called_once_with(client, task_queue.PRIORITY_QUEUE, task,
+                                    front=False, ensure_ascii=False)
+    assert switch.call_args.args == (client, 'llama')
+    callback.assert_not_called()
 
 
 def test_llama_worker_runs_explicit_tag_job_with_maintenance_off(monkeypatch):
@@ -162,6 +184,6 @@ def test_legacy_description_stays_ahead_of_dependent_tags_on_switch(monkeypatch)
     dispatch(client, callback, client, task)
     assert task['provider'] == 'llama'
     enqueue.assert_called_once_with(client, task_queue.PRIORITY_QUEUE, task,
-                                    front=True, ensure_ascii=False)
+                                    front=False, ensure_ascii=False)
     assert switch.call_args.args == (client, 'llama')
     callback.assert_not_called()

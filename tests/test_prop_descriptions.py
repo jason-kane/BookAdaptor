@@ -94,3 +94,41 @@ def test_compound_evidence_must_cover_every_name_component(description_case):
     with pytest.raises(ValueError, match='valid source evidence'):
         props.generate_description(chapter, 'board')
     assert props.get_all_props(chapter)['board']['description'] == 'Existing'
+
+
+def test_prop_extraction_refreshes_only_invalid_cached_chunk(description_case, monkeypatch):
+    props, chapter, _, model = description_case
+    monkeypatch.setattr(props, 'character_exclusions', lambda c: ['Narrator'])
+    paw = dict(name='Paw', description='A dried paw', evidence='The paw was dried')
+    model.side_effect = [[], {'type': 'object', 'properties': {'result': {'type': 'array'}}}, [paw]]
+    assert props.extract_props(chapter) == 1
+    first, invalid, retry = model.call_args_list
+    assert first.args != invalid.args == retry.args
+    assert [call.kwargs.get('force', False) for call in model.call_args_list] == [False, False, True]
+    for call in model.call_args_list:
+        schema = call.kwargs['response_schema']
+        assert schema['type'] == 'array'
+        assert set(schema['items']['required']) == {'name', 'description', 'evidence'}
+    assert {item['name'] for item in props.get_all_props(chapter).values()} == {'Blinds', 'Paw'}
+
+
+def test_prop_extraction_splits_persistently_malformed_chunk(description_case, monkeypatch):
+    props, chapter, source, model = description_case
+    monkeypatch.setattr(props, 'character_exclusions', lambda c: [])
+    source.find_all('paragraph')[1].phrase.string = 'The blinds were drawn. ' * 24
+    paw = dict(name='Paw', description='A dried paw', evidence='The paw was dried')
+    model.side_effect = [[{'name': 'Incomplete'}], {}, [], paw, []]
+    assert props.extract_props(chapter) == 1
+    assert model.call_count == 5
+    assert len(model.call_args_list[2].args[0]) < len(model.call_args_list[0].args[0])
+
+
+def test_invalid_prop_list_cannot_silently_finish_or_overwrite_props(description_case, monkeypatch):
+    props, chapter, _, model = description_case
+    monkeypatch.setattr(props, 'character_exclusions', lambda c: [])
+    before = props.get_all_props(chapter)
+    model.return_value = [{'type': 'object'}]
+    with pytest.raises(props.InvalidPropList):
+        props.extract_props(chapter)
+    assert model.call_count == 2
+    assert props.get_all_props(chapter) == before

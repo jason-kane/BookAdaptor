@@ -67,6 +67,8 @@ services:
     environment:
       - POLISH_WORKSPACE=/polish-workspace
       - BOOKADAPTOR_ENV_FILE=/polish-workspace/.env.local
+      # Daily test-runs cleanup, counted back from each suite's newest run; 0 turns it off.
+      - TEST_RUNS_KEEP_DAYS=2
       # Home's Compose launches must retain the selected context model.
       - LLAMA_CONTEXT_MODEL_PATH=${LLAMA_CONTEXT_MODEL_PATH:-/models/Qwen_Qwen3.5-9B-Q5_K_M.gguf}
       - LLAMA_CONTEXT_MODEL_NAME=${LLAMA_CONTEXT_MODEL_NAME:-Qwen3.5-9B}
@@ -116,8 +118,10 @@ services:
     profiles: ["on-demand", "test"]
     image: redis:8.8
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     command: [ "redis-server", "--bind", "0.0.0.0", "--port", "6379" ]
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 2s
@@ -467,6 +471,7 @@ services:
     volumes:
       - ./src/:/app
       - ./active:/active:ro
+      - ./configuration.toml:/app/configuration.toml:ro
       - *book-storage
       - *book-shelf
       - *library-locks
@@ -509,6 +514,7 @@ services:
       - *book-shelf
       - *library-locks
       - ./assets:/assets
+      - ./comfy/ComfyUI/models/diffusers:/models/diffusers
       - ./comfy/ComfyUI/input:/input
       - ./comfy/ComfyUI/output:/output
       - ./comfy/ComfyUI/user/default/workflows:/workflows
@@ -605,6 +611,32 @@ services:
     networks:
       - home-network
 
+  # StoryBuilder's hosted text jobs. It has its own queue, uses no GPU, and is the
+  # only service given the key in .env.story. Run one copy.
+  story_worker:
+    profiles: ["on-demand"]
+    image: bookadaptor-app:latest
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    entrypoint: ["python", "-m", "story_builder.worker"]
+    env_file:
+      - path: .env.story
+        required: false
+    volumes:
+      - ./src:/app:ro
+      - ./configuration.toml:/app/configuration.toml:ro
+    environment:
+      - PGHOST=postgres
+      - PYTHONDONTWRITEBYTECODE=1
+    networks:
+      - home-network
+
   glances:
     profiles: ["on-demand"]
     image: nicolargo/glances:ubuntu-latest-full
@@ -675,6 +707,7 @@ volumes:
   library_locks:
   ai_toolkit_cache:
   postgres_data:
+  redis_data:
   pgadmin_data:
 
 networks:

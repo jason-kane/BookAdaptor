@@ -1,0 +1,6 @@
+<div class="wa-stack wa-gap-2xs">
+  <progress value="{{ filled }}" max="{{ total }}" aria-label="Story parts filled in"></progress>
+  <span class="wa-caption-m">{{ filled }} of {{ total }} parts filled in
+    {%- if suggested %}, {{ suggested }} still to approve{% endif %}
+    {%- if open_count %} · {{ open_count }} question{{ '' if open_count == 1 else 's' }} left{% endif %}</span>
+</div>

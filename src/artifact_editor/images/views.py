@@ -393,6 +393,16 @@ def comfyui_workflow_run(image_index: int = 0):
     # else:
     #     mode = "ti2i"
     # we want to always use the ui workflow:
+    from artifact_editor import presentation
+    if presentation.is_video(g.chapter) and not image_xml.has_attr("sequence_parent"):
+        # Both directors see it, which takes too long to do while the page waits.
+        from artifact_editor.images.jobs import queue_timeline_image
+        g.chapter.save_image(image_xml)
+        try:
+            queue_timeline_image(g.chapter, image_index)
+        except RuntimeError as exc:
+            return str(exc), 503
+        return "", 202
     if workflow_template:
         try:
             from artifact_editor.chapter.scenes import ensure_scene_reference
@@ -413,7 +423,8 @@ def comfyui_workflow_run(image_index: int = 0):
         candidates = selector_htmx.gather_candidate_images(image_xml, g.chapter)
         if candidates:
             generated_image_fn = max(candidates, key=os.path.getmtime)
-            target_size = (const.IMG_TARGET_WIDTH, const.IMG_TARGET_HEIGHT)
+            from artifact_editor.presentation import picture_size
+            target_size = picture_size(g.chapter)
             with Image.open(generated_image_fn) as generated_image:
                 if generated_image.size != target_size:
                     generated_image.resize(
@@ -576,8 +587,9 @@ def generate_meta(image_index=0):
     """
     Generate metadata for the image based on the source material
     """
+    from artifact_editor import directors
     image_xml = g.chapter.get_xml().findAll("image")[image_index]
-    images.generate_metadata_from_text(g.chapter, image_xml, force_all=True)
+    directors.of(g.chapter).complete(image_xml, again=True)
     g.chapter.save_image(image_xml)
 
     return htmx.image_strip_centerpiece(

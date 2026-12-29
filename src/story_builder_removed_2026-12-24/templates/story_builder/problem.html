@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}<title>StoryBuilder</title>{% endblock %}
+{% block breadcrumbs %}
+<wa-breadcrumb-item href="/">Home</wa-breadcrumb-item>
+<wa-breadcrumb-item href="{{ url_for('story_builder.index') }}">StoryBuilder</wa-breadcrumb-item>
+{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/story-builder.css', v='2') }}">{% endblock %}
+{% block body %}
+<main class="story-page story-narrow wa-stack wa-gap-m">
+  <wa-callout variant="warning"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ message }}</wa-callout>
+  <div><wa-button href="{{ url_for('story_builder.build', story_id=story.id) }}">Back to {{ story.title }}</wa-button></div>
+</main>
+{% endblock %}

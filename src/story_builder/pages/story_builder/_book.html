@@ -1,0 +1,17 @@
+{% if link.state == 'linked' %}
+<a class="wa-cluster wa-gap-2xs" href="/library/{{ link.author|urlencode }}/{{ link.title|urlencode }}/">
+  <wa-icon name="book"></wa-icon><span>{{ link.author }} / {{ link.title }}</span>
+</a>
+{% else %}
+<wa-callout variant="warning" size="s">
+  <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+  <div class="wa-stack wa-gap-xs">
+    <span>{{ link.message }}</span>
+    {% if link.state == 'missing' %}
+    <form class="wa-cluster" method="post" action="{{ base }}/book">
+      <wa-button type="submit" size="s" appearance="outlined">Make a new empty book</wa-button>
+    </form>
+    {% endif %}
+  </div>
+</wa-callout>
+{% endif %}

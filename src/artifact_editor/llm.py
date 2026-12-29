@@ -87,6 +87,10 @@ def configure_character_voice(chapter, character_name: str, *, force: bool = Fal
                               used_signatures: set | None = None, infer_demographics: bool = True) -> dict:
     """Create and persist a randomized Kokoro voice blend for a character."""
     character = characters.get_character(chapter, character_name)
+    # Narration is a built-in speaker even when the visual cast is empty.
+    # Keep lookups read-only and initialize its book voice only when requested.
+    if character is None and character_name == "Narrator":
+        character = characters.add_character(chapter, "Narrator")
     if not character:
         raise ValueError(f"Character {character_name} could not be loaded")
     if (character.get('tts_engine') or 'kokoro') != 'kokoro':
@@ -481,8 +485,8 @@ def str_prompt(
             from gpu_tasks import gpu_label
             from llama_inference import chat_completion
 
-            stage = gpu_label.get().strip()
-            label = f"Image metadata · {stage}" if stage else "Image metadata · LLM request"
+            # The caller knows which stage and image this text request belongs to.
+            label = gpu_label.get().strip() or "LLM request"
             content = chat_completion(
                 None,
                 prompt,
@@ -509,7 +513,8 @@ def str_prompt(
         )
 
         from gpu_tasks import task_label, gpu_label
-        with task_label("LLM · " + gpu_label.get()):
+        from progress_labels import prefix_label
+        with task_label(prefix_label("LLM", gpu_label.get())):
             comfy.run_workflow_fn(workflow_filename)
 
         # and find the output..
@@ -592,18 +597,21 @@ def json_prompt(prompt, force=False, label=None, max_output_tokens=2048, respons
     content = get_cached_prompt(prompt, format="json", force=force)
     if content is None:
         from gpu_tasks import gpu_label
+        from progress_labels import prefix_label
         from llama_inference import chat_completion
 
         log.info("Running JSON prompt through Llama")
         budget = max(1, int(max_output_tokens))
         attempts = 3 if retry_max_tokens is not None else 2
+        task_label = label or prefix_label("JSON prompt", gpu_label.get())
         for attempt in range(attempts):
+            attempt_label = prefix_label(f"Retry {attempt}/{attempts - 1}", task_label) if attempt else task_label
             request_prompt = prompt if attempt == 0 else (
                 prompt + "\n\nThe previous response was incomplete or invalid JSON. "
                 "Return the complete requested JSON from the beginning, with concise values. "
                 "Do not repeat entries or include commentary."
             )
-            trace = begin(request_prompt, label=label, schema=response_schema,
+            trace = begin(request_prompt, label=attempt_label, schema=response_schema,
                           max_tokens=(min(budget * (2 ** attempt), int(retry_max_tokens))
                                       if retry_max_tokens is not None else budget * (2 ** attempt)),
                           temperature=temperature if temperature is not None else 0,
@@ -628,7 +636,7 @@ def json_prompt(prompt, force=False, label=None, max_output_tokens=2048, respons
                         "schema": response_schema if response_schema is not None else {"anyOf": [{"type": "object"}, {"type": "array"}]},
                     },
                     thinking_budget_tokens=0,
-                    label=label or "JSON prompt · " + gpu_label.get(),
+                    label=attempt_label,
                     **generation_kwargs,
                 )
             except Exception as error:

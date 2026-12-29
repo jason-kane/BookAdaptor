@@ -292,6 +292,30 @@ def test_voice_settings_survive_engine_switches(database_lookup):
         assert voice['elevenlabs_similarity_boost'] == 0.8
 
 
+def test_kokoro_filter_and_blend_updates_preserve_each_other(database_lookup):
+    lookup, chapter, engine = database_lookup
+    lookup['session'].get_engine.return_value = engine
+    character = lookup['create_book_character'](chapter, 'Voice test')
+    filtered = lookup['update_book_character'](chapter, character.tag, {
+        'voice_gender': 'female', 'voice_language': 'english', 'voice_accent': 'american',
+    })
+    assert filtered['voices'] == []
+    lookup['update_book_character'](chapter, character.tag, {
+        'voices': [{'id': 'af_bella', 'strength': 25}],
+    })
+    filtered = lookup['update_book_character'](chapter, character.tag, {'voice_accent': 'british'})
+    assert filtered['voices'] == [{'id': 'af_bella', 'strength': 25}]
+    blended = lookup['update_book_character'](chapter, character.tag, {
+        'voices': [*filtered['voices'], {'id': 'bf_alice', 'strength': 50}],
+    })
+    assert (blended['voice_gender'], blended['voice_language'], blended['voice_accent']) == (
+        'female', 'english', 'british',
+    )
+    assert blended['voices'] == [
+        {'id': 'af_bella', 'strength': 25}, {'id': 'bf_alice', 'strength': 50},
+    ]
+
+
 def test_final_schema_consolidation_is_repeatable(database_lookup):
     _, chapter, engine = database_lookup
     with Session(engine) as db:

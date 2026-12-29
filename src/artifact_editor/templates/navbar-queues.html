@@ -1,0 +1,22 @@
+<div class="navbar-queues">
+  <div class="navbar-queue-home" role="group" aria-label="Queue viewers">
+    <button type="button" class="navbar-queue-stat" aria-controls="cpu-job-queue" aria-expanded="false">
+      <span data-model-source="[data-cpu-model]">CPU</span>
+      <canvas class="navbar-queue-sparkline" width="80" height="32" role="img"
+        aria-label="CPU queue depth" data-count-source="cpu-queue-count"></canvas>
+    </button>
+    <button type="button" class="navbar-queue-stat" aria-controls="styler-job-queue" aria-expanded="false">
+      <span data-model-source="[data-gpu-model]">GPU</span>
+      <canvas class="navbar-queue-sparkline" width="80" height="32" role="img"
+        aria-label="GPU queue depth" data-count-source="styler-queue-count"></canvas>
+    </button>
+    <button type="button" class="navbar-queue-trigger" aria-controls="navbar-queue-details"
+      aria-expanded="false" aria-label="Open both queues at their starting positions" title="Open both queues at their starting positions">
+      <span class="navbar-queue-chevron" aria-hidden="true"></span>
+    </button>
+  </div>
+  <div id="navbar-queue-details" class="navbar-queue-popup" popover="manual" role="region" aria-label="Task queues">
+    <div class="navbar-queue-slot">{% include "cpu-queue.html" %}</div>
+    <div class="navbar-queue-slot">{% include "job-queue.html" %}</div>
+  </div>
+</div>

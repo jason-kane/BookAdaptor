@@ -5,7 +5,7 @@ import uuid
 import wave
 
 MODEL = 'stabilityai/stable-audio-3-medium'
-MODEL_DIR = Path('/assets/models/stable-audio-3-medium')
+MODEL_DIR = Path('/models/diffusers/stable-audio-3-medium')
 
 
 def parameters(prompt, duration=5):

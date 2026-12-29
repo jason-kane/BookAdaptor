@@ -1,0 +1,16 @@
+<fieldset class="training-image-caption" data-training-image-caption>
+    <legend>Caption</legend>
+    <input type="hidden" name="filename" value="{{ filename }}">
+    <wa-button type="button" class="training-image-caption-generate" size="small" variant="brand" pill
+        hx-post="{{ url_for('library.book.chapter.characters.generate_character_lora_caption', character_tag=character_tag, **chapter.kwargs) }}"
+        hx-include="closest fieldset" hx-target="closest fieldset" hx-swap="outerHTML"
+        hx-disabled-elt="this" hx-indicator="closest fieldset"
+        aria-label="Regenerate this caption" title="Regenerate this caption">
+        <wa-icon name="wand-magic-sparkles" aria-hidden="true"></wa-icon>
+    </wa-button>
+    <wa-textarea name="caption" rows="3" resize="auto" value="{{ caption }}" aria-label="Caption"
+        hx-post="{{ url_for('library.book.chapter.characters.save_character_lora_caption', character_tag=character_tag, **chapter.kwargs) }}"
+        hx-trigger="change delay:500ms" hx-include="closest fieldset"
+        hx-target="next [data-caption-status]" hx-swap="outerHTML"></wa-textarea>
+    <small data-caption-status role="status" aria-live="polite">{{ message|default('') }}</small>
+</fieldset>

@@ -1,117 +1,24 @@
 {% extends "base.html" %}
 {% block title %}<title>{{ character.name }} · Krea 2 identity</title>{% endblock %}
+{% block breadcrumbs %}
+{% set lora_character_tag = character_tag %}
+{% set lora_character_name = character.name %}
+{% include "lora-breadcrumbs.html" %}
+{% endblock %}
 {% block scripts %}
-<script defer src="/static/js/styler-samples.js?v=llama-description-1" data-styler-websocket="{{ websocket_url().replace('/ws', '/styler-ws') }}"></script>
-<script defer src="{{ url_for('static', filename='js/character-lora.js', v='11') }}"></script>
+<script defer src="{{ url_for('static', filename='js/character-lora.js', v='26') }}"></script>
 {% endblock %}
 {% block styles %}
-<link rel="stylesheet" href="/static/styles/gpu-queue.css?v=dual-llama-1">
 <style>
-.training-view-count { border:0; padding:0; margin:0 0 1rem; }
-.training-view-count-options { display:flex; gap:1.5rem; flex-wrap:wrap; }
-.training-view-count-options label { display:flex; flex-direction:column; align-items:center; gap:.4rem; cursor:pointer; }
-.training-view-count-options input { margin:0; }
-.character-queues { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; margin:1.5rem 0; align-items:start; }
-.character-queues #cpu-job-queue, .character-queues #styler-job-queue { position:relative !important; inset:auto !important; width:100% !important; height:32rem; max-height:32rem; min-width:0; box-sizing:border-box; z-index:auto; }
-.character-queues #cpu-job-queue { order:-1; }
-.character-queues #cpu-job-queue.is-minimized, .character-queues #styler-job-queue.is-minimized { height:auto; }
-.character-queues [data-queue-drag-handle] { cursor:default; }
-.adapter-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:1rem; margin-bottom:1.5rem; }
-.adapter-card { border:1px solid #888; padding:.6rem; display:flex; flex-direction:column; gap:.4rem; }
-.adapter-card.is-active { border:3px solid #3a7; }
-.adapter-card img, .adapter-sample-missing { width:100%; aspect-ratio:2/3; object-fit:contain; background:#eee; }
-.adapter-sample-missing { display:grid; place-content:center; text-align:center; color:#555; border:1px dashed #888; box-sizing:border-box; padding:.5rem; }
-.adapter-card p { margin:0; overflow-wrap:anywhere; }
-.adapter-badge { background:#3a7; color:#fff; padding:0 .4rem; border-radius:.3rem; font-size:.8em; }
-.adapter-actions { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:auto; }
-.adapter-delete { color:#b00; }
+.character-lora-page { max-width:1100px; margin:2rem auto; padding:1rem; }
 </style>
 {% endblock %}
 {% block body %}
-<main style="max-width:1100px;margin:2rem auto;padding:1rem">
+<main class="character-lora-page">
 <a href="{{ url_for('library.book.chapter.characters.base', **chapter.kwargs) }}">Back to characters</a>
 <h1>{{ character.name }} · Images and LoRA</h1>
 <p>Choose an identity reference, generate varied views, then review the images that preserve the same identity. Review captions before starting training. Completed LoRAs are used in Krea 2 images featuring this character.</p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-<form method="post" id="training-views-form" action="{{ url_for('library.book.chapter.characters.character_lora', character_tag=character_tag, **chapter.kwargs) }}" data-live-url="{{ websocket_url('/character-lora-ws?' ~ {'author': chapter.author.name, 'title': chapter.title, 'chapter': chapter.number, 'language': chapter.language, 'character': character_tag}|urlencode) }}" data-job-id="{{ job_id }}" data-size="{{ dataset_size }}" data-configured="{{ 'true' if dataset_configured else 'false' }}">
-<input type="hidden" name="action" value="set_size">
-<fieldset class="training-view-count">
-<legend>LoRA Size</legend>
-<div class="training-view-count-options">
-{% for count in range(5, 51, 5) %}
-<label><span>{{ count }}</span><input type="radio" name="size" value="{{ count }}" {% if count == dataset_size %}checked{% endif %} required></label>
-{% endfor %}
-</div>
-</fieldset>
-<wa-button type="submit" id="training-views-submit" {% if job_id %}loading disabled{% endif %}>Fill missing images</wa-button>
-</form>
-<p id="training-views-status" role="status">{{ 'Missing images fill automatically. Finished images appear below.' if dataset_configured else 'Choose a LoRA Size to save it for this character and fill the image slots.' }}</p>
-<div class="character-queues">{% include "job-queue.html" %}</div>
-<h2>Chosen identity reference</h2>
-<p>With a black-and-white reference, new training views range from black and white through light tints and muted tones to natural and vivid color.</p>
-<img src="{{ url_for('library.book.chapter.characters.reference_image', character_tag=character_tag, **chapter.kwargs) }}" alt="Chosen character identity" style="max-width:240px;max-height:360px;object-fit:contain">
-{% if portrait_version %}
-<h2>Training portrait</h2>
-<img src="{{ url_for('library.book.chapter.characters.training_portrait', character_tag=character_tag, v=portrait_version, **chapter.kwargs) }}" alt="Face reference for new training views" style="max-width:240px;max-height:240px;object-fit:contain">
-<p>New batches use this separate copy, even if you delete the candidate below.</p>
-<form method="post"><button name="action" value="reset_training_portrait">Use main reference for future batches</button></form>
-{% endif %}
-<h2>MiniMax reference sheets</h2>
-<p>After character LoRA training completes, a separate sheet is generated with full-body views above distinct close-ups, consistent clothing, even lighting and a neutral background. The single-image identity reference above stays in place.</p>
-<div id="minimax-sheet-preview">
-{% if character.get('minimax_reference_sheet') %}
-<a href="{{ url_for('library.book.chapter.characters.minimax_reference_sheet', character_tag=character_tag, **chapter.kwargs) }}" target="_blank" rel="noopener"><img src="{{ url_for('library.book.chapter.characters.minimax_reference_sheet', character_tag=character_tag, **chapter.kwargs) }}?v={{ character.get('minimax_reference_sheet_lora', '') }}" alt="MiniMax full-body and detail reference sheet" style="width:100%;max-height:600px;object-fit:contain"></a>
-{% if character.get('minimax_portrait_sheet') %}<p><a href="{{ url_for('library.book.chapter.characters.minimax_reference_sheet', character_tag=character_tag, portrait=1, **chapter.kwargs) }}" target="_blank" rel="noopener">Open portrait reference sheet</a></p>{% endif %}
-{% endif %}
-</div>
-<p id="minimax-sheet-live-status" role="status"></p>
-
-{% if character.get('krea2_lora') %}<form method="post"><button type="submit" name="action" value="minimax_sheet">Build or retry MiniMax reference sheets</button></form>{% endif %}
-<h2 id="active-lora">Active character LoRA</h2>
-<p>Krea 2 images of {{ character.name }} use the active adapter. Each sample is the front full-body view rendered with that adapter; open it for the full reference sheet.</p>
-{% if adapters %}
-<div class="adapter-grid">
-{% for adapter in adapters %}
-{% set sample_url = url_for('library.book.chapter.characters.character_lora_sample', character_tag=character_tag, filename=adapter.filename, **chapter.kwargs) %}
-<article class="adapter-card{% if adapter.active %} is-active{% endif %}">
-{% if adapter.sample_version %}
-<a href="{{ sample_url }}?sheet={{ 1 if adapter.has_sheet else 0 }}&amp;v={{ adapter.sample_version }}" target="_blank" rel="noopener"><img src="{{ sample_url }}?v={{ adapter.sample_version }}" alt="Sample of {{ character.name }} rendered with {{ adapter.name }}" loading="lazy"></a>
-{% else %}
-<div class="adapter-sample-missing">{% if adapter.sample_state in ('queued', 'running') %}Sample queued{% elif adapter.sample_state == 'failed' %}Sample failed{% if adapter.sample_error %}: {{ adapter.sample_error }}{% endif %}{% else %}No sample yet{% endif %}</div>
-{% endif %}
-<p><strong>{{ adapter.name }}</strong>{% if adapter.active %} <span class="adapter-badge">Active</span>{% endif %}<br>
-<small>{{ 'Trained ' ~ adapter.trained if adapter.trained else 'Training date unknown' }}<br>{{ adapter.filename }}</small></p>
-<form method="post" class="adapter-actions"><input type="hidden" name="adapter" value="{{ adapter.filename }}">
-{% if adapter.active %}<button type="submit" name="action" value="adapter" onclick="this.form.adapter.value=''">Stop using</button>
-{% else %}<button type="submit" name="action" value="adapter">Use this LoRA</button>{% endif %}
-{% if not adapter.sample_version and adapter.draft_id and adapter.sample_state not in ('queued', 'running') %}<button type="submit" name="action" value="adapter_sample">Generate sample</button>{% endif %}
-{% if not adapter.active %}<button type="submit" name="action" value="delete_adapter" class="adapter-delete" onclick='return confirm({{ ("Delete " ~ adapter.name ~ " (" ~ adapter.filename ~ ")? This permanently removes the adapter file, its training run and its sample sheet.")|tojson }})'>Delete</button>{% endif %}
-</form>
-</article>
-{% endfor %}
-</div>
-{% else %}<p>No completed LoRA yet.</p>{% endif %}
-{% if drafts %}<h2>Training drafts</h2><ul>{% for draft in drafts %}<li><a href="{{ url_for('library.book.lora_creation_wizard', author=chapter.author.name, title=chapter.title, draft=draft.id, step=draft.step) }}">{{ draft.name }} · {{ draft.status }}</a></li>{% endfor %}</ul>{% endif %}
-<h2>Review images</h2>
-<p>Each batch shuffles poses, framing and outfits and includes younger and older variations. Choose a clear, front-facing image with open eyes as a training portrait to guide future batches without changing the main character image.</p>
-<p id="training-images-error" role="alert" hidden></p>
-<p>Only check images of {{ character.name }} whose face, proportions and defining details match. Exclude identity drift, duplicates and poor anatomy. Use varied framing and poses.</p>
-<form method="post">
-
-<div id="review-images-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:1rem">
-{% for filename in images %}
-{% set image_url = url_for('library.book.lora_book_source_image', author=chapter.author.name, title=chapter.title, file=filename) %}
-{% include "character_lora_image.html" %}
-{% endfor %}
-{% for slot in range(images|length, dataset_size) %}<div data-empty-slot style="min-height:310px;display:grid;place-content:center;border:1px dashed #888;padding:.75rem">Image {{ slot + 1 }} · Waiting</div>{% endfor %}
-</div>
-<template id="review-image-template">
-{% set filename = '' %}{% set image_url = '' %}{% include "character_lora_image.html" %}
-</template>
-<p><wa-button type="button" id="training-images-include-all">Include All</wa-button></p>
-<p><button type="submit" name="action" value="choose">Use chosen identity reference</button>
-<button type="submit" name="action" value="choose_training_portrait">Use for training views only</button>
-<button type="submit" name="action" value="train">Caption selected images and prepare training</button></p>
-</form>
+{% include "character_lora_content.html" %}
 </main>
 {% endblock %}

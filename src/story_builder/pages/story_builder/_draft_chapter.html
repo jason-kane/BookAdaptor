@@ -1,0 +1,58 @@
+<div class="wa-stack wa-gap-s">
+  {% if not shape.repeats %}
+  <div class="wa-split wa-gap-xs">
+    <h2 class="wa-heading-m">{{ shape.word }} {{ state.number }}: {{ name }}</h2>
+    <span class="wa-caption-m">{{ state.done }} of {{ passages|length }} passages{% if state.words %}, {{ '{:,}'.format(state.words) }} words, about {{ minutes(state.words) }} min{% endif %}</span>
+  </div>
+  {% endif %}
+  {% if not shape.repeats and state.done < passages|length and not busy and not ai.draft_reason %}
+  {% set action = ('Draft the rest of this ' if state.done else 'Draft this ') ~ shape.word|lower %}
+  {% if shape.draft.cost_first %}
+  <div><wa-button size="s" appearance="outlined" hx-get="{{ base }}/drafts/estimate?scope=chapter:{{ state.number }}" hx-target="#story-editor-body">
+    <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ action }}</wa-button></div>
+  {% else %}
+  <div><wa-button size="s" appearance="outlined" hx-post="{{ base }}/drafts" hx-vals='{"scope": "chapter:{{ state.number }}", "provider": "{{ ai.provider }}"}' hx-swap="none">
+    <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>{{ action }}</wa-button></div>
+  {% endif %}
+  {% endif %}
+  {% if shape.script|default(none) %}
+  {% for passage in passages %}
+  <article class="wa-stack wa-gap-2xs story-passage">
+    <div class="wa-split wa-gap-xs">
+      <a href="{{ base }}/scripts/{{ state.number }}#story-script-{{ passage.key }}">{{ passage.label }}</a>
+      <span class="wa-caption-s">{% if passage.script %}{{ clock(passage.seconds) }} of {% endif %}about {{ clock(passage.wanted) }}{% if passage.person %} · yours{% endif %}</span>
+    </div>
+    {% if passage.script %}<span class="wa-caption-m">{{ passage.slug }}</span>{% else %}<span class="wa-caption-m">No script yet</span>{% endif %}
+    {% if passage.plan_changed %}<span class="wa-caption-s">This scene’s plan changed after this was written.</span>{% endif %}
+    {% if passage.prose %}<wa-details summary="The prose draft from before" appearance="plain"><div class="story-text">{{ passage.prose }}</div></wa-details>{% endif %}
+  </article>
+  {% endfor %}
+  {% else %}
+  {% for passage in passages %}
+  <article class="wa-stack wa-gap-2xs story-passage">
+    <div class="wa-split wa-gap-xs">
+      <strong>{{ passage.label }}</strong>
+      <span class="wa-cluster wa-gap-xs">
+        <span class="wa-caption-s">{% if passage.text %}{{ '{:,}'.format(passage.words) }} of about {% endif %}{{ '{:,}'.format(passage.target) }} words{% if passage.person %} · your edit{% endif %}</span>
+        <wa-button size="s" appearance="plain" hx-get="{{ base }}/drafts/{{ passage.key }}" hx-target="#story-editor-body">{{ 'Edit' if passage.text else 'Write it yourself' }}</wa-button>
+      </span>
+    </div>
+    {% if passage.text %}<div class="story-text">{{ passage.text }}</div>{% endif %}
+    {% if passage.plan_changed %}<span class="wa-caption-s">{{ 'This scene’s' if shape.repeats else 'This beat’s' }} plan changed after this was written.</span>{% endif %}
+    {% if passage.invented %}
+    <wa-details summary="Made up by the AI, not settled ({{ passage.invented|length }})" appearance="plain">
+      <ul class="wa-stack wa-gap-2xs">{% for item in passage.invented %}<li>{{ item }}</li>{% endfor %}</ul>
+    </wa-details>
+    {% endif %}
+  </article>
+  {% endfor %}
+  {% endif %}
+  {% if state.check in ('needed', 'done') %}{% include 'story_builder/_check.html' %}{% endif %}
+  {% if state.done == passages|length and state.check != 'needed' and not shape.script|default(none) %}
+  <div class="wa-cluster wa-gap-xs">
+    <wa-button size="s" variant="brand" appearance="{{ 'outlined' if state.in_book == 'same' else 'accent' }}" hx-post="{{ base }}/chapters/{{ state.number }}/book" hx-target="#story-editor-body">
+      <wa-icon slot="start" name="book"></wa-icon>{{ 'Put it in the book' if state.in_book == 'no' else 'Put it in the book again' }}</wa-button>
+    <span class="wa-caption-s">{{ {'no': 'Not put in the book yet', 'same': 'This draft is the one put in the book', 'older': 'The book has an older draft'}[state.in_book] }}</span>
+  </div>
+  {% endif %}
+</div>

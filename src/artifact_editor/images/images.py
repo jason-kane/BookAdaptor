@@ -557,7 +557,7 @@ def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, a
         "meta_prompt", "[SETTING] [TOD] [CAMERA] [FOCUS_CHARACTER] [CHARACTERS]"
     )
 
-    for sub in ["SETTING", "CAMERA", "TOD"]:
+    for sub in ["SETTING", "CAMERA", "TOD", "DESCRIPTION"]:
         if f"[{sub}]" in prompt:
             prompt = prompt.replace(f"[{sub}]", image_xml.attrs.get(sub.lower(), ""))
 
@@ -660,7 +660,8 @@ def build_replacement_prompt(all_characters, image_or_bookdir, image_xml=None, a
         prompt = re.sub(pattern, lambda match: (match.group() if match.group() in protected_names
                                                 else display_names[match.group()]), prompt)
 
-    image_xml.attrs["prompt"] = prompt
+    from artifact_editor.images.script_shots import plain
+    image_xml.attrs["prompt"] = plain(image_xml, prompt)
 
 
 def OBSOLETE_generate_metadata_scene_characters(mybook, image_xml, chapterdir, force=False):
@@ -932,6 +933,9 @@ def generate_metadata_character_action(character_dict, image_xml: Tag, force=Fal
     move, preserve that position. Do not describe approaching, descending,
     fleeing, or otherwise changing locations unless the current passage says
     that movement occurs.
+    Name each object visibly in this character's hands at this moment and include
+    any supported appearance, grip and position details. Carry an object forward
+    only while the action and continuity support the character still holding it.
 
     The text is: {get_text_to_next(image_xml=image_xml,
     next_image_xml=image_xml.find_next('image'))}.
@@ -1224,12 +1228,12 @@ def generate_missing_metadata(chapter, progress=None, skip_existing_images=False
                 raise ValueError(f"Image {image_index} disappeared during metadata generation")
             original_attrs = dict(local_image.attrs)
             image_position = image_positions[image_index]
-            image_label = f"Image {image_position + 1}/{len(image_list)}"
+            image_label = f"[{image_position + 1}/{len(image_list)}]"
 
             def report_image(percent, message):
                 from gpu_tasks import gpu_label
 
-                detail = f"{image_label} · {message}"
+                detail = f"{image_label} {message}"
                 gpu_label.set(detail)
                 value = (image_position + percent / 100) * 100 / len(image_list)
                 report_monotonic(value, detail)
@@ -1274,7 +1278,7 @@ def generate_missing_metadata(chapter, progress=None, skip_existing_images=False
                     position = image_positions[image_index]
                     report_monotonic(
                         (position + 1) * 100 / len(image_list),
-                        f"Image {position + 1}/{len(image_list)} · Metadata complete",
+                        f"[{position + 1}/{len(image_list)}] Metadata complete",
                     )
         if errors:
             raise errors[0]

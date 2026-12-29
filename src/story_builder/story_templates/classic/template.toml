@@ -1,0 +1,266 @@
+# The Classic Short Story template. See ../README.md before changing it.
+# Raise `version` when you change anything here except wording. A story keeps the structure it was
+# started with, so changes here reach new stories only. Changes to prompts/ reach every story.
+name = "Classic Short Story"
+version = 1
+worker = 1  # The oldest worker code that can do this template's jobs.
+description = "Three chapters of about ten minutes each, built on 15 story beats. About 30 minutes in all."
+words_per_minute = 150
+memory = "full"  # Each passage is written with the notes, the whole plan, and the prose so far.
+steps = []
+
+[part]  # One part of the story is one chapter of the book.
+word = "Chapter"
+names = ["Setup", "Confrontation", "Resolution"]
+
+[draft]
+intro = "The AI writes each chapter from your notes, answers, and beats, one passage at a time. An empty beat gets a suggested plan first. Your own words are never changed."
+all = "Draft all three chapters"  # Leave this out to offer one part or a chosen range only.
+cost_first = false
+
+# The order questions are asked in. Everything not named here comes last, in the order it appears below.
+[questions]
+foundations = ["entry:main_character", "entry:want", "entry:flaw", "entry:opposition", "entry:setting"]
+turning_points = ["beat:catalyst", "beat:break_into_two", "beat:midpoint", "beat:all_is_lost", "beat:break_into_three", "beat:finale"]
+then = ["entry:premise", "entry:theme"]
+turning_points_label = "Turning points"
+
+[[tabs]]
+name = "beats"
+title = "Beats"
+sections = ["story"]
+parts = true
+
+[[tabs]]
+name = "characters"
+title = "Characters"
+sections = ["character"]
+
+[[tabs]]
+name = "world"
+title = "World and subplots"
+sections = ["world", "thread"]
+
+# `add` lets the person add their own; `sort` tells the AI what belongs there when it sorts notes.
+[sections.story]
+title = "Heart of the story"
+
+[sections.character]
+title = "Characters"
+label = "Character"
+add = "a character"
+sort = "any other character"
+
+[sections.world]
+title = "World"
+label = "World note"
+add = "a world note"
+sort = "any other fact about the world"
+
+[sections.thread]
+title = "Subplots"
+label = "Plot thread"
+add = "a subplot"
+sort = "a subplot"
+
+[[slots]]
+key = "premise"
+label = "Premise"
+section = "story"
+question = "In a sentence or two, what is this story about?"
+hint = "Someone wants something, and something stands in the way."
+
+[[slots]]
+key = "theme"
+label = "Theme"
+section = "story"
+question = "What is the story really about, underneath the events?"
+hint = "For example: forgiving yourself, or the price of a secret."
+
+[[slots]]
+key = "tone"
+label = "Tone"
+section = "story"
+question = "How should the story feel?"
+hint = "For example: warm and funny, or slow and uneasy."
+
+[[slots]]
+key = "main_character"
+label = "Main character"
+section = "character"
+question = "Who is the main character?"
+hint = "A name if you have one, plus who they are and what their life is like."
+named = true
+
+[[slots]]
+key = "want"
+label = "What they want"
+section = "character"
+question = "What does the main character want?"
+hint = "Something specific enough that we would know if they got it."
+
+[[slots]]
+key = "flaw"
+label = "Their flaw"
+section = "character"
+question = "What flaw or false belief holds the main character back?"
+hint = "The thing about themselves that they will have to face."
+
+[[slots]]
+key = "opposition"
+label = "Opposition"
+section = "character"
+question = "Who or what stands in the way?"
+hint = "A person, a group, nature, or the main character’s own past."
+named = true
+
+[[slots]]
+key = "setting"
+label = "Setting"
+section = "world"
+question = "Where and when does the story happen?"
+hint = "The place, the time, and anything unusual about how this world works."
+
+# `part` is the chapter a beat belongs to. A beat `inside` another is told somewhere within it.
+[[beats]]
+key = "opening_image"
+label = "Opening Image"
+part = 1
+words = 75
+question = "What is the first picture we see?"
+hint = "One moment that shows the main character’s life before anything changes."
+
+[[beats]]
+key = "theme_stated"
+label = "Theme Stated"
+part = 1
+words = 50
+question = "Who hints at what the story is really about, and how do they say it?"
+hint = "Often a passing remark that the main character does not understand yet."
+inside = "set_up"
+
+[[beats]]
+key = "set_up"
+label = "Set-Up"
+part = 1
+words = 550
+question = "What does ordinary life look like for the main character?"
+hint = "Their home, work, and people, and what is quietly going wrong."
+
+[[beats]]
+key = "catalyst"
+label = "Catalyst"
+part = 1
+words = 110
+question = "What happens that knocks ordinary life off course?"
+hint = "A letter, a death, an arrival, an offer. It happens to the main character."
+
+[[beats]]
+key = "debate"
+label = "Debate"
+part = 1
+words = 640
+question = "Why does the main character hesitate, and what do they weigh up?"
+hint = "What would they lose by acting, and what if they do nothing?"
+
+[[beats]]
+key = "break_into_two"
+label = "Break into Two"
+part = 1
+words = 75
+question = "What does the main character decide to do that they cannot take back?"
+hint = "This is their own choice, and it closes chapter one."
+
+[[beats]]
+key = "b_story"
+label = "B Story"
+part = 2
+words = 110
+question = "Who does the main character meet or grow close to along the way?"
+hint = "A friend, a love, or a mentor who sees them differently."
+
+[[beats]]
+key = "fun_and_games"
+label = "Fun and Games"
+part = 2
+words = 600
+question = "What do we get to enjoy once the main character is in this new situation?"
+hint = "The scenes you would put in the trailer."
+
+[[beats]]
+key = "midpoint"
+label = "Midpoint"
+part = 2
+words = 115
+question = "What big win or big loss changes the stakes halfway through?"
+hint = "A false victory or a false defeat. After it, there is more to lose."
+
+[[beats]]
+key = "bad_guys_close_in"
+label = "Bad Guys Close In"
+part = 2
+words = 410
+question = "How does the pressure build after the midpoint?"
+hint = "Trouble from outside, and cracks on the main character’s own side."
+
+[[beats]]
+key = "all_is_lost"
+label = "All Is Lost"
+part = 2
+words = 75
+question = "What is the worst moment, when it all seems to be over?"
+hint = "Something or someone is lost, and the plan has failed."
+
+[[beats]]
+key = "dark_night"
+label = "Dark Night of the Soul"
+part = 2
+words = 190
+question = "How does the main character take that loss, and what do they finally see?"
+hint = "A quiet stretch at the bottom, before the answer comes."
+
+[[beats]]
+key = "break_into_three"
+label = "Break into Three"
+part = 3
+words = 115
+question = "What new idea or truth gives the main character a way forward?"
+hint = "It works because of what they have learned, not because of luck."
+
+[[beats]]
+key = "finale"
+label = "Finale"
+part = 3
+words = 1275
+question = "How does the main character face the problem for the last time?"
+hint = "The plan, what goes wrong with it, and how they win or lose."
+
+[[beats]]
+key = "final_image"
+label = "Final Image"
+part = 3
+words = 110
+question = "What is the last picture we see?"
+hint = "One moment that shows what has changed."
+
+# A later beat that has to answer something set up earlier.
+[[mirrors]]
+key = "final_image"
+source = "beat:opening_image"
+target = "beat:final_image"
+question = "How does the Final Image answer the Opening Image?"
+hint = "Put the same place, object, or gesture in a new light."
+
+[[mirrors]]
+key = "flaw"
+source = "entry:flaw"
+target = "beat:break_into_three"
+question = "How does the flaw pay off at Break into Three?"
+hint = "The way forward should open because the main character finally faces the flaw."
+
+[[mirrors]]
+key = "theme"
+source = "entry:theme"
+target = "beat:b_story"
+question = "How does the B Story carry the theme?"
+hint = "The person in the B Story usually shows the main character what the theme means."

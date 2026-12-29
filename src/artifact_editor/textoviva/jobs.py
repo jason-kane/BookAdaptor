@@ -35,12 +35,14 @@ def rerender_chapter(chapter, progress=None, image_index=None, animation_prompt=
     # Rebuild from stills and existing animations. Generate animations only
     # when an explicit animation action selected them.
     try:
+        from artifact_editor import presentation
         from artifact_editor.chapter.typesetting import ensure_text_layers
 
-        if progress:
-            progress(1, "Checking chapter text layers")
-        if ensure_text_layers(chapter) and progress:
-            progress(3, "Rebuilt outdated or missing chapter text layers")
+        if not presentation.fills_frame(chapter):
+            if progress:
+                progress(1, "Checking chapter text layers")
+            if ensure_text_layers(chapter) and progress:
+                progress(3, "Rebuilt outdated or missing chapter text layers")
 
         if theater_stage == "rough":
             from artifact_editor.theater.rendering import (

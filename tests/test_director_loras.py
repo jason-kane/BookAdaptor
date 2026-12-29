@@ -40,6 +40,10 @@ def test_character_binding_triggers_and_effective_weight(context):
     result = module.image_context(chapter, image)
     assert result['available'][0] == dict(filename='ada.safetensors', name='Ada adapter',
         character_tag='Ada', character_name='Ada', trigger_words=['ada_token'], weight=.4, prompt_reference='[Ada]')
+    guidance = result['prompt_guidance']
+    assert 'visibly held in this shot as part of the named holder’s action' in guidance
+    assert 'catalog name and physical description' in guidance
+    assert 'action and continuity' in guidance
     selection.assert_called_once_with(chapter, image)
     defaults.assert_not_called()
 

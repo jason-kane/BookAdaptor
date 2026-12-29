@@ -11,6 +11,11 @@ HEADROOM = (
     'Leave a clear band of background about 10% of the image height above the highest point of the head or headwear. '
 )
 
+EMPTY_HANDS = (
+    'Wherever visible, the character’s hands are empty and relaxed at their sides. '
+    'Leave out any handheld objects from the description or a reference image. '
+)
+
 
 def character_prompt(chapter, prompt):
     """Apply the book's catalog style to the final prompt, never to saved identity text."""
@@ -49,10 +54,11 @@ def reference_workflow(kind, description, *, chapter=None):
         if not identity.endswith(('.', '!', '?')):
             identity += '.'
         prompt = (
-            f'{identity} Show this character alone, entire body visible from head to feet, '
+            'Show one character alone, entire body visible from head to feet, '
             'centered in a relaxed front or three-quarter view with natural anatomy and space below the feet. '
-            + HEADROOM +
-            'Keep the face, markings, clothing and described accessories clearly readable. '
+            f'{EMPTY_HANDS}{HEADROOM}'
+            f'Use the following description for physical appearance, clothing and worn accessories only. {identity} '
+            'Keep the face, markings, clothing and worn accessories clearly readable. '
             'Plain, solid-color background with strong contrast against the character. '
             'One view only, no scenery, collage, lettering or watermark.'
         )

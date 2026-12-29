@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}<title>StoryBuilder</title>{% endblock %}
+{% block breadcrumbs %}
+<wa-breadcrumb-item href="/">Home</wa-breadcrumb-item>
+<wa-breadcrumb-item>StoryBuilder</wa-breadcrumb-item>
+{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/story-builder.css', v='2') }}">{% endblock %}
+{% block body %}
+<main class="story-page wa-stack wa-gap-l">
+  <div class="wa-split">
+    <h1 class="wa-heading-xl">StoryBuilder</h1>
+    <wa-button variant="brand" href="{{ url_for('story_builder.new') }}"><wa-icon slot="start" name="plus"></wa-icon>New story</wa-button>
+  </div>
+  {% if stories %}
+  <div class="wa-grid wa-gap-m">
+    {% for story in stories %}
+    <a class="story-card" href="{{ url_for('story_builder.build', story_id=story.id) }}">
+      <strong class="wa-heading-m">{{ story.title }}</strong>
+      <span class="story-card-text">{{ story.intake_text }}</span>
+      <span class="wa-caption-s">Changed <wa-relative-time date="{{ story.updated_at.isoformat() }}"></wa-relative-time></span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="wa-stack wa-gap-s">
+    <p>Bring an idea, from one sentence to pages of notes. StoryBuilder shapes it into three chapters of about ten minutes each, one question at a time.</p>
+  </div>
+  {% endif %}
+</main>
+{% endblock %}

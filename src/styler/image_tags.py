@@ -180,6 +180,7 @@ def pop_tag_job(
     *,
     provider: str | None = None,
     allow_background: bool = True,
+    oldest_first: bool = False,
 ) -> dict[str, Any] | None:
     """Atomically pop an eligible style/provider task without bypassing builders."""
     payload = client.eval(
@@ -244,8 +245,15 @@ def pop_tag_job(
             if provider == 'comfy' then provider = 'comfyui' end
             return provider == ARGV[2]
         end
+        local queued = redis.call('LRANGE', KEYS[1], 0, -1)
+        if ARGV[4] == '1' then
+            for i = 1, math.floor(#queued / 2) do
+                local j = #queued - i + 1
+                queued[i], queued[j] = queued[j], queued[i]
+            end
+        end
         if ARGV[1] ~= '' then
-            for _, payload in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
+            for _, payload in ipairs(queued) do
                 local ok, job = pcall(cjson.decode, payload)
                 if ok and job.style_tag == ARGV[1] and not building(payload)
                     and not waiting_for_description(payload)
@@ -256,7 +264,7 @@ def pop_tag_job(
             end
         end
         if ARGV[2] ~= '' then
-            for _, payload in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
+            for _, payload in ipairs(queued) do
                 if provider_matches(payload) and background_allowed(payload)
                     and not building(payload)
                     and not waiting_for_description(payload) then
@@ -265,7 +273,7 @@ def pop_tag_job(
             end
             return nil
         end
-        for _, payload in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
+        for _, payload in ipairs(queued) do
             if background_allowed(payload) and not building(payload)
                 and not waiting_for_description(payload) then
                 return take(KEYS[1], payload)
@@ -278,6 +286,7 @@ def pop_tag_job(
         style_tag or "",
         provider or "",
         "1" if allow_background else "0",
+        "1" if oldest_first else "0",
     )
     return json.loads(payload) if payload else None
 

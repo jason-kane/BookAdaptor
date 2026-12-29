@@ -1,0 +1,133 @@
+.navbar-queues {
+    display: flex;
+    align-items: center;
+}
+.navbar-queue-home {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: var(--navbar-control-size);
+    padding: .15rem .2rem;
+    border: 1px solid var(--queue-gpu-color, var(--wa-color-surface-border, #666));
+    border-radius: .5rem;
+    background: transparent;
+    box-shadow: var(--queue-gpu-glow, none);
+    color: inherit;
+    font: inherit;
+    font-size: .82rem;
+    transition: border-color 250ms ease, box-shadow 250ms ease;
+}
+.navbar-queue-home[data-gpu-utilization] {
+    --queue-gpu-glow: 0 0 .55rem color-mix(in srgb, var(--queue-gpu-color) 48%, transparent),
+        inset 0 0 .4rem color-mix(in srgb, var(--queue-gpu-color) 18%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+    .navbar-queue-home { transition: none; }
+}
+.navbar-queue-home button,
+.navbar-queue-close {
+    box-sizing: border-box;
+    min-height: 0;
+    border: 0;
+    border-radius: .3rem;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.navbar-queue-home button { align-self: stretch; padding: 0 .3rem; }
+.navbar-queue-home button:hover,
+.navbar-queue-close:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.navbar-queue-home button:focus-visible,
+.navbar-queue-close:focus-visible {
+    outline: 2px solid var(--wa-color-brand-fill-loud, #789cff);
+    outline-offset: 2px;
+}
+.navbar-queue-stat {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    white-space: nowrap;
+}
+.navbar-queue-sparkline {
+    display: block;
+    width: 2.5rem;
+    height: 1rem;
+    color: var(--wa-color-brand-fill-loud, #89a8ff);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    border-radius: .2rem;
+}
+.navbar-queue-stat + .navbar-queue-stat { margin-inline-start: .12rem; }
+.navbar-queue-close {
+    margin-inline-start: auto;
+    padding: 0 .35rem;
+    line-height: 1.25;
+    font-size: 1.25rem;
+}
+.navbar-queue-trigger { display: inline-grid; place-items: center; width: 1.2rem; }
+
+@media (max-width: 36rem) {
+    .app-navbar-actions:has(.navbar-queues) { max-width: 100%; flex-wrap: wrap; }
+}
+.navbar-queue-chevron {
+    width: .36rem;
+    height: .36rem;
+    border: solid currentColor;
+    border-width: 0 1px 1px 0;
+    transform: translateY(-25%) rotate(45deg);
+}
+.navbar-queue-trigger[aria-expanded="true"] .navbar-queue-chevron {
+    transform: translateY(25%) rotate(225deg);
+}
+.navbar-queue-popup {
+    --queue-popup-width: min(50rem, calc(100vw - 1rem));
+    --queue-panel-width: calc((var(--queue-popup-width) - .5rem) / 2);
+    pointer-events: none;
+    inset: var(--queue-popup-top, 3rem)
+        min(var(--queue-popup-right, .5rem), calc(100vw - var(--queue-popup-width) - .5rem))
+        auto auto;
+    box-sizing: border-box;
+    width: var(--queue-popup-width);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    overflow: visible;
+}
+.navbar-queue-popup:popover-open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: .5rem;
+}
+.navbar-queue-popup #cpu-job-queue,
+.navbar-queue-popup #styler-job-queue {
+    position: relative;
+    inset: auto;
+    pointer-events: auto;
+    box-sizing: border-box;
+    width: 100%;
+    max-height: min(70dvh, calc(100dvh - var(--queue-popup-top, 3rem) - .5rem));
+    background: var(--wa-color-surface-default, #222);
+    transition: none;
+}
+.navbar-queue-popup [data-queue-panel][hidden] { display: none !important; }
+#navbar-queue-details [data-queue-panel].is-detached {
+    position: fixed;
+    width: var(--queue-panel-width);
+}
+#navbar-queue-details [data-queue-panel][data-queue-front] { z-index: 10001; }
+.navbar-queue-popup #queue-dependency-lines { z-index: 10002; }
+.navbar-queue-popup #styler-job-queue h2 { flex-wrap: wrap; }
+@media (max-width: 54rem) {
+    .navbar-queue-popup {
+        --queue-popup-width: min(27rem, calc(100vw - 1rem));
+        --queue-panel-width: var(--queue-popup-width);
+        max-height: calc(100dvh - var(--queue-popup-top, 3rem) - .5rem);
+        overflow-y: auto;
+    }
+    .navbar-queue-popup:popover-open { grid-template-columns: minmax(0, 1fr); }
+    .navbar-queue-popup #queue-dependency-lines { display: none; }
+}

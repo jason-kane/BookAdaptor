@@ -10,8 +10,8 @@ from unittest.mock import Mock
 import pytest
 
 
-@pytest.mark.parametrize("six_shooter", [False, True])
-def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch, six_shooter):
+@pytest.mark.parametrize("six_shooter, cast", [(False, False), (False, True), (True, False)])
+def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch, six_shooter, cast):
     completed = []
     calls = []
 
@@ -28,6 +28,7 @@ def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch
             'generate_missing_images' if kind == 'image' else 'generate_missing_animations')(
                 progress=progress, **({'regenerate_insufficient': True} if kind == 'animation' else {}))))
     modules = {
+        'artifact_editor.chapter.cast': {'prepare': operation('cast')},
         'artifact_editor.characters.characters': {
             'extract_characters': operation('characters'),
             'assign_phrase_speakers': operation('speakers'),
@@ -58,8 +59,8 @@ def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch
         if name not in saved:
             operation()
             saved.add(name)
-    namespace['run_chapter_add_all'](chapter, report, step_offset=1, total_steps=12,
-        include_director=not six_shooter, checkpoint=checkpoint if six_shooter else None)
+    namespace['run_chapter_add_all'](chapter, report, step_offset=1, total_steps=13 if cast else 12, include_cast=cast,
+        include_director=not six_shooter, checkpoint=checkpoint if six_shooter or cast else None)
     assert completed == ['chapter_missing_characters', 'chapter_assign_characters',
                          'chapter_character_appearances', 'chapter_missing_audio',
                          'chapter_place_image_slots', 'chapter_missing_props',
@@ -68,13 +69,16 @@ def test_asset_steps_report_progress_and_complete_correct_milestones(monkeypatch
     if six_shooter:
         assert 'director' not in calls  # Six Shooter owns its exact six passes.
         assert len(saved) == 9
+    elif cast:
+        assert calls[-4:] == ['director', 'cast', 'images', 'animations']
+        assert 'cast' in saved
     else:
         assert calls[-3:] == ['director', 'images', 'animations']
     assert calls.index('speakers') < calls.index('audio')
     updates = [call.args for call in report.call_args_list]
-    assert updates[0] == (0, 'Step 2/12: Adding missing characters')
-    assert updates[-1] == (100, f'Step {10 if six_shooter else 11}/12: Generating missing animations complete')
-    assert any('Step 3/12: Assigning characters — detail' == message for _, message in updates)
+    assert updates[0] == (0, f'[2/{13 if cast else 12}] Adding missing characters')
+    assert updates[-1] == (100, f'[{10 if six_shooter else 11 + cast}/{13 if cast else 12}] Generating missing animations complete')
+    assert any(f'[3/{13 if cast else 12}] Assigning characters — detail' == message for _, message in updates)
     assert [percent for percent, _ in updates] == sorted(percent for percent, _ in updates)
 
 

@@ -458,7 +458,8 @@ def _report_workflow_event(event: dict[str, Any], prompt: dict[str, Any], active
         percent = max(0, min(100, int(100 * value / maximum))) if maximum > 0 else 0
         node_id = data.get("node", active_node)
         title = _node_title(prompt, node_id)
-        report(percent, f"ComfyUI: {title} ({value:g}/{maximum:g})")
+        counter = f"[{value:g}/{maximum:g}] " if maximum > 0 else ""
+        report(percent, f"{counter}ComfyUI: {title}")
 
     return active_node
 

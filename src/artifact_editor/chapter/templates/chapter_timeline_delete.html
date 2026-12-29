@@ -3,7 +3,10 @@
     hx-post="{{ url_for('library.book.chapter.delete_timeline_item', item_type=item_type, item_index=item_index, **chapter.kwargs) }}"
     hx-target="closest [data-timeline-type]" hx-swap="outerHTML" hx-disabled-elt="this"
     {% if item_type == 'image' %}data-confirm-image-delete="{{ item_index }}" onclick="event.stopPropagation()"{% endif %}
-    hx-confirm="Delete this {{ item_type }} from the timeline?"
+    {% if item_type == 'phrase' and phrase_text|trim %}data-delete-phrase-text
+    hx-vals='{{ {"expected_text": phrase_text}|tojson }}'
+    hx-confirm="Delete this phrase and its words from the chapter {{ text_name(chapter) }}?{% if chapter.config.get('story_script') and chapter.config.get('story_id') %} The script in StoryBuilder keeps them.{% endif %}"
+    {% else %}hx-confirm="Delete this {{ item_type }} from the timeline?"{% endif %}
     hx-on::after-request="if (event.detail.successful && '{{ item_type }}' === 'phrase' && String(window.previous_phrase_index) === '{{ item_index }}') window.previous_phrase_index = -1">
     <wa-icon name="trash" aria-hidden="true"></wa-icon>
 </wa-button>

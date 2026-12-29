@@ -13,7 +13,7 @@
                 toggle.title = labelFor(expanded);
             };
             try {
-                const saved = panel.closest('.character-queues') ? 'expanded' : localStorage.getItem(stateKey);
+                const saved = panel.closest('.character-queues, [data-fixed-queue-stack]') ? 'expanded' : localStorage.getItem(stateKey);
                 if (saved === 'expanded' || saved === 'minimized') applyExpanded(saved === 'expanded');
             } catch (_) { /* optional storage */ }
             toggle.addEventListener('click', () => {
@@ -23,12 +23,22 @@
             });
         }
         const handle = panel.querySelector('[data-queue-drag-handle]');
+        if (panel.closest('[data-fixed-queue-stack]')) {
+            handle?.removeAttribute('tabindex');
+            handle?.removeAttribute('title');
+            handle?.removeAttribute('aria-label');
+            continue;
+        }
         if (!handle || panel.closest('.character-queues')) continue;
+        const navbarPanel = panel.closest('.navbar-queue-popup');
         const key = `bookadaptor:queue-panel:${panel.id}`;
         let position = null;
         let drag = null;
 
         function place(x, y) {
+            if (navbarPanel) {
+                panel.classList.add('is-detached');
+            }
             const rect = panel.getBoundingClientRect();
             const margin = 8;
             const left = Math.max(margin, Math.min(x, window.innerWidth - rect.width - margin));
@@ -37,6 +47,7 @@
             return {x: left, y: top};
         }
         function save() {
+            if (navbarPanel) return;
             try { localStorage.setItem(key, JSON.stringify(position)); } catch (_) { /* optional storage */ }
         }
         function isControl(event) {
@@ -50,17 +61,27 @@
             document.documentElement.classList.remove('queue-panel-dragging');
             if (cancelled) {
                 position = previous.position;
+                if (navbarPanel && !position) panel.classList.remove('is-detached');
                 Object.assign(panel.style, previous.styles);
             } else if (previous.moved) save();
             if (handle.hasPointerCapture(previous.id)) handle.releasePointerCapture(previous.id);
         }
-        try {
-            const saved = JSON.parse(localStorage.getItem(key));
-            if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-                position = {x: saved.x, y: saved.y};
-                place(position.x, position.y);
-            }
-        } catch (_) { /* absent, malformed, or disabled storage uses the default layout */ }
+        if (navbarPanel) {
+            panel.addEventListener('queue-panel:home', () => {
+                finish(true);
+                position = null;
+                panel.classList.remove('is-detached');
+                for (const edge of ['left', 'top', 'right', 'bottom']) panel.style.removeProperty(edge);
+            });
+        } else {
+            try {
+                const saved = JSON.parse(localStorage.getItem(key));
+                if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+                    position = {x: saved.x, y: saved.y};
+                    place(position.x, position.y);
+                }
+            } catch (_) { /* absent, malformed, or disabled storage uses the default layout */ }
+        }
 
         handle.addEventListener('pointerdown', event => {
             if (event.button !== 0 || event.isPrimary === false || drag || isControl(event)) return;
@@ -99,7 +120,7 @@
         document.addEventListener('keydown', event => {
             if (event.key === 'Escape' && drag) { finish(true); event.preventDefault(); }
         });
-        function keepVisible() { if (position && !drag) place(position.x, position.y); }
+        function keepVisible() { if (position && !drag && !panel.hidden) position = place(position.x, position.y); }
         window.addEventListener('resize', keepVisible);
         if ('ResizeObserver' in window) new ResizeObserver(keepVisible).observe(panel);
     }

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "bookadaptor": {
+      "command": "uv",
+      "args": ["--directory", "${CLAUDE_PROJECT_DIR:-.}/integrations/mcp", "run", "--frozen", "--no-dev", "python", "server.py"]
+    }
+  }
+}

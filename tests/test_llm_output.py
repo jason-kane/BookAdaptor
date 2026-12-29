@@ -54,6 +54,17 @@ class LLMOutputTests(unittest.TestCase):
             self.assertEqual(len(set(seeds)), 2)
             self.assertFalse(list(Path(directory).glob('llm_str*')))
 
+    def test_render_text_keeps_the_director_image_label(self):
+        from gpu_tasks import task_label
+        completion = Mock(return_value='Directions')
+        prompt = load_function(ROOT / 'src/artifact_editor/llm.py', 'str_prompt',
+            dict(uuid=uuid, os=os, get_cached_prompt=Mock(return_value=None), set_cached_prompt=Mock()))
+        label = '[9/13] Director reviewing visual plan · Image 30/153 · ID 20 · Writing animation prompt'
+        with patch.dict(sys.modules, {'llama_inference': SimpleNamespace(chat_completion=completion)}), \
+                patch.dict(os.environ, RENDER_WORKER_PROCESS='1', VIDEO_WORKER_PROCESS='0'), task_label(label):
+            prompt('Write directions')
+        self.assertEqual(completion.call_args.kwargs['label'], label)
+
     def test_unforced_workflow_preserves_template_seed(self):
         with TemporaryDirectory() as directory:
             dirs = {'WORKFLOW_TEMPLATES_DIR': str(ROOT / 'templates'), 'WORKFLOWS_DIR': directory, 'OUTPUT_DIR': directory}

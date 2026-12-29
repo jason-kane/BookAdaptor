@@ -1,0 +1,288 @@
+# The 12x22 Episodes template: a season planned as a whole and drafted scene by scene.
+# See ../README.md before changing it. Raise `version` when you change anything here except wording.
+# A story keeps the structure it was started with; changes to prompts/ reach every story.
+name = "12x22 Episodes"
+version = 3
+worker = 3  # The oldest worker code that can do this template's jobs.
+description = "A season of 12 episodes of about 22 minutes each, drafted scene by scene. Each episode is one chapter of the book."
+words_per_minute = 150
+memory = "summaries"  # A scene is written with the season plan, summaries of earlier episodes, and this episode's prose.
+steps = ["plan_season", "plan_part", "summary", "check"]
+
+[part]  # One part of the story is one chapter of the book.
+word = "Episode"
+count = 12
+minutes = 22
+scenes = 6
+
+# What can be chosen when a story is started: the least and the most.
+[part.limits]
+count = [1, 30]
+minutes = [5, 60]
+scenes = [1, 12]
+
+[draft]
+intro = "The AI writes one scene at a time, from the season plan, what earlier episodes established, and this episode’s scenes. It then sums the episode up for the next one and checks its continuity. Your own words are never changed."
+cost_first = true
+
+# The season is settled before the episodes, and the ending before the middle.
+[questions]
+foundations = ["entry:premise", "entry:main_character", "entry:want", "entry:flaw", "entry:opposition", "entry:opposition_want", "entry:setting", "entry:rule"]
+turning_points = ["entry:arc", "entry:loss", "entry:last_choice", "entry:ending", "entry:reveals"]
+then = ["entry:voice", "entry:tone", "entry:theme"]
+turning_points_label = "The season"
+
+[[tabs]]
+name = "season"
+title = "Season"
+sections = ["story"]
+
+[[tabs]]
+name = "episodes"
+title = "Episodes"
+parts = true
+
+[[tabs]]
+name = "characters"
+title = "Characters"
+sections = ["character", "thread"]
+
+[[tabs]]
+name = "world"
+title = "World and facts"
+sections = ["world", "fact"]
+
+[[tabs]]
+name = "setups"
+title = "Jokes, setups, and open questions"
+sections = ["joke", "setup", "open"]
+
+[sections.story]
+title = "The season"
+
+[sections.character]
+title = "Characters"
+label = "Character"
+add = "a character"
+sort = "any other character"
+
+[sections.thread]
+title = "Subplots"
+label = "Subplot"
+add = "a subplot"
+sort = "a subplot that runs through more than one episode"
+
+[sections.world]
+title = "World rules"
+label = "World rule"
+add = "a world rule"
+sort = "any other rule about how this world works"
+
+[sections.fact]
+title = "Settled facts"
+label = "Settled fact"
+add = "a settled fact"
+sort = "a fact the notes state as decided that fits nowhere else"
+
+[sections.joke]
+title = "Running jokes"
+label = "Running joke"
+add = "a joke"
+sort = "a joke meant to come back through the season"
+role = "joke"  # Has a delivery, and a part in the scenes that use it. Only for a comedy.
+
+[sections.setup]
+title = "Setups and payoffs"
+label = "Setup"
+add = "a setup"
+sort = "something planted early that is meant to matter later"
+role = "setup"  # Has a payoff, and the episodes it is planted in and paid off in.
+
+[sections.open]
+title = "Open questions"
+label = "Open question"
+add = "an open question"
+sort = "something the notes say is undecided"
+role = "open"  # Kept out of the prose until it is answered.
+
+[[slots]]
+key = "premise"
+label = "Premise"
+section = "story"
+question = "In a few sentences, what is this season about?"
+hint = "Who it follows, what happens to them, and why it takes a whole season to tell."
+
+[[slots]]
+key = "arc"
+label = "Season arc"
+section = "story"
+question = "What are the big movements of the season?"
+hint = "Three or four stretches of episodes, and what is different by the end of each. Rough is fine."
+
+[[slots]]
+key = "loss"
+label = "The late loss"
+section = "story"
+question = "What does the main character lose late in the season, and what reasonable way out do they turn down?"
+hint = "Say why the offer is reasonable, and why they still can’t take it."
+
+[[slots]]
+key = "last_choice"
+label = "The last choice"
+section = "story"
+question = "What last choice or deal decides everything?"
+hint = "It should come from who they are, and tie together the main character, the opposition, and the rule this world turns on."
+
+[[slots]]
+key = "ending"
+label = "Ending"
+section = "story"
+question = "How does the season end?"
+hint = "Who gets what they wanted, who doesn’t, and what the last scene leaves us with."
+
+[[slots]]
+key = "reveals"
+label = "What the audience learns, and when"
+section = "story"
+question = "What do we keep from the audience, and when do they find out?"
+hint = "List each secret with the episode it comes out in, if you know. Say what the audience should believe until then."
+
+[[slots]]
+key = "voice"
+label = "How it’s told"
+section = "story"
+question = "Who tells the story, and how do they sound?"
+hint = "First or third person, past or present, and the manner. A few lines you’ve already written work best."
+
+[[slots]]
+key = "tone"
+label = "Tone"
+section = "story"
+question = "How should the season feel?"
+hint = "For example: dry comedy under a real threat."
+
+[[slots]]
+key = "theme"
+label = "Theme"
+section = "story"
+question = "What is the season really about, underneath the events?"
+hint = "For example: what we owe the people next door."
+
+[[slots]]
+key = "comedy"
+label = "How the comedy works"
+section = "story"
+question = "If this is a comedy, how do its jokes work?"
+hint = "Leave it empty if it isn’t one. Otherwise say what a joke here needs, and how much of the story has to serve one."
+asked = false
+
+[[slots]]
+key = "main_character"
+label = "Main character"
+section = "character"
+question = "Who is the main character?"
+hint = "Their age, their work, how they talk, and what they are proud of."
+named = true
+
+[[slots]]
+key = "want"
+label = "What they want"
+section = "character"
+question = "What does the main character want for themselves?"
+hint = "Their own reason, even if it isn’t a noble one. If others benefit, say how that comes about."
+
+[[slots]]
+key = "flaw"
+label = "Their flaw"
+section = "character"
+question = "What will the main character never admit or give up?"
+hint = "The trait that makes trouble all season and decides how it ends."
+
+[[slots]]
+key = "opposition"
+label = "Opposition"
+section = "character"
+question = "Who stands against them, and what are they to each other?"
+hint = "Family, neighbour, rival, employer. The closer, the better."
+named = true
+
+[[slots]]
+key = "opposition_want"
+label = "What the opposition wants"
+section = "character"
+question = "What does the opposition want, and why can’t both of them have it?"
+hint = "Include anyone behind them, and what that person gets out of it."
+
+[[slots]]
+key = "setting"
+label = "Setting"
+section = "world"
+question = "Where and when does it happen, and what has changed about the world?"
+hint = "The place we keep coming back to, and anything unusual about how life works there now."
+
+[[slots]]
+key = "rule"
+label = "The rule it all turns on"
+section = "world"
+question = "What is the one rule this world turns on?"
+hint = "What it lets someone do, who can use it, what it costs, and who knows about it."
+
+# Every episode has these. {n} is its number.
+[[part_slots]]
+key = "purpose"
+label = "Purpose"
+question = "What is episode {n} for, and how does it end?"
+hint = "What changes in it, and the moment that makes us want the next one."
+
+[[part_slots]]
+key = "title"
+label = "Working title"
+question = "What is episode {n} called?"
+hint = "A working title is fine."
+asked = false
+
+[[part_slots]]
+key = "outline"
+label = "Outline"
+question = "What happens in episode {n}, from start to finish?"
+hint = "A paragraph is enough. The scenes break it down."
+asked = false
+
+[[part_slots]]
+key = "summary"
+label = "What happened"
+question = "What happened in episode {n} as it was written?"
+hint = "Later episodes are written from this instead of the full text."
+asked = false
+after_draft = true
+
+[[part_slots]]
+key = "facts"
+label = "Facts it established"
+question = "What did episode {n} establish that later episodes must keep to?"
+hint = "One to a line. A line that starts with “Provisional:” was made up while drafting and isn’t settled."
+asked = false
+after_draft = true
+
+# Every episode has this many scenes to start with. {n} is the episode and {s} the scene.
+[scene]
+label = "Scene {s}"
+lines = "character"  # Characters can have sample lines, sent with the scenes they tell or are in.
+comedy = "entry:comedy"  # Once this or a running joke is filled in, scenes can carry jokes and a visual gag.
+told_from = true  # A scene can name whose perspective it has. Empty means the season’s “How it’s told”.
+question = "What happens in scene {s} of episode {n}?"
+hint = "Where it is, who wants what, what goes wrong, and what is different by the end."
+
+[[mirrors]]
+key = "want"
+source = "entry:want"
+target = "entry:ending"
+question = "Does the ending answer what the main character wanted?"
+hint = "They can get it, lose it, or get something else, but the season should settle it."
+
+[[mirrors]]
+key = "rule"
+source = "entry:rule"
+target = "entry:last_choice"
+question = "How does the rule this world turns on make the last choice possible?"
+hint = "If the ending needs a new rule, plant it early or change the ending."

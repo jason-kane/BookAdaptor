@@ -138,6 +138,18 @@ def test_frame_cuts_keep_first_intact_and_remove_later_title_audio_and_pause(boo
     assert textoviva.kept_ranges(chapter) == ([(3, 9)], 9)
 
 
+def test_frame_cuts_count_sound_pauses_without_counting_overlays(book):
+    chapter = make_chapter(book, xml='''<chapter><paragraph>
+    <phrase section_type="book_page" frames="2">A Book</phrase>
+    <sound frames="3" clip_frames="9"/>
+    <phrase section_type="chapter_text" frames="4">Body</phrase>
+    <sound frames="0" clip_frames="7"/>
+    <sound frames="2" clip_frames="5"/>
+    </paragraph></chapter>''')
+    assert textoviva.kept_ranges(chapter, first=True) == ([(0, 11)], 11)
+    assert textoviva.kept_ranges(chapter) == ([(5, 11)], 11)
+
+
 def test_manifest_maps_disjoint_source_ranges_and_exact_chapter_boundaries(book):
     items = [dict(number=number, title=title, ranges=ranges, total=100,
                   video=f'chapter-{number}.mp4', video_stamp=123,
@@ -189,7 +201,8 @@ def test_legacy_phrase_crossing_roles_is_rejected(book):
         textoviva.kept_ranges(chapter)
 
 
-def test_assembly_reuses_exact_frames_and_trims_audio(book, monkeypatch):
+@pytest.mark.parametrize('mode', ['cut', 'fade'])
+def test_assembly_reuses_exact_frames_and_trims_audio(book, monkeypatch, mode):
     import const
     from artifact_editor import tools
     monkeypatch.setattr(const, 'FPS', 8)
@@ -206,6 +219,8 @@ def test_assembly_reuses_exact_frames_and_trims_audio(book, monkeypatch):
             audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
             audio.writeframes(b'\0\0' * 18000)
     plan = textoviva.plan(book)
+    transition = textoviva.chapter_transition({'mode': mode})
+    textoviva.apply_transition(plan, transition, const.FPS)
     original_encode = tools.assemble_mp4
     seen = []
     encoded_frames=[]
@@ -220,8 +235,9 @@ def test_assembly_reuses_exact_frames_and_trims_audio(book, monkeypatch):
             assert audio.getnframes() == kwargs['max_frames'] * 6000  # 48kHz at 8 FPS
         return original_encode(**kwargs)
     monkeypatch.setattr(tools, 'assemble_mp4', encode)
-    textoviva.execute({'arguments': dict(author=book.author.name, title=book.title,
-                                        fingerprint=textoviva.fingerprint(plan))})
+    arguments = dict(author=book.author.name, title=book.title,
+                     fingerprint=textoviva.fingerprint(plan), transition=transition)
+    textoviva.execute({'arguments': arguments})
     assert len(seen) == 15
     assert encoded_frames == [9,6]
     assert seen[9].name == 'frame_000003.png'
@@ -231,6 +247,7 @@ def test_assembly_reuses_exact_frames_and_trims_audio(book, monkeypatch):
     assert int(next(s for s in streams if s['codec_type'] == 'video')['nb_frames']) == 15
     manifest = json.loads(textoviva.companion_path(book, 'chapters').read_text())
     assert manifest['total_frames'] == 15
+    assert manifest['chapter_transition'] == transition
     assert [(c['start_frame'], c['end_frame']) for c in manifest['chapters']] == [(0, 9), (9, 15)]
     assert manifest['chapters'][1]['segments'][0]['source_start_frame'] == 3
     assert manifest['video_size_bytes'] == textoviva.output_path(book).stat().st_size
@@ -239,6 +256,36 @@ def test_assembly_reuses_exact_frames_and_trims_audio(book, monkeypatch):
     assert textoviva.companion_path(book, 'toc').read_text().startswith('00:00:00 Chapter 1:')
     assert next(s for s in streams if s['codec_type'] == 'audio')
     assert all(Path(chapter.get_video_filename()).read_bytes() == b'video' for chapter in items)
+    pixels = subprocess.run(['/usr/bin/ffmpeg', '-v', 'error', '-i', str(textoviva.output_path(book)),
+                             '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1'],
+                            check=True, capture_output=True).stdout[::32 * 32]
+    if mode == 'fade':
+        assert pixels[8:10] == b'\0\0'
+        assert pixels[7] > 0 and pixels[10] > 0
+        assert pixels[0] > 0 and pixels[14] > 0
+    else:
+        assert pixels[8] > 0 and pixels[9] > 0
+    assert textoviva.chapter_updates(book) == []
+    textoviva.execute({'arguments': arguments})
+    assert encoded_frames == [9, 6]  # The same transition reuses both segments.
+    if mode == 'fade':
+        cut = textoviva.chapter_transition()
+        assert textoviva.chapter_updates(book, transition=cut) == [
+            {'number': 1, 'state': 'updated'}, {'number': 2, 'state': 'updated'},
+        ]
+        arguments = dict(arguments, transition=cut, fingerprint=textoviva.fingerprint(textoviva.plan(book)))
+        textoviva.execute({'arguments': arguments})
+        assert encoded_frames == [9, 6, 9, 6]
+
+
+def test_fade_duration_splits_at_frame_boundaries_and_fits_short_chapters():
+    items = [{'ranges': [(0, 90)]}, {'ranges': [(10, 15)]}, {'ranges': [(30, 90)]}]
+    textoviva.apply_transition(items, textoviva.chapter_transition({'mode': 'fade'}), 25)
+    assert [(item.get('fade_in_frames', 0), item.get('fade_out_frames', 0)) for item in items] == [
+        (0, 12), (2, 2), (13, 0),
+    ]
+    with pytest.raises(ValueError, match='positive transition duration'):
+        textoviva.chapter_transition({'mode': 'fade', 'duration': 0})
 
 
 def test_queued_assembly_rejects_changed_assets_before_encoding(book, monkeypatch):

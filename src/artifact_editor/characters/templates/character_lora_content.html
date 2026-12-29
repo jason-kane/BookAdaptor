@@ -1,0 +1,160 @@
+{# Character images and LoRA: shared by the LoRA page and the book Image sub-tab. #}
+<style>
+.training-image-card {
+    display:grid; grid-template-columns:minmax(0, 1fr) auto; align-content:start;
+    align-items:center; gap:.4rem; padding:.6rem; min-width:0; box-sizing:border-box;
+    border:4px solid #45474d; border-radius:.5rem;
+    background:var(--wa-color-surface-default, #222);
+}
+.training-image-card.is-reference, .identity-reference-image {
+    border:5px solid #d5a52b;
+    border-image:linear-gradient(135deg, #8d5c10, #fff1a6 24%, #b78217 45%, #fff4b7 65%, #9d6811 88%, #f3d36b) 1;
+    box-shadow:0 0 .6rem #c5943890, inset 0 0 .3rem #eac35a;
+}
+.training-image-card.is-selected {
+    border:4px solid #c8cdd4;
+    border-image:linear-gradient(135deg, #69717d, #f5f8fc 24%, #8e98a5 45%, #f5f8fc 65%, #747e8a 88%, #d4dce5) 1;
+    box-shadow:0 0 .5rem #aab4c480;
+}
+.training-image-card .training-image-select {
+    grid-column:1 / -1; display:block; width:100%; height:auto; min-height:0; max-height:none;
+    padding:0; margin:0; border:0; border-radius:.3rem; background:#111318;
+    box-shadow:none; line-height:0; overflow:hidden; cursor:pointer;
+}
+.training-image-select img {
+    display:block; width:100%; height:clamp(180px, 23vw, 320px);
+    object-fit:contain; margin:0;
+}
+.training-image-card > small { grid-column:1; min-width:0; overflow-wrap:anywhere; }
+.training-image-card > [data-delete-training-image] { grid-column:2; grid-row:2; justify-self:end; }
+.training-image-actions { grid-column:1 / -1; }
+.training-image-actions:not([hidden]) { display:flex; flex-direction:column; gap:.5rem; }
+.training-image-caption { position:relative; margin:0; padding:.6rem .6rem .4rem; border:1px solid #6b7078; border-radius:.4rem; min-width:0; }
+.training-image-caption legend { padding:0 .35rem; font-size:.8rem; font-weight:600; letter-spacing:.04em; text-transform:uppercase; }
+.training-image-caption-generate { position:absolute; top:-.95rem; right:.5rem; }
+.training-image-caption-generate::part(base) { width:2rem; height:2rem; padding:0; border-radius:50%; }
+.training-image-caption.htmx-request { opacity:.6; }
+/* The fieldset is the only frame; the textarea itself is borderless. */
+.training-image-caption wa-textarea { --border-width:0; --border-color:transparent; }
+.training-image-caption wa-textarea::part(base), .training-image-caption wa-textarea::part(textarea) {
+    border:0; outline:0; box-shadow:none; background:transparent; padding-inline:0; }
+.training-image-card.is-reference [data-make-reference] { display:none; }
+.training-image-card { position:relative; overflow:hidden; }
+.training-image-missing-caption {
+    position:absolute; top:1rem; left:1rem; pointer-events:none; z-index:1;
+    padding:.25rem .5rem; border-radius:.35rem; background:#663a0e; color:#fff2d6;
+    font-size:.75rem; font-weight:600; line-height:1.3;
+}
+.training-image-missing-caption[hidden] { display:none; }
+/* The chosen card spans two columns plus the gutter, leaving room for its caption. */
+.training-image-card.is-selected { grid-column:span 2; }
+.training-image-card.is-reference { cursor:pointer; }
+.training-image-card.is-reference.is-selected {
+    border:5px solid #d5a52b;
+    border-image:linear-gradient(135deg, #8d5c10, #fff1a6 24%, #b78217 45%, #fff4b7 65%, #9d6811 88%, #f3d36b) 1;
+    box-shadow:0 0 1rem #e8b84a, inset 0 0 .4rem #f5d77a;
+}
+.training-image-card.is-reference.is-glisten::after {
+    content:""; position:absolute; inset:0; pointer-events:none;
+    background:linear-gradient(115deg, transparent 35%, rgba(255,236,160,.0) 40%, rgba(255,248,210,.75) 50%, rgba(255,236,160,0) 60%, transparent 65%);
+    background-size:300% 100%; background-position:120% 0; mix-blend-mode:screen;
+    animation:gold-glisten 1.4s ease-in-out 1 forwards;
+}
+.character-lora:has(> .lora-actions-trigger) { padding-bottom:2.5rem; }
+.lora-actions-trigger { position:fixed; left:var(--lora-left, .5rem); width:var(--lora-width, calc(100vw - 1rem)); inset-block-end:0; z-index:9000; box-sizing:border-box; height:2.5rem; margin:0; padding:0; color:inherit; cursor:pointer;
+    background:var(--wa-color-surface-raised, #17171b); border:1px solid var(--wa-color-neutral-border, #555); border-radius:.4rem .4rem 0 0;
+    display:grid; place-items:center; }
+wa-drawer.lora-actions-drawer { --size:min(8rem, calc(100dvh - 4rem)); }
+wa-drawer.lora-actions-drawer:not([open]) { display:none; }
+/* Match the closed bar: Web Awesome names the sliding element "dialog" (older builds "panel"). */
+.lora-actions-drawer::part(dialog), .lora-actions-drawer::part(panel) {
+    height:auto; max-height:calc(100dvh - 2.5rem); border-radius:.75rem .75rem 0 0;
+    position:fixed; inset-block-end:0; inset-inline-start:var(--lora-left, 0); inset-inline-end:auto;
+    width:var(--lora-width, 100vw); max-width:var(--lora-width, 100vw); margin:0; }
+.lora-actions-drawer::part(overlay) { background:transparent; pointer-events:none; }
+.lora-actions-drawer::part(body) { overflow:auto; padding:.5rem .75rem 3rem; }
+.lora-actions-drawer::part(header) { min-height:2.25rem; padding:.25rem .75rem; }
+.lora-actions-drawer::part(title) { font-size:.95rem; }
+.lora-action-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap:.5rem; align-items:start; }
+.lora-action-item { display:grid; gap:.25rem; min-width:0; }
+.lora-action-item > wa-button { width:100%; }
+.lora-action-item [role="status"] { min-height:1rem; font-size:.75rem; line-height:1.25; }
+.lora-actions-close { position:fixed; left:var(--lora-left, 0); width:var(--lora-width, 100vw); inset-block-end:var(--lora-trigger-bottom, 0); z-index:10000;
+    display:grid; place-items:center; height:2.5rem; margin:0; padding:0; transform:translateY(-.35rem); color:inherit; cursor:pointer;
+    background:var(--wa-color-surface-raised, #17171b); border:1px solid var(--wa-color-neutral-border, #555); border-radius:.4rem; }
+@keyframes gold-glisten { from { background-position:120% 0; } to { background-position:-20% 0; } }
+@media (prefers-reduced-motion: reduce) { .training-image-card.is-reference.is-glisten::after { animation:none; opacity:0; } }
+.training-image-select:focus-visible { outline:2px solid #8ab4ff; outline-offset:2px; }
+.training-image-actions[hidden] { display:none; }
+.training-image-actions form { display:flex; flex-wrap:wrap; gap:.4rem; }
+.training-view-count { border:0; padding:0; margin:0 0 1rem; }
+.training-view-count-options { display:flex; gap:1.5rem; flex-wrap:wrap; }
+.training-view-count-options label { display:flex; flex-direction:column; align-items:center; gap:.4rem; cursor:pointer; }
+.training-view-count-options input { margin:0; }
+.training-progress { height:.65rem; margin:.5rem 0 1rem; background:var(--wa-color-surface-raised, #555); border-radius:1rem; overflow:hidden; }
+.training-progress-fill { height:100%; width:0; background:#62b78a; border-radius:inherit; transition:width 250ms ease, background-color 800ms ease; }
+.training-progress.is-idle .training-progress-fill { background:#888; }
+.adapter-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:1rem; margin-bottom:1.5rem; }
+.adapter-card { border:1px solid #888; padding:.6rem; display:flex; flex-direction:column; gap:.4rem; }
+.adapter-card.is-active { border:3px solid #3a7; }
+.adapter-card img, .adapter-sample-missing { width:100%; aspect-ratio:2/3; object-fit:contain; background:#eee; }
+.adapter-sample-missing { display:grid; place-content:center; text-align:center; color:#555; border:1px dashed #888; box-sizing:border-box; padding:.5rem; }
+.adapter-card p { margin:0; overflow-wrap:anywhere; }
+.adapter-badge { background:#3a7; color:#fff; padding:0 .4rem; border-radius:.3rem; font-size:.8em; }
+.adapter-actions { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:auto; }
+.adapter-delete { color:#b00; }
+</style>
+<div class="character-lora wa-stack" data-character-lora>
+{% if not embedded %}{# The Image sub-tab already shows the reference above this content. #}
+<h2>Chosen identity reference</h2>
+<p>With a black-and-white reference, new training views range from black and white through light tints and muted tones to natural and vivid color.</p>
+<img src="{{ url_for('library.book.chapter.characters.reference_image', character_tag=character_tag, **chapter.kwargs) }}" alt="Chosen character identity" class="identity-reference-image" style="max-width:240px;max-height:360px;object-fit:contain">
+{% endif %}
+{% if not embedded %}{% include "character_reference_sheet.html" %}{% endif %}
+{% if not embedded %}{% include "character_lora_adapters.html" %}{% endif %}
+
+{% if not embedded %}<h2>Training Images</h2>{% endif %}
+<p data-training-images-error role="alert" hidden></p>
+<form method="post" data-training-views-form action="{{ url_for('library.book.chapter.characters.character_lora', character_tag=character_tag, **chapter.kwargs) }}" data-live-url="{{ websocket_url('/character-lora-ws?' ~ {'author': chapter.author.name, 'title': chapter.title, 'chapter': chapter.number, 'language': chapter.language, 'character': character_tag}|urlencode) }}" data-job-id="{{ job_id }}" data-size="{{ dataset_size }}" data-configured="{{ 'true' if dataset_configured else 'false' }}">
+<input type="hidden" name="action" value="set_size">
+<p data-training-views-status role="status">{{ '' if dataset_configured else 'Choose a LoRA Size to fill the image slots.' }}</p>
+<fieldset class="training-view-count">
+<legend>LoRA Size</legend>
+<div class="training-view-count-options">
+{% for count in range(5, 51, 5) %}
+<label><span>{{ count }}</span><input type="radio" name="size" value="{{ count }}" {% if count == dataset_size %}checked{% endif %} required></label>
+{% endfor %}
+</div>
+</fieldset>
+<div data-training-views-progress class="training-progress is-idle" role="progressbar" aria-label="Training image generation" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="training-progress-fill"></div></div>
+</form>
+<div data-review-images-grid style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:1rem">
+{% for filename in images %}
+{% set image_url = url_for('library.book.lora_book_source_image', author=chapter.author.name, title=chapter.title, file=filename) %}
+{% include "character_lora_image.html" %}
+{% endfor %}
+{% for slot in range(images|length, dataset_size) %}<div data-empty-slot style="min-height:310px;display:grid;place-content:center;border:1px dashed #888;padding:.75rem">Image {{ slot + 1 }} · Waiting</div>{% endfor %}
+</div>
+<template data-review-image-template>
+{% set filename = '' %}{% set image_url = '' %}{% include "character_lora_image.html" %}
+</template>
+<button type="button" class="lora-actions-trigger" aria-label="Open training actions" title="Training actions"
+    onclick="const d=this.nextElementSibling;d.style.setProperty('--lora-trigger-bottom',(innerHeight-this.getBoundingClientRect().bottom)+'px');d.open=true"><wa-icon name="chevron-up" aria-hidden="true"></wa-icon></button>
+<wa-drawer class="lora-actions-drawer" label="Training actions" placement="bottom">
+    <div class="lora-action-grid">
+        <div class="lora-action-item">
+            <wa-button data-caption-all-missing hx-post="{{ url_for('library.book.chapter.characters.caption_missing_character_lora_images', character_tag=character_tag, **chapter.kwargs) }}"
+                hx-target="next [role=status]" hx-swap="innerHTML" hx-disabled-elt="this">Caption all missing</wa-button>
+            <small role="status" aria-live="polite"></small>
+        </div>
+        <div class="lora-action-item">
+            <wa-button variant="brand" data-lora-train {% if not trainable %}disabled{% endif %}
+                title="Enabled once every training image slot is filled and captioned"
+                hx-post="{{ lora_url }}" hx-vals='{"action": "train"}'
+                hx-target="next [role=status]" hx-swap="innerHTML" hx-disabled-elt="this">Train</wa-button>
+            <small role="status" aria-live="polite"></small>
+        </div>
+    </div>
+    <button type="button" class="lora-actions-close" aria-label="Close training actions" title="Close training actions" onclick="this.closest('wa-drawer').open=false"><wa-icon name="chevron-down" aria-hidden="true"></wa-icon></button>
+</wa-drawer>
+</div>

@@ -155,3 +155,29 @@ def test_unresolved_author_credit_is_reviewed_even_when_marked_diagnostic(librar
     result = control.get_alignment_review('Author', 'Book', 'Paul Harvey', 1)
     assert result['total'] == 1
     assert result['items'][0]['phrase_index'] == '1'
+
+
+def test_queue_jobs_reads_failures_and_redacts_payloads(monkeypatch):
+    redis = Mock()
+    redis.lrange.return_value = []
+    redis.hvals.side_effect = lambda key: [
+        json.dumps({'job_id': 'cpu1', 'batch_id': 'b', 'state': 'failed',
+                    'message': 'CPU error', 'debug_details': 'trace', 'arguments': {'secret': 1}}),
+        json.dumps({'job_id': 'gpu1', 'state': 'failed', 'message': 'GPU error'})
+    ] if key == 'task_queue:failures' else []
+    redis.get.return_value = None
+    redis.hgetall.return_value = {}
+    monkeypatch.setattr(control, 'client', lambda: nullcontext(redis))
+    import styler.queue_history
+    monkeypatch.setattr(styler.queue_history, 'recent_completions', lambda _: [])
+    monkeypatch.setattr(styler.queue_history, 'recent_failures', lambda _: [])
+    cpu = control.get_queue_jobs('cpu', 'failed')
+    gpu = control.get_queue_jobs('gpu', 'failed')
+    assert cpu['total'] == gpu['total'] == 1
+    assert cpu['items'][0]['debug_details'] == 'trace'
+    assert 'arguments' not in cpu['items'][0]
+    assert gpu['items'][0]['message'] == 'GPU error'
+    with pytest.raises(ValueError):
+        control.get_queue_jobs('other')
+    with pytest.raises(ValueError):
+        control.get_queue_jobs('cpu', limit=0)

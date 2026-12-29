@@ -271,13 +271,18 @@ def test_prompt_repair_reports_missing_provenance_and_preserves_mapping(shot):
     plan = h3.reference_plan(chapter, image)
     good = valid_prompt(plan)
     bad = good.replace('<Picture 2>', 'Alice')
-    requests = []
+    from gpu_tasks import gpu_label, task_label
+    requests, labels = [], []
 
     def generate(request):
         requests.append(request)
+        labels.append(gpu_label.get())
         return bad if len(requests) == 1 else good
 
-    assert h3.rewrite_prompt('Original instruction', plan, generate) == good
+    with task_label('Image 3/7'):
+        assert h3.rewrite_prompt('Original instruction', plan, generate) == good
+        assert gpu_label.get() == 'Image 3/7'
+    assert labels == ['Image 3/7', 'Image 3/7 · Prompt correction 1/2']
     assert len(requests) == 2
     assert 'Missing: <Picture 2>' in requests[1]
     assert requests[1].startswith('Original instruction')

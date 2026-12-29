@@ -65,7 +65,7 @@
         //     }
         // );
         
-        htmx.ajax('GET', "{{url_for('library.book.chapter.typography.serve_chapter_latex', author=chapter.author.name, title=chapter.title, chapter_number=chapter.number, language=chapter.language)}}", {
+        htmx.ajax('GET', {{ url_for('library.book.chapter.typography.serve_chapter_latex', author=chapter.author.name, title=chapter.title, chapter_number=chapter.number, language=chapter.language)|tojson }}, {
             handler: function(elt, info) {
                 if (info.xhr.status === 200) {
                     //flask.setValue(info.xhr.responseText);

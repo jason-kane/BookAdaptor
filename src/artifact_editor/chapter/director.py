@@ -10,9 +10,6 @@ import uuid
 
 from bs4 import BeautifulSoup
 
-from artifact_editor.images.import_sequences import PREFERRED_EXTENSIONS
-
-
 IMAGE_FIELDS = {
     'description', 'setting', 'tod', 'camera', 'scene_characters', 'focus_character',
     'scene_props', 'prompt', 'animation_prompt',
@@ -20,9 +17,9 @@ IMAGE_FIELDS = {
 }
 MAX_DIRECTOR_EXTENSIONS = 10
 SEQUENCE_GUIDANCE = (
-    f'Aim for {PREFERRED_EXTENSIONS} or fewer extensions per base. Prefer a fresh independent '
-    'base at a natural cut before exceeding that target. Go longer only for continuous action '
-    'that needs the same frame. Use sequence_extension_count for the whole group, including '
+    'Keep continuous action in the same sequence when the frames and story support it. '
+    'Use an independent base at a natural scene or composition change. '
+    'Use sequence_extension_count for the whole group, including '
     'holds. Count proposed joins, including the adopted base and all its children. '
     f'Each base may own at most {MAX_DIRECTOR_EXTENSIONS} extensions. '
     'Preserve continuity across independent shots using the same cast, setting and props.\n'
@@ -96,7 +93,7 @@ class SequenceLimitError(ValueError):
     """A proposed merge would make too many shots depend on one base."""
 
 
-def apply_structure(soup, image, operation):
+def apply_structure(soup, image, operation, *, chapter=None):
     """Adopt existing slots without moving phrases, indices, or media files."""
     from hashlib import sha256
 
@@ -106,7 +103,18 @@ def apply_structure(soup, image, operation):
     previous = image.find_previous(['scene', 'image'])
     if operation['operation'] == 'add_scene':
         if image.has_attr('sequence_parent'):
-            raise ValueError('A scene panel cannot split an existing image sequence')
+            if chapter is None:
+                raise ValueError('A scene panel needs a chapter to make the extension independent')
+            import const
+            from artifact_editor.images.extensions import detach_extension
+            from artifact_editor.textoviva.workflow import default_image_workflow
+
+            # Use the same branch-preserving operation as Make independent.
+            # The copy points at the trial tree during validation.
+            working = copy(chapter)
+            working.soup = soup
+            detach_extension(working, image['index'],
+                             default_image_workflow(chapter, const.DEFAULT_IMAGE_TEMPLATE), save=False)
         if previous is not None and previous.name == 'scene':
             raise ValueError('A scene panel already exists at this image; edit it instead')
         index = max((int(tag['index']) for tag in soup.find_all('scene')), default=-1) + 1
@@ -869,6 +877,11 @@ def validate_review(result, chapter, source, character_tags):
         if (structure is not None and structure['operation'] == 'inject_image_change'
                 and 'extension_prompt' in changes
                 and changes['extension_prompt'] != structure['transformation']):
+            if getattr(chapter, '_director_prepare_only', False):
+                issue.update(application_status='skipped_invalid_structure',
+                             validation_error='Director returned conflicting injection transformation instructions')
+                patches.append((target, {}))
+                continue
             raise ValueError('Director returned conflicting injection transformation instructions')
         if not source_supports_quote(source, issue.get('source_quote')):
             # A model can quote its own draft as though it were source truth.
@@ -951,10 +964,10 @@ def _apply_patches(draft, patches, catalog, props):
         unique.setdefault(index, (target, operation))
     structural = list(unique.values())
     for target, operation in structural:
-        apply_structure(trial, trial.find('image', index=str(target['index'])), operation)
+        apply_structure(trial, trial.find('image', index=str(target['index'])), operation, chapter=draft)
     changed_scenes = set()
     for target, operation in structural:
-        apply_structure(draft.get_xml(), target, operation)
+        apply_structure(draft.get_xml(), target, operation, chapter=draft)
         if operation['operation'] == 'add_scene':
             changed_scenes.add(str(target.find_previous('scene')['index']))
     # Image settings are only a fallback. Route edits to the same owner used
@@ -1107,6 +1120,8 @@ def _select_patches(result, patches, chapter=None, *, approved=False):
     selected = []
     seen = set()
     for issue, patch in zip(result['issues'], patches):
+        if issue.get('application_status') == 'skipped_invalid_structure':
+            continue
         if issue.get('validation_status') == 'unsupported_source_quote':
             issue['application_status'] = 'skipped_unsupported_source_quote'
         elif issue.get('validation_status') == 'unrevealed_source_quote':
@@ -1154,11 +1169,20 @@ def _select_patches(result, patches, chapter=None, *, approved=False):
                 raise ValueError(f'Director returned conflicting structural operations for image {index}')
         for index in sorted(operations, key=order.get):
             try:
-                apply_structure(trial, images[index], operations[index])
+                apply_structure(trial, images[index], operations[index], chapter=chapter)
             except SequenceLimitError as error:
                 for issue, (target, changes) in edits:
                     if str(target['index']) == index:
                         issue.update(application_status='skipped_sequence_limit', validation_error=str(error))
+                        rejected.add(id(changes))
+            except ValueError as error:
+                # Automated reviews can propose a self/forward reference or
+                # cross a boundary. Keep independent valid findings.
+                if not approved:
+                    raise
+                for issue, (target, changes) in edits:
+                    if str(target['index']) == index:
+                        issue.update(application_status='skipped_invalid_structure', validation_error=str(error))
                         rejected.add(id(changes))
         selected = [patch for patch in selected if id(patch[1]) not in rejected]
     from query_trace import validate_result
@@ -1247,7 +1271,7 @@ def _check_plot_coverage(llm, chapter, draft, original, source, catalog, review_
     fits = context_fitter()
     patches = []
     for position, (index, beats) in enumerate(grouped.items()):
-        key, label = f'coverage:{index}', f'Plot coverage · Image {positions[index] + 1}/{len(plan["shots"])} (ID {index})'
+        key, label = f'coverage:{index}', f'[{positions[index] + 1}/{len(plan["shots"])}] Plot coverage · Image ID {index}'
         if checkpoint and checkpoint.done(key):
             continue
         progress(92 + 7 * position / max(1, len(grouped)), label)
@@ -1298,7 +1322,7 @@ def _check_plot_coverage(llm, chapter, draft, original, source, catalog, review_
             if checkpoint:
                 correction_key = f'{key}:correction:{correction_count + attempt_number + 1}'
                 checkpoint.finish(correction_key,
-                                  f'Correct plot coverage · Image {positions[index] + 1}/{len(plan["shots"])} (ID {index})',
+                                  f'[{positions[index] + 1}/{len(plan["shots"])}] Correct plot coverage · Image ID {index}',
                                   report, draft, original)
                 checkpoint.start(key, label, report)
 
@@ -1395,24 +1419,33 @@ def _check_plot_coverage(llm, chapter, draft, original, source, catalog, review_
             coverage_feedback = None
             if checkpoint:
                 correction_key = f'{key}:correction:{correction_count + attempt + 1}'
-                checkpoint.finish(correction_key, f'Correct plot coverage · Image {positions[index] + 1}/{len(plan["shots"])} (ID {index})',
+                checkpoint.finish(correction_key, f'[{positions[index] + 1}/{len(plan["shots"])}] Correct plot coverage · Image ID {index}',
                                   report, draft, original)
                 checkpoint.start(key, label, report)
     return patches
 
 
 def direct_chapter(chapter, progress=None, *, reviewer=None, max_passes=3,
-                   continuity_reviewer=None, resume=None, prepare_only=False):
+                   continuity_reviewer=None, resume=None, prepare_only=False,
+                   retry_input_changes=False):
     """Resume a source-backed Director preparation without generating media."""
-    from .director_progress import lock
+    from .director_progress import DirectorInputsChanged, lock
     with lock(chapter):
-        chapter.load_xml(force=True)
-        if prepare_only:
-            chapter = copy(chapter)
-            chapter._director_prepare_only = True
-        return _direct_chapter(chapter, progress, reviewer=reviewer, max_passes=max_passes,
-                               continuity_reviewer=continuity_reviewer,
-                               resume=(reviewer is None if resume is None else resume))
+        for attempt in range(3):
+            chapter.load_xml(force=True)
+            working = copy(chapter) if prepare_only else chapter
+            if prepare_only:
+                working._director_prepare_only = True
+            try:
+                return _direct_chapter(
+                    working, progress, reviewer=reviewer, max_passes=max_passes,
+                    continuity_reviewer=continuity_reviewer,
+                    resume=True if attempt else (reviewer is None if resume is None else resume))
+            except DirectorInputsChanged:
+                if not retry_input_changes or attempt == 2:
+                    raise
+                if progress:
+                    progress(0, 'Character or prop inputs changed; reviewing the updated plan')
 
 
 def _unify_director_character_descriptions(chapter, checkpoint, report, draft, original, llm):
@@ -1534,7 +1567,7 @@ def _direct_chapter(chapter, progress, *, reviewer, max_passes, continuity_revie
             )
         if not checkpoint.done('metadata'):
             checkpoint.start('metadata', 'Prepare missing visual metadata', report)
-            generate_missing_metadata(chapter, progress=lambda p, m: report_progress(p * .2, m))
+            generate_missing_metadata(chapter, progress=lambda p, m: report_progress(p * .05, m))
             from .workflow import complete_step
             complete_step(chapter, 'chapter_missing_metadata')
             original = str(chapter.get_xml())
@@ -1554,17 +1587,24 @@ def _direct_chapter(chapter, progress, *, reviewer, max_passes, continuity_revie
         props = get_all_props(chapter)
         if not checkpoint.done('prompts'):
             checkpoint.start('prompts', 'Complete still and animation directions', report)
-            for image in draft.images():
-                key, label = f'prompts:{image["index"]}', f'Complete directions · Image {image["index"]}'
+            from gpu_tasks import gpu_label, task_label
+            images = list(draft.images())
+            for position, image in enumerate(images, 1):
                 missing_still = image.get('workflow_image_template') != SOURCE_WORKFLOW and not image.get('prompt')
                 missing_animation = image.get('do_not_animate') != '1' and not image.get('animation_prompt')
                 if not (missing_still or missing_animation):
                     continue
+                key = f'prompts:{image["index"]}'
+                action = 'Writing animation prompt' if missing_animation else 'Writing still prompt'
+                label = f'Image {position}/{len(images)} · ID {image["index"]} · {action}'
                 checkpoint.start(key, label, report)
-                if image.get('workflow_image_template') != SOURCE_WORKFLOW and not image.get('prompt'):
-                    build_replacement_prompt(catalog, image, all_props=props)
-                if image.get('do_not_animate') != '1' and not image.get('animation_prompt'):
-                    generate_animation_prompt(draft, image, draft=True)
+                # Keep document positions stable across resumes and leave 20–25% for continuity.
+                report_progress(5 + 15 * position / (len(images) + 1), label)
+                with task_label(f'{gpu_label.get()} · {label}'):
+                    if missing_still:
+                        build_replacement_prompt(catalog, image, all_props=props)
+                    if missing_animation:
+                        generate_animation_prompt(draft, image, draft=True)
                 checkpoint.finish(key, label, report, draft, original)
             report['before'] = plan_snapshot(draft, catalog)
             report['process_baseline'] = plan_snapshot(chapter, catalog)
@@ -1616,7 +1656,7 @@ def _direct_chapter(chapter, progress, *, reviewer, max_passes, continuity_revie
             reviews = []
             for position, batch in enumerate(batches):
                 group_key = f'{pass_key}:group:{position + 1}'
-                label = f'Director reviewing visual plan · pass {attempt + 1} · group {position + 1}/{len(batches)}'
+                label = f'[{position + 1}/{len(batches)}] Director reviewing visual plan · pass {attempt + 1}'
                 if checkpoint.done(group_key):
                     cached = checkpoint.result(group_key)
                     if cached.get('prompt_hash') == digest(batch['prompt']):

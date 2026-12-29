@@ -23,6 +23,7 @@
     href="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/styles/color/palettes/elegant.css"
   />
 
+  {% if is_chapter %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/navbar-chapters.css', v='1') }}">{% endif %}
   <!-- Native styles/CSS reset -->
   <link rel="stylesheet" href="https://ka-p.webawesome.com/kit/98b31541fcd34215/webawesome@3.14.0/styles/native.css" />
 
@@ -222,6 +223,9 @@
       }
     </style>
 
+  <link rel="stylesheet" href="/static/styles/sticky-navbar.css?v=2">
+  <script defer src="/static/js/sticky-navbar.js?v=1"></script>
+  {% include "navbar-queue-assets.html" %}
   {% block scripts %}{% endblock %}
   {% block styles %}{% endblock %}
 
@@ -239,7 +243,7 @@
         </wa-drawer>    
     </div>
 
-    <header slot="header" class="wa-split">
+    <header slot="header" class="wa-split app-navbar">
 
       <div class="wa-split">
         <wa-breadcrumb>
@@ -304,18 +308,7 @@
             
             {% if is_chapter %}
               <wa-breadcrumb-item>
-                <wa-input
-                  id="chapter_title"
-                  name="chapter_title"
-                  value="{{chapter.cosmetic}}"
-                  hx-put="update_title"
-                  hx-trigger="change"
-                  hx-include="#chapter_title"
-                  hx-swap="none"
-                  placeholder="Chapter Title"
-                  size="small"
-                  style="width: 15em;"
-                ></wa-input>
+                {% include "navbar-chapters.html" %}
             {% else %}
               <wa-breadcrumb-item href="{{ url_for('library.book.chapter.chapter_base', author=author.name, title=title, chapter_number=chapter.number, language=chapter.language) }}">
                 {% if chapter.cosmetic %}
@@ -399,11 +392,12 @@
           {% endif %}
           
         </wa-breadcrumb>
-        <wa-button id="todo" appearance="outlined" variant="neutral">Dev TODO</wa-button>
+        {% include "navbar-actions.html" %}
       </div>
 
     </header>
 
+    {% block navigation_slot %}
     <nav slot="navigation">
       {% block navigation %}
         <a href="#identification">Identification</a>
@@ -412,6 +406,7 @@
         <a href="#conservation">Conservation</a>
       {% endblock %}
     </nav>
+    {% endblock %}
 
     <main id="main">
       <div class="wa-stack">

@@ -1,0 +1,60 @@
+{%- macro some(count, one, many='') -%}{{ '{:,}'.format(count) }} {{ one if count == 1 else many or one ~ 's' }}{%- endmacro -%}
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/chapters/{{ number }}/replace" data-title="{% if updating %}Update {{ word }} {{ number }} in BookAdaptor?{% elif contents %}Replace {{ word }} {{ number }} in the book?{% else %}{{ word|capitalize }} {{ number }} in the book{% endif %}"
+      hx-post="{{ base }}/chapters/{{ number }}/replace" hx-target="#story-editor-body" hx-disabled-elt="find .story-replace-go">
+  {% if updating %}<p>Your edit is saved in StoryBuilder. BookAdaptor couldn’t safely match it to the existing phrases. Review the effects of replacing the chapter before applying it.</p>{% endif %}
+  {% if notice %}<wa-callout variant="warning" size="s" role="alert"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ notice }}</wa-callout>{% endif %}
+  {% if not contents %}
+  <p>{{ reason or 'The book has no text for this ' ~ word ~ ' yet, so there is nothing to replace.' }}</p>
+  {% else %}
+  <input type="hidden" name="seen" value="{{ contents.seen }}">
+  {% if updating %}
+  <input type="hidden" name="updating" value="1">
+  <input type="hidden" name="draft_revision" value="{{ draft_revision }}">
+  {% endif %}
+  <p>The book gets this draft, {{ '{:,}'.format(state.words) }} words, in place of the {{ '{:,}'.format(contents.words) }} words there now.</p>
+  {% if made %}<p>It becomes {{ some(made.pictures, 'picture') }} and {{ some(made.phrases, 'phrase') }}. Long lines are split into more than one phrase, with every word kept.</p>{% endif %}
+  <wa-callout variant="warning" size="s">
+    <wa-icon slot="icon" name="clock"></wa-icon>
+    <strong>Estimated re-render time</strong> {{ rerender_time }}
+  </wa-callout>
+  {% if contents.phrases or contents.planned or contents.scenes or contents.sounds or contents.props or contents.outline or contents.director or contents.pages or contents.video or contents.paused %}
+  <div class="wa-stack wa-gap-2xs">
+    <strong>Removed, because it was made from the old text</strong>
+    <ul class="wa-stack wa-gap-3xs">
+      {% if contents.phrases %}<li>{{ some(contents.phrases, 'phrase') }}, {{ some(contents.recordings, 'recording') }}, and {{ some(contents.pauses, 'pause') }}</li>{% endif %}
+      {% if contents.planned %}<li>{{ some(contents.pictures, 'picture') }} and {{ some(contents.animations, 'animation') }}, with the plans and prompts for {{ some(contents.planned, 'picture') }}</li>{% endif %}
+      {% if contents.scenes or contents.sounds or contents.props %}<li>{{ some(contents.scenes, 'scene') }}, {{ some(contents.sounds, 'sound cue') }}, and {{ some(contents.props, 'prop') }}</li>{% endif %}
+      {% if contents.outline or contents.director %}<li>{{ 'The plot outline and Director’s work' if contents.outline and contents.director else 'The plot outline' if contents.outline else 'Director’s work' }}</li>{% endif %}
+      {% if contents.pages %}<li>The typeset pages</li>{% endif %}
+      {% if contents.video %}<li>The finished video</li>{% endif %}
+      {% for run in contents.paused %}<li>The paused {{ run }} run. It is closed, because it would carry on from the old text.</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <div class="wa-stack wa-gap-2xs">
+    <strong>Stays</strong>
+    <span>The title page and full title, genres and book settings, characters with their portraits and voices, sound files, and every other {{ word }}.</span>
+    {% if titled and titled.edited %}<span class="wa-caption-m">This {{ word }} was renamed “{{ titled.current }}” in the book, so it keeps that name.</span>
+    {% elif titled and titled.current != titled.wanted %}<span class="wa-caption-m">Its title changes from “{{ titled.current }}” to “{{ titled.wanted }}”.</span>{% endif %}
+  </div>
+  {% if edited or contents.voices or contents.own_sounds or contents.placed %}
+  <wa-callout variant="danger" size="s"><wa-icon slot="icon" name="hand"></wa-icon>
+    <div class="wa-stack wa-gap-2xs"><strong>Some of this was done by hand, and goes too</strong>
+      <ul class="wa-stack wa-gap-3xs">
+        {% if edited %}<li>The text in the book was edited there, or didn’t come from StoryBuilder. Those edits aren’t in this draft.</li>{% endif %}
+        {% if contents.voices %}<li>{{ some(contents.voices, 'phrase has a speaker', 'phrases have a speaker') }} you chose</li>{% endif %}
+        {% if contents.own_sounds %}<li>{{ some(contents.own_sounds, 'sound cue') }} you added</li>{% endif %}
+        {% if contents.placed %}<li>{{ some(contents.placed, 'picture') }} you placed</li>{% endif %}
+      </ul></div>
+  </wa-callout>
+  {% endif %}
+  <span class="wa-caption-m">First, a complete copy ({{ '{:,}'.format((contents.size / 1e6)|round|int) }} MB) is kept in the book’s “chapter-backups” folder and checked. If that fails, nothing is removed. You can put the copy back from here. BookAdaptor doesn’t mark changes made by hand to prompts or timing, so those can’t be listed.</span>
+  {% if reason %}<wa-callout variant="neutral" size="s"><wa-icon slot="icon" name="circle-info"></wa-icon>{{ reason }}</wa-callout>{% endif %}
+  <div class="wa-cluster wa-gap-xs">
+    {% if not reason %}<wa-button class="story-replace-go" type="submit" variant="danger">{{ 'Update BookAdaptor' if updating else 'Replace it with this draft' }}</wa-button>{% endif %}
+    <wa-button appearance="outlined" data-dialog="close">Keep what’s there</wa-button>
+  </div>
+  {% if not reason %}<span class="wa-caption-s">This can take a minute or two. Keep this page open.</span>{% endif %}
+  {% endif %}
+  {% set opened = not contents %}{% include 'story_builder/_copies.html' %}
+</form>

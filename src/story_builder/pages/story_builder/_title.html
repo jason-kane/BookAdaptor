@@ -1,0 +1,9 @@
+<div class="wa-cluster wa-gap-xs">
+  <h1 class="wa-heading-xl">{{ story.title }}</h1>
+  {% if story.working_title %}<wa-tag size="s" appearance="outlined">Working title</wa-tag>{% endif %}
+  <wa-tag size="s" appearance="outlined">{{ template_name }}</wa-tag>
+  <wa-button size="s" appearance="plain" hx-get="{{ base }}/title"
+             hx-target="#story-editor-body" data-story-edit>
+    <wa-icon name="pen" label="Change the title"></wa-icon>
+  </wa-button>
+</div>

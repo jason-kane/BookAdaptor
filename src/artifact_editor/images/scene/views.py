@@ -2,6 +2,7 @@ import os
 from artifact_editor.characters import characters
 import logger
 
+from artifact_editor import directors
 from artifact_editor.images import images
 
 from . import htmx, scene
@@ -417,7 +418,7 @@ def set_character_location(image_index):
 @bp.route("regenerate_description", methods=["POST"])
 def regenerate_description(image_index):
     image_xml = g.chapter.get_image(int(image_index))
-    images.generate_image_description(image_xml, force=True, chapter=g.chapter)
+    directors.of(g.chapter).rewrite_description(image_xml)
     g.chapter.save_image(image_xml)
     return htmx.description(g.chapter, image_xml), 200
 

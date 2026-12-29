@@ -53,3 +53,12 @@ heading from body text. Existing manual motion is preserved. **Auto Pan** in
 **Choose from Source** applies the same square-or-pan decision to the selected
 source image. Originals are retained, and animations predating a new crop are
 excluded from reuse.
+
+## Video mode
+
+**Layout** in the book's Metadata tab decides what a finished frame is. **Automatic** gives chapters made from a film
+script Video mode and leaves prose with its read-along pages; the other two choices apply to every chapter. In Video mode
+the pictures fill the frame, no text page is typeset, and captions have their own checkbox, off to begin with. The frame
+has the book's **Aspect**, and stills and clips are made in that shape at about a million pixels or fewer, then scaled up.
+A picture left from before, in another shape, is cropped, and the original is kept beside it as `.uncropped`.
+The rules are in `artifact_editor/presentation.py`. Read-along chapters still make square pictures.

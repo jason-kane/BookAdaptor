@@ -562,8 +562,10 @@ def prepare_and_process(chapter, progress=None):
         direct_chapter(chapter, progress=progress, prepare_only=True)
         record, _ = start(chapter)
         record = generate(chapter, record['id'], progress=progress)
-    if any(proposal['status'] == 'pending' for proposal in record['proposals']):
-        raise ValueError('Director changes await approval. Open Process Changes before generating media.')
+    # Bulk workflows may apply only proposals that pass the automatic
+    # confidence threshold. Leave the rest pending for the human Process
+    # Changes workflow, but do not make those optional proposals a gate for
+    # generating the chapter with its current plan.
     return record
 
 

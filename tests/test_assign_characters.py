@@ -49,8 +49,8 @@ def test_assign_reviews_every_phrase_and_invalidates_changed_audio(tmp_path, mon
         get_book_character=lambda _chapter, tag: catalog.return_value.get(tag))
     changed = scope['assign_phrase_speakers'](chapter, reassign_all=True)
     assert changed == 1
-    assert llm.json_prompt.call_args_list[0].kwargs['label'] == 'Assign Characters · Identify speakers · batch 1/1'
-    assert llm.json_prompt.call_args_list[1].kwargs['label'] == 'Assign Characters · Verify speakers · batch 1/1'
+    assert llm.json_prompt.call_args_list[0].kwargs['label'] == '[1/1] Assign Characters · Identify speakers'
+    assert llm.json_prompt.call_args_list[1].kwargs['label'] == '[1/1] Assign Characters · Verify speakers'
     catalog.assert_called_once_with(chapter)
     targets = llm.json_prompt.call_args_list[0].args[0].split('Target phrases: ')[1].split('\n')[0]
     assert [item['index'] for item in json.loads(targets)] == ['1', '2']

@@ -69,6 +69,19 @@ def _image_data_url(path: str | Path) -> str:
     return f"data:{mime_type};base64,{encoded}"
 
 
+def _reference_data_url(path: str | Path, longest: int = 640) -> str:
+    """A small copy of a picture that is only there to compare with."""
+    import io
+    from PIL import Image
+
+    with Image.open(path) as source:
+        picture = source.convert("RGB")
+    picture.thumbnail((longest, longest))
+    copy = io.BytesIO()
+    picture.save(copy, "PNG")
+    return "data:image/png;base64," + base64.b64encode(copy.getvalue()).decode("ascii")
+
+
 def _request(request: Mapping[str, Any]) -> str:
     prompt = request["prompt"]
     # Older illustration producers accidentally queued a one-element tuple,
@@ -93,6 +106,8 @@ def _request(request: Mapping[str, Any]) -> str:
                 "image_url": {"url": _image_data_url(image_path)},
             },
         ]
+        content += [{"type": "image_url", "image_url": {"url": _reference_data_url(path)}}
+                    for path in request.get("reference_image_paths") or ()]
     payload = {
         "model": _model_name(service),
         "messages": [
@@ -217,8 +232,12 @@ def chat_completion(
     service: str | None = None,
     seed: int | None = None,
     temperature: float | None = None,
+    reference_image_paths: list | None = None,
 ) -> str:
-    """Admit text and vision requests through their respective GPU providers."""
+    """Admit text and vision requests through their respective GPU providers.
+
+    ``reference_image_paths`` are sent, small, after ``image_path``.
+    """
     service = _resolve_service(image_path, service)
     if (os.environ.get("RENDER_WORKER_PROCESS") == "1"
             and os.environ.get("VIDEO_WORKER_PROCESS") != "1"):
@@ -234,6 +253,8 @@ def chat_completion(
             arguments['seed'] = seed
         if temperature is not None:
             arguments['temperature'] = temperature
+        if reference_image_paths:
+            arguments['reference_image_paths'] = [str(path) for path in reference_image_paths]
         return submit("gpu_llama", arguments, provider=service, label=label or gpu_label.get())
 
     from gpu_service import use_gpu_service
@@ -250,6 +271,8 @@ def chat_completion(
         request['seed'] = seed
     if temperature is not None:
         request['temperature'] = temperature
+    if reference_image_paths:
+        request['reference_image_paths'] = reference_image_paths
     with use_gpu_service(client, service):
         return _request(request)
 

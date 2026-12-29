@@ -5,12 +5,16 @@ import multiprocessing as mp
 import signal
 import time
 import threading
+import traceback
 
 from filelock import FileLock
 
+import logger
 from cpu_queue import (RENDER_RUNNING, connection, cancellation_requested,
                        cancel_dependents, finish_cancelled_render)
 from task_queue import RENDER_QUEUE
+
+log = logger.log(__name__)
 
 PROCESSING = "chapter_render_jobs:processing"
 
@@ -56,8 +60,10 @@ def run_job(client, task):
         with FileLock(os.path.join(const.LIBRARY_DIR, chapter.chapterdir, ".render.lock")):
             run_video_job(client, task)
     except Exception as exc:
+        log.exception("Chapter job failed", job_id=task["job_id"], action=task["action"])
         from websocket.server import publish_progress
-        publish_progress(client, task["job_id"], 0, str(exc), "failed", task["action"])
+        publish_progress(client, task["job_id"], 0, str(exc), "failed", task["action"],
+                         debug_details=traceback.format_exc())
     finally:
         render_context.reset(token)
         gpu_task_priority.reset(priority_token)
@@ -113,7 +119,9 @@ def main():
                                  ))
                 client.delete(RENDER_RUNNING)
         except Exception as exc:
-            publish_progress(client, task["job_id"], 0, str(exc), "failed", task.get("action"))
+            log.exception("Render coordinator failed", job_id=task["job_id"], action=task.get("action"))
+            publish_progress(client, task["job_id"], 0, str(exc), "failed", task.get("action"),
+                             debug_details=traceback.format_exc())
         finally:
             client.lrem(PROCESSING, 1, payload)
 
@@ -128,12 +136,13 @@ def run_job_process(task):
 
 
 def run_supervised_job(client, task):
+    from render_pause import requested, finish_pause
     process = mp.Process(target=run_job_process, args=(task,))
     process.start()
     try:
         while process.is_alive():
             process.join(timeout=0.25)
-            if cancellation_requested(client, task):
+            if cancellation_requested(client, task) or requested(client, task):
                 break
     finally:
         if process.is_alive():
@@ -144,6 +153,13 @@ def run_supervised_job(client, task):
             except ProcessLookupError:
                 process.kill()
         process.join()
+    if requested(client, task):
+        status = client.hget(f"video_job:{task['job_id']}", "state")
+        if status != 'complete':
+            finish_pause(client, task)
+            client.delete(RENDER_RUNNING)
+            return 0
+        client.delete('chapter_render:pause:' + task['job_id'])
     if cancellation_requested(client, task):
         cancel_dependents(client, task["job_id"])
         finish_cancelled_render(client, task)

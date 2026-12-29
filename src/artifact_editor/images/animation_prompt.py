@@ -8,6 +8,7 @@ def expand_character_references(chapter, image, prompt):
         return prompt
 
     from artifact_editor.characters import characters
+    from artifact_editor.images.script_shots import called
 
     catalog = characters.get_book_catalog(chapter)
 
@@ -26,7 +27,7 @@ def expand_character_references(chapter, image, prompt):
             description = characters.character_description_at(record, chapter.number, phrase_index, bookdir=getattr(chapter, "bookdir", None))
         if not description or not description.strip():
             return match.group(0)
-        name = record.get('name') or tag.replace('_', ' ')
+        name = called(image, record.get('name') or tag.replace('_', ' '))
         return f'{name} ({description.strip()})'
 
     return re.sub(r'\[([^\[\]\n]+)\]', replace, prompt)

@@ -45,11 +45,11 @@ def test_serial_animation_overrides_parent_stage_label_and_restores_it(fail):
                  workflow_label='MiniMax H3 Turbo', image_xml={'index': '12'}, quality='Low',
                  comfy=SimpleNamespace(run_workflow_fn=submit), workflow_fn='workflow.json',
                  attempted_duration=4, workflow_template='h3turbo')
-    with task_label('Step 11/12: Generating missing animations'):
+    with task_label('[11/12] Generating missing animations'):
         if fail:
             with pytest.raises(RuntimeError, match='Provider error'):
                 exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), scope)
         else:
             exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), scope)
-        assert gpu_label.get() == 'Step 11/12: Generating missing animations'
+        assert gpu_label.get() == '[11/12] Generating missing animations'
     assert 'Chapter 32 · Image 12' in labels[0]

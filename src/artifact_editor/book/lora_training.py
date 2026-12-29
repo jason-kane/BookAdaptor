@@ -296,8 +296,10 @@ def run_job(book, draft_id, toolkit, client=None):
             from threading import Event, Thread
             stop_watcher = Event()
             def publish_progress_changes():
-                previous_progress = None
+                import training_clock
+                previous_progress, counted = None, time.monotonic()
                 while not stop_watcher.wait(2):
+                    counted = training_clock.count(client, folder / 'training.log', counted)
                     progress = training_progress(folder)
                     signature = (progress['percent'], progress['message'])
                     if signature != previous_progress:
@@ -395,12 +397,12 @@ def training_progress(folder):
         if matches:
             match = matches[-1]
             step = min(total, int(match.group(1)))
-            message = f'Training LoRA: {step:,}/{total:,} steps'
+            message = f'[{step:,}/{total:,}] Training LoRA'
             remaining = re.search(r'\[[^]<>]*<([^],]+)', match.group(2))
             if remaining and '?' not in remaining.group(1):
                 message += f' · estimated remaining {remaining.group(1).strip()}'
             if step == total:
-                message = f'Finishing training: {total:,}/{total:,} steps · saving adapter'
+                message = f'[{total:,}/{total:,}] Finishing training · saving adapter'
             result.update(current_step=step, percent=min(99, int(step * 100 / total)), message=message)
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         pass
@@ -444,6 +446,8 @@ def queue_entries(library_dir=None, now=None, bookdir=None):
                      'provider': 'training', 'executor': 'ai-toolkit', 'externally_managed': True,
                      'state': state, 'message': message, 'percent': percent, 'priority': False,
                      'draft_id': draft['id'], 'queue_started_at': draft.get('started_at') or draft.get('queued_at')}
+            if progress:
+                entry.update(current_step=progress['current_step'], total_steps=progress['total_steps'])
             if status == 'failed':
                 summary, details = training_failure_details(path.parent)
                 entry['message'] = summary or message

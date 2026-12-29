@@ -178,6 +178,8 @@ def _validate(response, phrases):
 
 def plan_import_sequences(chapter, fingerprint, progress=None, request=None):
     """Plan before mutating; caller's unchanged-import guard preserves manual work."""
+    if not getattr(chapter, 'outlines', True):
+        return
     outline = []
     report = progress or (lambda percent, message: None)
     if request is None:

@@ -128,7 +128,7 @@ def test_caption_progress_is_published_to_gpu_queue(monkeypatch):
     monkeypatch.setitem(sys.modules, 'styler.queue_history', SimpleNamespace(publish_queue_event=publisher))
     client = Mock()
     task = {'job_id': 'caption', 'action': 'lora_captions', 'provider': 'llama'}
-    captions.report_progress(client, task, 'running', 50, 'Generating captions: 1/2')
+    captions.report_progress(client, task, 'running', 50, '[1/2] Generating captions')
     client.set.assert_called_once()
     event = publisher.call_args.args[2]
     assert publisher.call_args.args[1] == 'styler_sample_events'

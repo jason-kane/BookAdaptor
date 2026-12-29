@@ -2,7 +2,7 @@
     <p class="chapter-phrase-word-hint">Select a word above to split after it.</p>
     {% if phrase_xml.get('source_spans') %}
     <wa-button size="small" appearance="outlined" data-show-phrase-source
-        data-source-spans="{{ phrase_xml['source_spans'] }}" data-source-text="{{ phrase_xml.get_text() }}">Show in Text</wa-button>
+        data-source-spans="{{ phrase_xml['source_spans'] }}" data-source-text="{{ phrase_xml.get_text() }}">Show in {{ text_name(chapter) }}</wa-button>
     {% endif %}
     <form class="wa-cluster wa-gap-s">
         <input type="hidden" name="action" value="split">

@@ -145,3 +145,18 @@ test('each character sends its own current LoRA switch value', () => {
     assert.equal(s.send(a, 'Jack').detail.parameters.lora_enabled, false);
     assert.equal(s.send(b, 'Jill').detail.parameters.lora_enabled, true);
 });
+
+test('image generation uses the saved description when the Design sub-tab is not loaded', () => {
+    const s = setup(), c = s.card('Jack');
+    delete s.fields.Jack_description;
+    const event = {target: c.button, preventDefault() {this.cancelled = true;}, detail: {parameters: {
+        action: 'character_image', character_tag: 'Jack', job_id: 'initial-Jack', description: 'Saved coat.'}}};
+    s.dispatch('htmx:wsConfigSend', event);
+    assert.equal(event.cancelled, undefined);
+    assert.equal(event.detail.parameters.description, 'Saved coat.');
+    const blank = {target: c.button, preventDefault() {this.cancelled = true;}, detail: {parameters: {
+        action: 'character_image', character_tag: 'Jack', job_id: 'x', description: ''}}};
+    s.dispatch('htmx:wsConfigSend', blank);
+    assert.equal(blank.cancelled, true);
+    assert.match(c.status.textContent, /Design tab/);
+});

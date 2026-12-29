@@ -1,0 +1,35 @@
+<div class="wa-stack wa-gap-xs">
+  {% for job in jobs %}
+  <wa-callout size="s" variant="{{ 'danger' if job.state == 'failed' else 'neutral' }}">
+    {% if job.state == 'running' %}<wa-spinner slot="icon"></wa-spinner>
+    {% else %}<wa-icon slot="icon" name="{{ 'clock' if job.state == 'queued' else 'circle-exclamation' }}"></wa-icon>{% endif %}
+    <div class="wa-split wa-gap-xs">
+      <span>{{ job.name }}:
+        {%- if job.state == 'queued' %} waiting for {{ 'its turn' if job.hosted else 'the GPU' }}{% elif job.state == 'running' %} working on it
+        {%- else %} {{ job.message }}{% endif %}</span>
+      <span class="wa-cluster wa-gap-2xs">
+        {% if job.state in ('failed', 'discarded') %}
+        {% if ai.ready and job.state == 'failed' %}
+        <wa-button size="s" appearance="outlined" hx-post="{{ base }}/jobs/{{ job.id }}/retry" hx-vals='{"provider": "{{ ai.provider }}"}' hx-swap="none">Try again</wa-button>
+        {% endif %}
+        <wa-button size="s" appearance="plain" hx-post="{{ base }}/jobs/{{ job.id }}/cancel" hx-swap="none">Dismiss</wa-button>
+        {% else %}
+        <wa-button size="s" appearance="plain" hx-post="{{ base }}/jobs/{{ job.id }}/cancel" hx-swap="none">Cancel</wa-button>
+        {% endif %}
+      </span>
+    </div>
+  </wa-callout>
+  {% endfor %}
+  {% if ai.ready %}
+  <div class="wa-cluster wa-gap-xs">
+    {% if not sorted_before and not jobs|selectattr('name', 'equalto', 'Sort your notes')|list %}
+    <wa-button size="s" appearance="outlined" hx-post="{{ base }}/jobs" hx-vals='{"kind": "sort_intake", "provider": "{{ ai.provider }}"}' hx-swap="none">
+      <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>Sort my notes into the story</wa-button>
+    {% endif %}
+    {% if waiting and not jobs|selectattr('state', 'in', ('queued', 'running'))|list %}
+    <wa-button size="s" appearance="outlined" hx-post="{{ base }}/jobs" hx-vals='{"kind": "suggest", "provider": "{{ ai.provider }}"}' hx-swap="none">
+      <wa-icon slot="start" name="wand-magic-sparkles"></wa-icon>Suggest the {{ waiting }} part{{ '' if waiting == 1 else 's' }} you left to the AI</wa-button>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>

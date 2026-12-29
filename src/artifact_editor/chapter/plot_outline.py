@@ -133,6 +133,8 @@ def _save_analysis(path, identity, beats, characters, guidance):
 
 def ensure_plot_outline(chapter, *, llm=None, fits=None, checkpoint=None):
     """Generate once for the current narration, before any visual decisions."""
+    if not getattr(chapter, 'outlines', True):
+        return []
     rows = narration(chapter)
     if not rows:
         return []

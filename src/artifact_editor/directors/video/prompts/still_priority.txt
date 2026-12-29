@@ -1,0 +1,1 @@
+This is a shot of a film script. The description says what is seen and is authoritative, together with the setting and with each character's description, which says what they wear. source_passage is only heard: never draw what is merely talked about. Keep pictures and screens in the shot as pictures and screens. prop_catalog lists available prop identities, not objects to add.

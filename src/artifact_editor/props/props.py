@@ -302,6 +302,24 @@ def _story_text_chunks(story_text, max_chars=PROP_EXTRACTION_CHUNK_CHARS):
     return chunks
 
 
+class InvalidPropList(ValueError):
+    """A JSON response that does not contain prop records."""
+
+
+def _prop_list(response):
+    # Older cached responses sometimes omit the array around a single match.
+    if isinstance(response, dict):
+        response = [response]
+    if not isinstance(response, list) or any(
+        not isinstance(item, dict) or any(
+            not isinstance(item.get(key), str) or not item[key].strip()
+            for key in ('name', 'description', 'evidence')
+        ) for item in response
+    ):
+        raise InvalidPropList('Prop extraction returned an invalid list after retrying.')
+    return response
+
+
 def extract_props(chapter):
     """Extract and reconcile two independent, evidence-grounded prop lists."""
     from artifact_editor import llm
@@ -333,6 +351,12 @@ def extract_props(chapter):
         f'Excluded characters and aliases: {json.dumps(excluded_characters)}'
     )
 
+    fields = ('name', 'description', 'evidence')
+    schema = {'type': 'array', 'items': {
+        'type': 'object', 'required': list(fields), 'additionalProperties': False,
+        'properties': {field: {'type': 'string', 'minLength': 1} for field in fields},
+    }}
+
     def extract_with_fallback(perspective):
         def extract_chunk(chunk):
             prompt = (
@@ -340,11 +364,16 @@ def extract_props(chapter):
                 f'\n\nBEGIN SOURCE TEXT\n{chunk}\nEND SOURCE TEXT'
             )
             try:
-                response = llm.json_prompt(prompt)
+                try:
+                    return _prop_list(llm.json_prompt(prompt, response_schema=schema))
+                except InvalidPropList:
+                    # The prompt cache predates response schemas. Replace just
+                    # this chunk even when the cached value is valid JSON.
+                    return _prop_list(llm.json_prompt(prompt, response_schema=schema, force=True))
             except Exception as error:
                 # A capped or disconnected Llama response can leave JSON incomplete.
                 # Split only that failing chunk and retry with smaller requests.
-                retryable = isinstance(error, json.JSONDecodeError) or (
+                retryable = isinstance(error, (json.JSONDecodeError, InvalidPropList)) or (
                     isinstance(error, RuntimeError)
                     and 'Server disconnected without sending a response' in str(error)
                 )
@@ -360,15 +389,6 @@ def extract_props(chapter):
                     len(chunk), len(smaller_chunks),
                 )
                 return [item for smaller in smaller_chunks for item in extract_chunk(smaller)]
-            # A single match can arrive without the surrounding JSON array.
-            if isinstance(response, dict) and all(
-                isinstance(response.get(key), str) and response[key].strip()
-                for key in ('name', 'description', 'evidence')
-            ):
-                response = [response]
-            if not isinstance(response, list):
-                raise ValueError('Prop extraction returned an invalid list. Please try again.')
-            return response
 
         chunks = _story_text_chunks(story_text)
         if len(chunks) > 1:

@@ -1,0 +1,9 @@
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/title" hx-post="{{ base }}/title"
+      hx-target="#story-editor-body" data-title="Story title">
+  {% if error %}
+  <wa-callout variant="warning" size="s" role="alert"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ error }}</wa-callout>
+  {% endif %}
+  <wa-input name="title" label="Title" maxlength="120" autocomplete="off" value="{{ title }}"
+            hint="The book folder is renamed too while the book is still empty. After that it keeps its name."></wa-input>
+  <div><wa-button type="submit" variant="brand">Save title</wa-button></div>
+</form>

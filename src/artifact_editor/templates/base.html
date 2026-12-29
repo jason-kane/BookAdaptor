@@ -13,6 +13,7 @@
   <!-- HTMX -->
   <script defer src="{{ url_for('static', filename='js/source-images.js', v='7') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles/source-images.css', v='3') }}">
+  {% if is_chapter %}<link rel="stylesheet" href="{{ url_for('static', filename='styles/navbar-chapters.css', v='1') }}">{% endif %}
   <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/htmx-ext-ws@2.0.4"
     integrity="sha384-1RwI/nvUSrMRuNj7hX1+27J8XDdCoSLf0EjEyF69nacuWyiJYoQ/j39RT1mSnd2G"
@@ -228,7 +229,10 @@
     </style>
 
   <link rel="stylesheet" href="/static/styles/task-timing.css?v=1">
-  <script defer src="/static/js/task-timing.js?v=score-1"></script>
+  <script defer src="/static/js/task-timing.js?v=counter-1"></script>
+  <link rel="stylesheet" href="/static/styles/sticky-navbar.css?v=2">
+  <script defer src="/static/js/sticky-navbar.js?v=1"></script>
+  {% include "navbar-queue-assets.html" %}
   {% block scripts %}{% endblock %}
   {% block styles %}{% endblock %}
 
@@ -244,7 +248,7 @@
   </wa-drawer>
   {% block body_wrapper %}
   <div class="wa-stack wa-gap-3xs">
-    <div class="wa-split">
+    <div class="wa-split app-navbar">
       <wa-breadcrumb>
         {% block breadcrumbs %}
         <wa-breadcrumb-item href="/">Home</wa-breadcrumb-item>
@@ -308,18 +312,7 @@
           
           {% if is_chapter %}
             <wa-breadcrumb-item>
-              <wa-input
-                id="chapter_title"
-                name="chapter_title"
-                value="{{chapter.cosmetic}}"
-                hx-put="update_title"
-                hx-trigger="change"
-                hx-include="#chapter_title"
-                hx-swap="none"
-                placeholder="Chapter Title"
-                size="small"
-                style="width: 15em;"
-              ></wa-input>
+              {% include "navbar-chapters.html" %}
           {% else %}
             <wa-breadcrumb-item href="{{ url_for('library.book.chapter.chapter_base', author=author.name, title=title, chapter_number=chapter.number, language=chapter.language) }}">
               {% if chapter.cosmetic %}
@@ -405,7 +398,7 @@
         {% endblock %}
       </wa-breadcrumb>
       {% block navbar_center %}{% endblock %}
-      <wa-button id="todo" appearance="outlined" variant="neutral">Dev TODO</wa-button>
+      {% include "navbar-actions.html" %}
     </div>
 
     {% block body %}

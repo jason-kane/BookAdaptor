@@ -1,0 +1,5 @@
+{# One episode's script, ready to edit. The script page and the chapter page's Script tab both show this, with _script_dialog.html. #}
+<p class="wa-caption-s" id="story-offline" hidden>Live updates are off. Reload to see changes made elsewhere.</p>
+{{ parts['story-script-head'] }}
+{% for name in scenes %}{{ parts[name] }}{% endfor %}
+{{ parts['story-script-check'] }}

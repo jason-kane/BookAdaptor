@@ -102,7 +102,7 @@ function renderSixPackStatus() {
   const status = document.querySelector('[data-six-status]');
   if (!status || !sixPack) return;
   const heading = document.createElement('p');
-  heading.textContent = `Six pack: ${sixPack.completed} of ${sixPack.requested} entries generated (${sixPack.status}).`;
+  heading.textContent = `[${sixPack.completed}/${sixPack.requested}] Six pack entries generated (${sixPack.status}).`;
   status.replaceChildren(heading);
   const list = document.createElement('ul');
   sixPack.jobs.forEach(job => {

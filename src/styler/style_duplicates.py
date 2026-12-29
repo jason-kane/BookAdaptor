@@ -404,7 +404,7 @@ def run_job(client, task, library_dir):
             finally:
                 _release_group(client, keys, owner)
             event.update(state='running', percent=int(index / max(1, len(groups)) * 100),
-                         message=f'Processed {index} of {len(groups)} duplicate groups')
+                         message=f'[{index}/{len(groups)}] Processing duplicate groups')
             publish_queue_event(client, EVENTS, event)
         duplicate_count = sum(len(item['aliases']) for item in merged)
         summary = f'Merged {len(merged)} groups and {duplicate_count} duplicate styles.'

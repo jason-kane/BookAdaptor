@@ -1,0 +1,10 @@
+<form class="wa-stack wa-gap-m" method="post" action="{{ base }}/entries" hx-post="{{ base }}/entries"
+      hx-target="#story-editor-body" data-title="Add {{ label|lower }}">
+  <input type="hidden" name="section" value="{{ section }}">
+  {% if error %}
+  <wa-callout variant="warning" size="s" role="alert"><wa-icon slot="icon" name="triangle-exclamation"></wa-icon>{{ error }}</wa-callout>
+  {% endif %}
+  <wa-input name="name" label="Name" maxlength="200" autocomplete="off" value="{{ name }}"></wa-input>
+  <wa-textarea name="value" label="Description" rows="5" resize="auto" value="{{ value }}"></wa-textarea>
+  <div><wa-button type="submit" variant="brand">Add</wa-button></div>
+</form>
